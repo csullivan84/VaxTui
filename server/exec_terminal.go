@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/coder/websocket"
@@ -22,11 +23,12 @@ import (
 // Server -> client uses TermID in an "attached" message so the browser can
 // remember the persistent session id across reloads.
 type ExecMessage struct {
-	Type   string `json:"type"`
-	Data   string `json:"data,omitempty"`
-	Cols   uint16 `json:"cols,omitempty"`
-	Rows   uint16 `json:"rows,omitempty"`
-	TermID string `json:"term_id,omitempty"`
+	Type        string `json:"type"`
+	Data        string `json:"data,omitempty"`
+	Cols        uint16 `json:"cols,omitempty"`
+	Rows        uint16 `json:"rows,omitempty"`
+	TermID      string `json:"term_id,omitempty"`
+	CloseOnExit *bool  `json:"close_on_exit,omitempty"`
 }
 
 // handleExecWS handles websocket connections that proxy to a persistent
@@ -37,6 +39,7 @@ type ExecMessage struct {
 //   - term_id: existing session id to re-attach to (preferred)
 //   - cmd:     command to start a new session (required if term_id missing)
 //   - cwd:     working directory for new sessions
+//   - close_on_exit: close the UI tab on child exit (new sessions only; default false)
 func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
@@ -52,6 +55,15 @@ func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 	if termID == "" && cmd == "" {
 		http.Error(w, "cmd or term_id parameter required", http.StatusBadRequest)
 		return
+	}
+	var closeOnExit bool
+	if q.Has("close_on_exit") {
+		var err error
+		closeOnExit, err = strconv.ParseBool(q.Get("close_on_exit"))
+		if err != nil {
+			http.Error(w, "invalid close_on_exit parameter", http.StatusBadRequest)
+			return
+		}
 	}
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
@@ -110,7 +122,7 @@ func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 	// SHELLEY_GIT_ROOT describe the directory the command actually runs in.
 	cwd = terminalCwd(cwd)
 	extraEnv := buildTerminalEnv(conversationID, slug, model, userEmail, cwd, s.listenPort, s.socketPath)
-	sess, dc, err := s.attachOrSpawn(termID, cmd, cwd, conversationID, cols, rows, extraEnv, workspaceID)
+	sess, dc, err := s.attachOrSpawn(termID, cmd, cwd, conversationID, closeOnExit, cols, rows, extraEnv, workspaceID)
 	if err != nil {
 		wsjson.Write(ctx, conn, ExecMessage{Type: "error", Data: err.Error()})
 		conn.Close(websocket.StatusInternalError, "attach failed")
@@ -120,7 +132,7 @@ func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 
 	// Tell the client which session it ended up on (especially important if it
 	// was just spawned).
-	if err := wsjson.Write(ctx, conn, ExecMessage{Type: "attached", TermID: sess.ID}); err != nil {
+	if err := wsjson.Write(ctx, conn, ExecMessage{Type: "attached", TermID: sess.ID, CloseOnExit: &sess.CloseOnExit}); err != nil {
 		return
 	}
 
@@ -153,8 +165,9 @@ func buildTerminalEnv(conversationID, slug, model, userEmail, cwd string, listen
 // Spawning is only reached when the caller supplied no term_id at all.
 //
 // conversationID is the conversation owner recorded for newly spawned sessions.
-// workspaceID is the workspace owner. Reattaching never changes ownership.
-func (s *Server) attachOrSpawn(termID, cmd, cwd, conversationID string, cols, rows uint16, extraEnv []string, workspaceID string) (*TerminalSession, terminalClient, error) {
+// workspaceID is the workspace owner. closeOnExit is the exit policy for new
+// sessions. Reattaching never changes ownership or exit policy.
+func (s *Server) attachOrSpawn(termID, cmd, cwd, conversationID string, closeOnExit bool, cols, rows uint16, extraEnv []string, workspaceID string) (*TerminalSession, terminalClient, error) {
 	unlock := s.terminals.LockAttach()
 	defer unlock()
 	if termID != "" {
@@ -170,7 +183,7 @@ func (s *Server) attachOrSpawn(termID, cmd, cwd, conversationID string, cols, ro
 		}
 		return sess, client, nil
 	}
-	return s.terminals.Spawn(cmd, cwd, conversationID, workspaceID, cols, rows, extraEnv)
+	return s.terminals.Spawn(cmd, cwd, conversationID, workspaceID, closeOnExit, cols, rows, extraEnv)
 }
 
 // bridgeWS shuttles bytes between the browser websocket and a terminal session.
@@ -250,6 +263,7 @@ type terminalDTO struct {
 	ID             string  `json:"id"`
 	Command        string  `json:"command"`
 	Cwd            string  `json:"cwd"`
+	CloseOnExit    bool    `json:"close_on_exit"`
 	CreatedAt      string  `json:"created_at"`
 	OwnerType      string  `json:"owner_type"`
 	WorkspaceID    string  `json:"workspace_id,omitempty"`
@@ -312,6 +326,7 @@ func makeTerminalDTO(t *TerminalSession, owner terminalOwner) terminalDTO {
 		HerdID:         owner.HerdID,
 		HerdName:       owner.HerdName,
 		ConversationID: convID,
+		CloseOnExit:    t.CloseOnExit,
 	}
 }
 

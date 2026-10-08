@@ -292,6 +292,7 @@
                 :term="{
                   id: 'herd-focus',
                   command: selectedMember.command || selectedMember.recipe.command || 'bash',
+                  closeOnExit: false,
                   cwd: selectedMember.cwd || selectedMember.recipe.cwd || '',
                   createdAt: new Date(),
                   conversationId: selectedMember.conversation_id ?? null,

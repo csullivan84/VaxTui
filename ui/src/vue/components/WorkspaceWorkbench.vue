@@ -17,7 +17,7 @@
         :auto-focus-id="autoFocusId"
         :active="active"
         :can-insert-into-input="true"
-        @attached="(id, termId) => emit('attached', id, termId)"
+        @attached="(id, termId, closeOnExit) => emit('attached', id, termId, closeOnExit)"
         @close="emit('close', $event)"
         @insert-into-input="emit('insert-into-input', $event)"
         @auto-focus-consumed="emit('auto-focus-consumed')"
@@ -44,7 +44,7 @@ defineProps<{
 const emit = defineEmits<{
   comment: [text: string];
   saved: [path: string];
-  attached: [id: string, termId: string];
+  attached: [id: string, termId: string, closeOnExit: boolean];
   close: [id: string];
   "insert-into-input": [text: string];
   "auto-focus-consumed": [];

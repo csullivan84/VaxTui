@@ -14,7 +14,7 @@
        onInsertIntoInput      -> emit("insert-into-input", text)
        onAutoFocusConsumed    -> emit("auto-focus-consumed")
        onActiveTerminalExited -> emit("active-terminal-exited")
-       onAttached             -> emit("attached", id, termId)
+       onAttached             -> emit("attached", id, termId, closeOnExit)
      The presence of an onInsertIntoInput handler in React (which gates the
      insert buttons) is mirrored by the required `canInsertIntoInput` prop. -->
 <template>
@@ -268,7 +268,7 @@ const emit = defineEmits<{
   (e: "insert-into-input", text: string): void;
   (e: "auto-focus-consumed"): void;
   (e: "active-terminal-exited"): void;
-  (e: "attached", id: string, termId: string): void;
+  (e: "attached", id: string, termId: string, closeOnExit: boolean): void;
   // scope-change: terminal id, new owner (null for global). Emitted only after
   // the server has accepted the change.
   (e: "scope-change", id: string, conversationId: string | null): void;
@@ -461,10 +461,14 @@ function handleStatusChange(id: string, status: TermStatus, exitCode: number | n
   } else if (status === "error" && existing?.status !== "error") {
     announceA11y(`Terminal error: ${command}.`, "assertive");
   }
+  if (status === "exited" && exitCode !== null && terminal?.closeOnExit) {
+    // Let the exit watcher restore chat focus before removing the active tab.
+    void nextTick(() => emit("close", id));
+  }
 }
 
-function handleAttached(id: string, termId: string) {
-  emit("attached", id, termId);
+function handleAttached(id: string, termId: string, closeOnExit: boolean) {
+  emit("attached", id, termId, closeOnExit);
   const terminal = props.terminals.find((item) => item.id === id);
   announceA11y(`Terminal session attached: ${terminal?.command || termId}.`);
 }
