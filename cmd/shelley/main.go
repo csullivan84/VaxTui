@@ -226,7 +226,7 @@ func runServe(global GlobalConfig, args []string) {
 	availableModels := llmManager.GetAvailableModels()
 	logger.Info("Available models", "models", strings.Join(availableModels, ", "))
 
-	toolSetConfig := setupToolSetConfig(llmManager, llmManager, database)
+	toolSetConfig := setupToolSetConfig(llmManager, llmManager)
 	// Predictable fixtures must not install packages for missing commands.
 	if global.PredictableOnly {
 		toolSetConfig.EnableJITInstall = claudetool.NoBashToolJITInstall
@@ -436,7 +436,7 @@ func isChatGPTSubscriptionRoute(info *models.ModelInfo, baseURL string) bool {
 		info.Mode == "chatgpt" && info.BaseURL == baseURL
 }
 
-func setupToolSetConfig(llmProvider claudetool.LLMServiceProvider, llmManager server.LLMProvider, database *db.DB) claudetool.ToolSetConfig {
+func setupToolSetConfig(llmProvider claudetool.LLMServiceProvider, llmManager server.LLMProvider) claudetool.ToolSetConfig {
 	wd, err := os.Getwd()
 	if err != nil {
 		// Fallback to "/" if we can't get working directory
@@ -546,34 +546,12 @@ func setupToolSetConfig(llmProvider claudetool.LLMServiceProvider, llmManager se
 		return buildAvailableModelsForIDs(preferredIDs, parentInfo.BaseURL, parentModelID)
 	}
 
-	flagEnabled := func(name string) func() bool {
-		return func() bool {
-			if database == nil {
-				return false
-			}
-			overrides, err := database.GetAllFeatureFlagOverrides(context.Background())
-			if err != nil {
-				panic(fmt.Sprintf("read feature flag %q: %v", name, err))
-			}
-			raw, ok := overrides[name]
-			if !ok {
-				return false
-			}
-			var enabled bool
-			if err := json.Unmarshal([]byte(raw), &enabled); err != nil {
-				panic(fmt.Sprintf("decode boolean feature flag %q: %v", name, err))
-			}
-			return enabled
-		}
-	}
-
 	return claudetool.ToolSetConfig{
 		WorkingDir:           wd,
 		LLMProvider:          llmProvider,
 		EnableJITInstall:     claudetool.EnableBashToolJITInstall,
 		EnableBrowser:        true,
 		BuildAvailableModels: buildAvailableModels,
-		PatchSimpleEnabled:   flagEnabled(server.FlagPatchSimple.Name),
 	}
 }
 
