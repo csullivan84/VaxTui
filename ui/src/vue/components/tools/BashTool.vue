@@ -21,6 +21,14 @@
       @keydown.space.prevent="toggleExpanded"
     >
       <div class="bash-tool-summary">
+        <!-- The header's aria-label carries the running state; the dot is visual. -->
+        <span
+          v-if="commandRunning"
+          class="bash-tool-running-dot"
+          aria-hidden="true"
+          title="Command running"
+          data-testid="bash-tool-running-indicator"
+        />
         <span class="bash-tool-emoji" :class="{ running: isRunning }" aria-hidden="true">🛠️</span>
         <HighlightedCode
           v-if="command"
@@ -35,9 +43,6 @@
           :title="displayData.workingDir"
         >
           in {{ displayData.workingDir }}
-        </span>
-        <span v-if="background" class="bash-tool-background" data-testid="bash-tool-background">
-          Backgrounded
         </span>
         <span v-if="returnState" class="bash-tool-background" data-testid="bash-tool-finished-job">
           {{ returnLabels[returnState] }}
@@ -145,7 +150,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch, useId } from "vue";
+import { computed, inject, nextTick, ref, watch, useId } from "vue";
 import type { LLMContent } from "../../../types";
 import HighlightedCode from "../HighlightedCode.vue";
 import AnsiText from "./AnsiText.vue";
@@ -164,6 +169,7 @@ import RunningToolTime from "./RunningToolTime.vue";
 import ToolStatusIcon from "./ToolStatusIcon.vue";
 import { isCancelledToolResult, toolOutcomeSuffix } from "../../utils/toolStatus";
 import { backgroundOutput, type BackgroundJobDisplay } from "../../../utils/backgroundOutput";
+import { BackgroundJobsKey } from "../../composables/backgroundJobs";
 
 interface BashDisplayData {
   workingDir: string;
@@ -285,6 +291,13 @@ const rawOutput = computed(() =>
 );
 
 const background = computed(() => displayData.value?.background ?? null);
+const backgroundJobs = inject(BackgroundJobsKey, null);
+const commandRunning = computed(
+  () =>
+    !!props.isRunning ||
+    (!!background.value &&
+      !!backgroundJobs?.jobs.value?.some((job) => job.job_id === background.value?.jobId)),
+);
 const output = computed(() =>
   background.value ? backgroundOutput(rawOutput.value, background.value) : rawOutput.value,
 );
@@ -313,7 +326,8 @@ const regionLabel = computed(() => terminalOutputLabel(command.value));
 const toggleLabel = computed(() => {
   const label = terminalToggleLabel(isExpanded.value, command.value);
   if (isComplete.value && isCancelled.value) return `${label}, cancelled`;
-  if (background.value) return `${label}, backgrounded`;
+  if (background.value)
+    return `${label}, ${commandRunning.value ? "running in background" : "background job finished"}`;
   if (props.returnState) return `${label}, ${returnLabels[props.returnState].toLowerCase()}`;
   const exitCode = displayData.value?.exitCode;
   const exit = props.hasError && typeof exitCode === "number" ? `, exit code ${exitCode}` : "";
@@ -332,3 +346,31 @@ const lineCount = computed(() =>
   props.streamingOutput ? props.streamingOutput.split("\n").length : 0,
 );
 </script>
+
+<style scoped>
+.bash-tool-running-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--primary);
+  opacity: 0.75;
+  animation: bash-running-pulse 3s ease-in-out infinite;
+}
+
+@keyframes bash-running-pulse {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bash-tool-running-dot {
+    animation: none;
+  }
+}
+</style>

@@ -101,7 +101,6 @@
     <span v-else class="status-message status-ready">
       <span class="hide-on-mobile">Ready on </span>{{ hostname }}
     </span>
-    <StatusActivity :conversation-id="conversationId" />
     <GoalStatus :conversation="currentConversation" />
     <StatusReadout
       v-bind="readoutProps"
@@ -256,7 +255,6 @@ import { useI18n } from "../composables/i18n";
 import type { ThinkingLevel } from "./thinkingLevel";
 import AnimatedWorkingStatus from "./AnimatedWorkingStatus.vue";
 import ModelPicker from "./ModelPicker.vue";
-import StatusActivity from "./StatusActivity.vue";
 import GoalStatus from "./GoalStatus.vue";
 import StatusReadout from "./StatusReadout.vue";
 import { COMPACT_IN_PLACE_TOOL, COMPACT_NUDGE_CHOICES } from "./autoCompaction";
