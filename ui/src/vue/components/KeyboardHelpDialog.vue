@@ -110,6 +110,10 @@ const shortcuts = [
   { keys: "?", action: "Open this help dialog" },
   { keys: "Enter", action: "Send from the message composer" },
   { keys: "Shift+Enter", action: "Insert a new line in the composer" },
+  {
+    keys: "Option or Alt+Enter",
+    action: "Queue the composed message until the agent finishes (sends now when idle)",
+  },
   { keys: "Alt+Arrow Up or Down", action: "Move between code blocks in a message" },
   { keys: "Control or Command+Shift+C", action: "Copy the focused code block" },
   {

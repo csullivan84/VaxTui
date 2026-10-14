@@ -360,11 +360,13 @@
               :disabled="!canSubmit"
               class="send-split-main"
               :aria-label="
-                autoQueue
-                  ? 'Queue message'
-                  : compactSendArmed
-                    ? 'Compact and send'
-                    : t('sendMessage')
+                queueArmed
+                  ? 'Queue after agent finishes'
+                  : autoQueue
+                    ? 'Queue message'
+                    : compactSendArmed
+                      ? 'Compact and send'
+                      : t('sendMessage')
               "
               data-testid="send-button"
               @click="handleSendClick"
@@ -372,6 +374,18 @@
               <div v-if="isDisabled || submitting" class="flex items-center justify-center">
                 <div class="spinner spinner-small message-send-spinner-white"></div>
               </div>
+              <svg
+                v-else-if="queueArmed"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                viewBox="0 0 24 24"
+                width="18"
+                height="18"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+              </svg>
               <svg
                 v-else-if="compactSendArmed"
                 class="compact-send-icon"
@@ -445,6 +459,7 @@
                     <polyline points="12 6 12 12 16 14" />
                   </svg>
                   Queue after agent finishes
+                  <span class="overflow-menu-shortcut"><kbd>{{ queueShortcut }}</kbd></span>
                 </template>
               </button>
               <!-- Compact the conversation, then queue this message to run once
@@ -1126,6 +1141,23 @@ const compactSendArmed = computed(
   () => preferCompactAndSend.value || (modHeld.value && modCompactsAndSends.value),
 );
 
+const altHeld = ref(false);
+const queueShortcut = isMac ? "\u2325\u21a9" : "Alt+Enter";
+const canQueueNow = computed(() => props.canQueue && hasQueueHandler.value);
+const queueArmed = computed(() => altHeld.value && canQueueNow.value);
+
+function isAltEvent(e: KeyboardEvent | MouseEvent) {
+  return e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
+}
+
+function trackAlt(e: KeyboardEvent) {
+  altHeld.value = isAltEvent(e);
+}
+
+function clearAlt() {
+  altHeld.value = false;
+}
+
 // --- @ filename autocomplete --------------------------------------------
 const fileMenuId = useId();
 const fileMenuRef = ref<HTMLDivElement | null>(null);
@@ -1388,9 +1420,14 @@ watch([composerSession, () => props.compactSendLevel], () => {
   sendSelectedLevel.value = "";
 });
 
-// Mod+click on the send button compacts and sends; the form submit event
-// carries no modifier state, so intercept the click.
+// Alt+click on the send button queues; mod+click compacts and sends. The form
+// submit event carries no modifier state, so intercept the click.
 function handleSendClick(e: MouseEvent) {
+  if (isAltEvent(e) && canQueueNow.value) {
+    e.preventDefault();
+    void handleQueueMessage();
+    return;
+  }
   if (!isModEvent(e) || !modCompactsAndSends.value || !canSubmit.value) return;
   e.preventDefault();
   void handleCompactAndSend();
@@ -1448,6 +1485,7 @@ async function handleSubmit(e: Event) {
 }
 
 async function handleQueueMessage() {
+  if (!canSubmit.value) return;
   const dispatch = composerDispatch(message.value, { intent: "queue" });
   if (openTerminalIfRequested(dispatch)) return;
   if (dispatch.route === "btw") {
@@ -1642,6 +1680,20 @@ function handleKeyDown(e: KeyboardEvent) {
     textareaRef.value?.blur();
     return;
   }
+  if (e.key === "Enter" && e.altKey && e.shiftKey && !isModEvent(e)) {
+    e.preventDefault();
+    const textarea = textareaRef.value!;
+    textarea.setRangeText("\n", textarea.selectionStart, textarea.selectionEnd, "end");
+    setMessage(textarea.value);
+    syncFileSelection();
+    return;
+  }
+  if (e.key === "Enter" && isAltEvent(e)) {
+    e.preventDefault();
+    if (canQueueNow.value) void handleQueueMessage();
+    else void handleSubmit(e);
+    return;
+  }
   if (e.key === "Enter" && !e.shiftKey) {
     const mod = isModEvent(e);
     if (!mod && sendKeystroke.value === "modifier-enter") return;
@@ -1687,6 +1739,9 @@ function handleViewportResize() {
 }
 
 onMounted(() => {
+  window.addEventListener("keydown", trackAlt);
+  window.addEventListener("keyup", trackAlt);
+  window.addEventListener("blur", clearAlt);
   window.addEventListener("resize", handleResize);
   window.addEventListener("shelley:send-keystroke-change", onSendKeystrokeChange);
   window.addEventListener("keydown", trackMod);
@@ -1698,6 +1753,9 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  window.removeEventListener("keydown", trackAlt);
+  window.removeEventListener("keyup", trackAlt);
+  window.removeEventListener("blur", clearAlt);
   disposed = true;
   const sessions = new Set(attachmentSessions.values());
   if (recordingSubmission.value) sessions.add(recordingSubmission.value.attachmentSession);
