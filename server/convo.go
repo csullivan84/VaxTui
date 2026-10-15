@@ -567,9 +567,7 @@ func (cm *ConversationManager) Hydrate(ctx context.Context) error {
 		var err error
 		if cm.role == roleBtwReader {
 			systemMsg, err = cm.recreateBtwReaderSystemPrompt(ctx)
-		} else if cm.role != roleTopLevel {
-			systemMsg, err = cm.createSubagentSystemPrompt(ctx)
-		} else if conversation.UserInitiated {
+		} else if cm.role != roleTopLevel || conversation.UserInitiated {
 			systemMsg, err = cm.createSystemPrompt(ctx)
 		}
 		if err != nil {
@@ -1398,11 +1396,12 @@ func (cm *ConversationManager) takeInjectable(ctx context.Context, generation ui
 		}); err != nil {
 			return inj, fmt.Errorf("reload compacted history: %w", err)
 		}
-		history, _, err := cm.partitionMessages(rows)
+		// The system prompt may have been refreshed with it.
+		history, system, err := cm.partitionMessages(rows)
 		if err != nil {
 			return inj, fmt.Errorf("rebuild compacted history: %w", err)
 		}
-		inj.History = history
+		inj.History, inj.System = history, system
 	}
 	queued, err := cm.db.GetQueuedMessages(ctx, cm.conversationID)
 	if err != nil {
@@ -1798,9 +1797,36 @@ func (cm *ConversationManager) mcpServerInfos(ctx context.Context) ([]MCPServerI
 }
 
 func (cm *ConversationManager) createSystemPrompt(ctx context.Context) (*generated.Message, error) {
-	systemPrompt := cm.conversationOptions.SystemPrompt
+	prompt, err := cm.renderSystemPrompt(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return cm.storeSystemPrompt(ctx, prompt)
+}
+
+// renderedSystemPrompt is a system prompt ready to store: its text and the
+// tools and skills shown with it.
+type renderedSystemPrompt struct {
+	text    string
+	display map[string]any
+}
+
+// renderSystemPrompt renders the system prompt the conversation would have
+// now, without storing it. A BTW reader keeps the prompt it was given, so it
+// renders none.
+func (cm *ConversationManager) renderSystemPrompt(ctx context.Context) (renderedSystemPrompt, error) {
+	switch cm.role {
+	case roleBtwReader:
+		return renderedSystemPrompt{}, nil
+	case roleTopLevel:
+	default:
+		return cm.renderSubagentSystemPrompt(ctx)
+	}
+	cm.mu.Lock()
+	text := cm.conversationOptions.SystemPrompt
+	cm.mu.Unlock()
 	var promptSkills []skills.Skill
-	if systemPrompt == "" {
+	if text == "" {
 		var opts []SystemPromptOption
 		if cm.userEmail != "" {
 			opts = append(opts, WithUserEmail(cm.userEmail))
@@ -1811,29 +1837,22 @@ func (cm *ConversationManager) createSystemPrompt(ctx context.Context) (*generat
 			opts = append(opts, WithMCPServers(servers))
 		}
 		var err error
-		systemPrompt, promptSkills, err = generateSystemPromptWithIntegrationSkills(cm.cwd, cm.integrationSkills.Skills(ctx), opts...)
+		text, promptSkills, err = generateSystemPromptWithIntegrationSkills(cm.cwd, cm.integrationSkills.Skills(ctx), opts...)
 		if err != nil {
-			return nil, fmt.Errorf("failed to generate system prompt: %w", err)
+			return renderedSystemPrompt{}, fmt.Errorf("failed to generate system prompt: %w", err)
 		}
 	}
+	return renderedSystemPrompt{text, cm.systemPromptDisplayData(promptSkills)}, nil
+}
 
-	if systemPrompt == "" {
+// storeSystemPrompt stores prompt as the conversation's system message. It
+// stores nothing, and returns nil, for an empty prompt.
+func (cm *ConversationManager) storeSystemPrompt(ctx context.Context, prompt renderedSystemPrompt) (*generated.Message, error) {
+	if prompt.text == "" {
 		cm.logger.Info("Skipping empty system prompt generation")
 		return nil, nil
 	}
-
-	systemMessage := llm.Message{
-		Role:    llm.MessageRoleUser,
-		Content: []llm.Content{{Type: llm.ContentTypeText, Text: systemPrompt}},
-	}
-
-	created, err := cm.db.CreateMessage(ctx, db.CreateMessageParams{
-		ConversationID: cm.conversationID,
-		Type:           db.MessageTypeSystem,
-		LLMData:        systemMessage,
-		UsageData:      llm.Usage{},
-		DisplayData:    cm.systemPromptDisplayData(promptSkills),
-	})
+	created, err := cm.db.CreateMessage(ctx, cm.systemPromptParams(prompt))
 	if err != nil {
 		return nil, fmt.Errorf("failed to store system prompt: %w", err)
 	}
@@ -1843,8 +1862,21 @@ func (cm *ConversationManager) createSystemPrompt(ctx context.Context) (*generat
 	// the timestamp would reorder the conversation list every time a stream
 	// connects to a brand-new conversation.
 
-	cm.logger.Info("Stored system prompt", "length", len(systemPrompt))
+	cm.logger.Info("Stored system prompt", "length", len(prompt.text))
 	return created, nil
+}
+
+func (cm *ConversationManager) systemPromptParams(prompt renderedSystemPrompt) db.CreateMessageParams {
+	return db.CreateMessageParams{
+		ConversationID: cm.conversationID,
+		Type:           db.MessageTypeSystem,
+		LLMData: llm.Message{
+			Role:    llm.MessageRoleUser,
+			Content: []llm.Content{{Type: llm.ContentTypeText, Text: prompt.text}},
+		},
+		UsageData:   llm.Usage{},
+		DisplayData: prompt.display,
+	}
 }
 
 // systemPromptDisplayData builds the tool and skill metadata shown alongside a
@@ -1941,7 +1973,7 @@ func (cm *ConversationManager) systemPromptDisplayData(promptSkills []skills.Ski
 	return systemPromptDisplayData(cfg, promptSkills)
 }
 
-func (cm *ConversationManager) createSubagentSystemPrompt(ctx context.Context) (*generated.Message, error) {
+func (cm *ConversationManager) renderSubagentSystemPrompt(ctx context.Context) (renderedSystemPrompt, error) {
 	// Only subagents use MCP tools; internal workers (commit tours,
 	// transcriptions) don't, and notifyMCPServersChanged skips them too.
 	var mcpServers []MCPServerInfo
@@ -1952,34 +1984,11 @@ func (cm *ConversationManager) createSubagentSystemPrompt(ctx context.Context) (
 			mcpServers = servers
 		}
 	}
-	systemPrompt, promptSkills, err := generateSubagentSystemPromptWithIntegrationSkills(cm.cwd, cm.role == roleSubagent, cm.integrationSkills.Skills(ctx), mcpServers)
+	text, promptSkills, err := generateSubagentSystemPromptWithIntegrationSkills(cm.cwd, cm.role == roleSubagent, cm.integrationSkills.Skills(ctx), mcpServers)
 	if err != nil {
-		return nil, fmt.Errorf("failed to generate subagent system prompt: %w", err)
+		return renderedSystemPrompt{}, fmt.Errorf("failed to generate subagent system prompt: %w", err)
 	}
-
-	if systemPrompt == "" {
-		cm.logger.Info("Skipping empty subagent system prompt generation")
-		return nil, nil
-	}
-
-	systemMessage := llm.Message{
-		Role:    llm.MessageRoleUser,
-		Content: []llm.Content{{Type: llm.ContentTypeText, Text: systemPrompt}},
-	}
-
-	created, err := cm.db.CreateMessage(ctx, db.CreateMessageParams{
-		ConversationID: cm.conversationID,
-		Type:           db.MessageTypeSystem,
-		LLMData:        systemMessage,
-		UsageData:      llm.Usage{},
-		DisplayData:    cm.systemPromptDisplayData(promptSkills),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to store subagent system prompt: %w", err)
-	}
-
-	cm.logger.Info("Stored subagent system prompt", "length", len(systemPrompt))
-	return created, nil
+	return renderedSystemPrompt{text, cm.systemPromptDisplayData(promptSkills)}, nil
 }
 
 func subagentPromptCacheKey(system []llm.SystemContent, modelID string) string {
