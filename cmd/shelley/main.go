@@ -188,6 +188,9 @@ func runServe(global GlobalConfig, args []string) {
 	fs.Parse(args)
 
 	logger := setupLogging(global.Debug)
+	if err := server.ReapInheritedChildren(); err != nil {
+		logger.Error("Failed to reap processes left by the previous binary", "error", err)
+	}
 
 	// Background job logs and large-output dumps are never kept forever.
 	if n := claudetool.PruneStaleTempFiles(time.Now()); n > 0 {
@@ -231,6 +234,7 @@ func runServe(global GlobalConfig, args []string) {
 	svr.SetModelRefresher(llmConfig.RefreshBuiltModels)
 	svr.SetProviderStore("")
 	svr.Banner = *banner
+	svr.SocketActivated = *systemdActivation
 
 	// Load notification channels from DB.
 	svr.ReloadNotificationChannels()
