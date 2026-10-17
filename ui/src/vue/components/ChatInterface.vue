@@ -521,6 +521,13 @@
       @close="closeImageComment"
     />
 
+    <MarkdownDocModal
+      v-if="markdownDoc"
+      :key="markdownDoc.url"
+      :doc="markdownDoc"
+      @close="closeMarkdownDoc"
+    />
+
     <!-- Diff Viewer -->
     <DiffViewer
       :cwd="(diffViewerCwd || currentConversation?.cwd || selectedCwd) as string"
@@ -628,6 +635,7 @@ import { useFeatureFlag } from "../composables/featureFlags";
 import { useVersionChecker } from "../composables/versionChecker";
 import { provideToolProgress } from "../composables/toolProgress";
 import { closeImageComment, useImageCommentTarget } from "../composables/imageComment";
+import { closeMarkdownDoc, useMarkdownDoc } from "../composables/markdownDoc";
 import { isImeComposing } from "../../utils/imeComposing";
 import { focusInPlace } from "../../utils/focusInPlace";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
@@ -700,6 +708,7 @@ import MessageSelectionToolbar from "./MessageSelectionToolbar.vue";
 import DiffViewer from "./DiffViewer.vue";
 import type { ReviewConversationStart } from "./useReviewRecording";
 import ImageCommentModal from "./ImageCommentModal.vue";
+import MarkdownDocModal from "./MarkdownDocModal.vue";
 import GitGraphViewer from "./GitGraphViewer.vue";
 import AgentsMdEditorModal from "./AgentsMdEditorModal.vue";
 import TerminalPanel from "./TerminalPanel.vue";
@@ -1166,6 +1175,7 @@ const diffCommentText = ref("");
 // The image being annotated, if any (module state so any image in the message
 // tree can open the view without prop drilling).
 const imageCommentTarget = useImageCommentTarget();
+const markdownDoc = useMarkdownDoc();
 const agentWorking = ref(false);
 /** Tools that finished during the turn that just ended (for StatusAnnouncer). */
 const toolsCompletedThisTurn = ref(0);
@@ -4462,6 +4472,7 @@ watch(
     // An annotation view belongs to the image it was opened from; switching
     // conversations leaves it stranded.
     closeImageComment();
+    closeMarkdownDoc();
     clearConversationLoading();
     lastReviewedSeq.value = loadReviewedSeq(id);
     showResumeUnread.value = false;
@@ -5490,7 +5501,8 @@ onUnmounted(() => {
   mobileMq.removeEventListener("change", onMobileChange);
   if (loadingProgressDelay) clearTimeout(loadingProgressDelay);
   if (highlightTimeout) clearTimeout(highlightTimeout);
-  // Module state: an image left open would reappear over the next conversation.
+  // Module state: a view left open would reappear over the next conversation.
   closeImageComment();
+  closeMarkdownDoc();
 });
 </script>
