@@ -598,7 +598,10 @@ const terminalCount = computed(
   () => ctx.terminalCounts.value[props.conversation.conversation_id] ?? 0,
 );
 const runningSubagentCount = computed(
-  () => conversationSubagents.value.filter((agent) => agent.working).length,
+  () =>
+    conversationSubagents.value.filter(
+      (agent) => agent.working || agent.running_background_jobs > 0,
+    ).length,
 );
 function taskTooltip(count: number): string {
   return `${count} task${count === 1 ? "" : "s"} running`;
