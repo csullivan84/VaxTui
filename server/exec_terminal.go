@@ -87,7 +87,6 @@ func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 			slug = *conv.Slug
 		}
 	}
-	extraEnv := buildTerminalEnv(conversationID, slug, model, userEmail, cwd, s.listenPort, s.socketPath)
 	if termID == "" {
 		workspace, workspaceErr := s.workspaceForTerminal(ctx, workspaceID, cwd)
 		if workspaceErr != nil {
@@ -96,10 +95,15 @@ func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		workspaceID = workspace.ID
-		if cwd == "" {
+		// A missing or deleted directory starts in the workspace instead.
+		if !isDir(cwd) {
 			cwd = workspace.Path
 		}
 	}
+	// Resolve the cwd before building the env so SHELLEY_CWD and
+	// SHELLEY_GIT_ROOT describe the directory the command actually runs in.
+	cwd = terminalCwd(cwd)
+	extraEnv := buildTerminalEnv(conversationID, slug, model, userEmail, cwd, s.listenPort, s.socketPath)
 	sess, dc, err := s.attachOrSpawn(termID, cmd, cwd, conversationID, cols, rows, extraEnv, workspaceID)
 	if err != nil {
 		wsjson.Write(ctx, conn, ExecMessage{Type: "error", Data: err.Error()})
