@@ -181,7 +181,7 @@ func runServe(global GlobalConfig, args []string) {
 	port := fs.String("port", "9000", "Port to listen on")
 	host := fs.String("host", "", "Address to listen on; empty listens on all interfaces")
 	portFile := fs.String("port-file", "", "Write the actual listening port to this file (useful with --port 0)")
-	systemdActivation := fs.Bool("systemd-activation", false, "Use systemd socket activation (listen on fd from systemd)")
+	systemdActivation := fs.Bool("systemd-activation", false, "Use systemd socket activation (listen on fd 3; TCP or Unix socket)")
 	requireHeader := fs.String("require-header", "", "Require this header on all API requests (e.g., X-Exedev-Userid)")
 	socketPath := fs.String("socket", client.DefaultSocketPath(), "Path to Unix socket for local CLI client access (set to 'none' to disable)")
 	banner := fs.String("banner", "", "If set, shows this text in a banner at the top of the UI (useful for marking demo instances)")
