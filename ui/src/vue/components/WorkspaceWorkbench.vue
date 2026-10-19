@@ -44,7 +44,7 @@ defineProps<{
 const emit = defineEmits<{
   comment: [text: string];
   saved: [path: string];
-  attached: [id: string, termId: string, closeOnExit: boolean];
+  attached: [id: string, termId: string | null, closeOnExit: boolean];
   close: [id: string];
   "insert-into-input": [text: string];
   "auto-focus-consumed": [];

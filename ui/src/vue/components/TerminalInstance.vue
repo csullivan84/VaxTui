@@ -67,8 +67,8 @@ const emit = defineEmits<{
   // register/unregister: id, xterm instance, and its fit callback
   (e: "register", id: string, xterm: Terminal, fit: () => void): void;
   (e: "unregister", id: string): void;
-  // attached: id, termId, server-persisted exit policy
-  (e: "attached", id: string, termId: string, closeOnExit: boolean): void;
+  // attached: id, termId (null without a persistent session), exit policy
+  (e: "attached", id: string, termId: string | null, closeOnExit: boolean): void;
 }>();
 
 const containerRef = ref<HTMLDivElement | null>(null);
@@ -384,6 +384,18 @@ onMounted(() => {
   xterm.write(`\x1b[2m$ ${props.term.command}\x1b[0m\r\n`);
   scheduleMirrorRefresh(xterm);
 
+  // An unpersisted terminal's command ended with the websocket of the
+  // instance that ran it; connecting again would run it a second time.
+  if (props.term.unpersisted) {
+    xterm.write("\x1b[33mThis terminal ended when its connection closed.\x1b[0m\r\n");
+    scheduleMirrorRefresh(xterm);
+    settled = true;
+    emit("status-change", props.term.id, "exited", null);
+    ro = new ResizeObserver(fitAndNotifyServer);
+    ro.observe(containerRef.value);
+    return;
+  }
+
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   // If we already have a persistent session id, reattach to it and nothing
   // else: sending cmd as well would let the server silently rerun the command
@@ -421,6 +433,12 @@ onMounted(() => {
         scheduleMirrorRefresh(xterm);
       } else if (msg.type === "attached" && msg.term_id) {
         emit("attached", props.term.id, msg.term_id, msg.close_on_exit);
+      } else if (msg.type === "unpersisted") {
+        const notice = "The disk is full, so this terminal ends if this page reloads or disconnects.";
+        xterm.write(`\x1b[33m${notice}\x1b[0m\r\n`);
+        scheduleMirrorRefresh(xterm);
+        announceA11y(notice);
+        emit("attached", props.term.id, null, props.term.closeOnExit);
       } else if (msg.type === "exit") {
         const code = parseInt(msg.data, 10) || 0;
         const color = code === 0 ? "32" : "31";

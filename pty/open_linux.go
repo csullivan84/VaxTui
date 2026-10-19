@@ -105,3 +105,7 @@ func checkPeer(master, slave *os.File) error {
 	}
 	return nil
 }
+
+// Pollable returns master, a master from Start: on Linux Start already
+// registers it with the runtime poller.
+func Pollable(master *os.File) (*os.File, error) { return master, nil }

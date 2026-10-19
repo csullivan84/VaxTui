@@ -24,4 +24,7 @@ export interface EphemeralTerminal {
   model?: string;
   herdId?: string;
   herdName?: string;
+  // unpersisted is set when the server ran the command without a persistent
+  // session (the disk is full). It ends with its websocket and has no termId.
+  unpersisted?: boolean;
 }

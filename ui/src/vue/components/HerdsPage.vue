@@ -914,8 +914,9 @@ function focusMember(m: HerdMember) {
   liveAnnouncement.value = `Focused terminal for ${m.label}`;
 }
 
-function onFocusAttached(_id: string, termId: string) {
-  focusedTermId.value = termId;
+// The herd view only reattaches existing sessions, so termId is never null.
+function onFocusAttached(_id: string, termId: string | null) {
+  if (termId) focusedTermId.value = termId;
 }
 
 async function openMember(m: HerdMember) {
