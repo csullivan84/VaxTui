@@ -105,6 +105,112 @@ func TestSearchConversationsPreferSlugMatches(t *testing.T) {
 	}
 }
 
+func TestSearchConversationsFTSShortQueries(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	ctx := t.Context()
+
+	active, err := db.CreateConversation(ctx, stringPtr("pelican-猫咪-jq-r"), true, nil, nil, ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := db.CreateConversation(ctx, stringPtr("pelican-猫咪-jq-r-archived"), true, nil, nil, ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ArchiveConversation(ctx, archived.ConversationID); err != nil {
+		t.Fatal(err)
+	}
+	messageOnly, err := db.CreateConversation(ctx, stringPtr("notes"), true, nil, nil, ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.CreateMessage(ctx, CreateMessageParams{
+		ConversationID: messageOnly.ConversationID,
+		Type:           MessageTypeAgent,
+		LLMData:        map[string]any{"Content": []any{map[string]any{"Type": 2, "Text": "A pelican 猫咪 nearby; use jq and R"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		query       string
+		matchesBody bool
+	}{
+		{"p", false},
+		{"pe", false},
+		{"猫", false},
+		{"猫咪", true},
+		{"j", false},
+		{"jq", true},
+		{"JQ", true},
+		{"r", true},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			results, err := db.SearchConversationsFTS(ctx, tc.query, 50, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := make([]string, len(results))
+			for i, result := range results {
+				got[i] = result.ConversationID
+				if result.ConversationID != messageOnly.ConversationID && result.Snippet != "" {
+					t.Errorf("slug-only match returned a message snippet: %q", result.Snippet)
+				}
+			}
+			want := []string{active.ConversationID, archived.ConversationID}
+			if tc.matchesBody {
+				want = append(want, messageOnly.ConversationID)
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("got %v, want %v", got, want)
+			}
+			if tc.matchesBody && !strings.Contains(results[2].Snippet, SnippetMarkStart) {
+				t.Fatalf("message match missing highlighted snippet: %#v", results[2])
+			}
+			page, err := db.SearchConversationsFTS(ctx, tc.query, 1, int64(len(want)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(page) != 0 {
+				t.Fatalf("result past the last page: %#v", page)
+			}
+		})
+	}
+
+	results, err := db.SearchConversationsFTS(ctx, "pel", 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 3 || results[2].ConversationID != messageOnly.ConversationID || results[2].Snippet == "" {
+		t.Fatalf("three-character prefix did not search messages: %#v", results)
+	}
+
+	for _, tc := range []struct {
+		query string
+		match bool
+	}{
+		{"jq r", true},
+		{"JQ peli", true},
+		{"j peli", false},
+		{"j q", false},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			results, err := db.SearchConversationsFTS(ctx, tc.query, 50, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.match {
+				if len(results) != 1 || results[0].ConversationID != messageOnly.ConversationID || results[0].Snippet == "" {
+					t.Fatalf("expected message-only match: %#v", results)
+				}
+			} else if len(results) != 0 {
+				t.Fatalf("short terms matched message prefixes: %#v", results)
+			}
+		})
+	}
+}
+
 func TestSearchConversationsFTS(t *testing.T) {
 	db := setupTestDB(t)
 	defer db.Close()
