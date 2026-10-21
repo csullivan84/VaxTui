@@ -663,6 +663,7 @@ import {
   reconcileComposerDraft,
 } from "../../services/draftCache";
 import { setFaviconStatus } from "../../services/favicon";
+import { workingConversationIds } from "../../utils/workingConversations";
 import {
   modelSetupHintKeys,
   canSendWithModel,
@@ -1405,6 +1406,12 @@ const showKeyboardHelp = ref(false);
 /** Highest sequence_id the user has reviewed in the current conversation. */
 const lastReviewedSeq = ref(0);
 const showResumeUnread = ref(false);
+const conversationWorking = computed(
+  () =>
+    agentWorking.value ||
+    (!!props.conversationId &&
+      workingConversationIds(conversations.value).has(props.conversationId)),
+);
 const resumingInterrupted = ref(false);
 const cancelling = ref(false);
 const contextWindowSize = ref(0);
@@ -4561,6 +4568,7 @@ const statusContentProps = computed(() => {
     streamStatus: props.streamStatus,
     error: error.value,
     agentWorking: agentWorking.value,
+    working: conversationWorking.value,
     interrupted: conversationInterrupted.value,
     resumingInterrupted: resumingInterrupted.value,
     cancelling: cancelling.value,
@@ -4834,11 +4842,16 @@ watch(messages, (current) => {
   }
 });
 
-// Favicon working indicator + tool-count for end-of-turn SR announce.
+// Favicon working indicator: on until delegated work (background jobs,
+// subagents) ends too. The spoken status stays on the foreground turn.
+watch(conversationWorking, (working) => setFaviconStatus(working ? "working" : "ready"), {
+  immediate: true,
+});
+
+// Tool-count for end-of-turn SR announce.
 watch(agentWorking, (working, wasWorking) => {
   if (working) {
     beginModelHealthRequest();
-    setFaviconStatus("working");
     toolsCompletedThisTurn.value = 0;
     toolStatsThisTurn.value = null;
     turnCancelled.value = false;
@@ -4863,7 +4876,6 @@ watch(agentWorking, (working, wasWorking) => {
     }
     activeModelHealth = null;
   }
-  setFaviconStatus("ready");
 });
 
 // ---- conversation switch: hydrate + subscribe ----
