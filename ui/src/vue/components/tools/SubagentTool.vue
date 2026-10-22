@@ -38,7 +38,7 @@
         <span v-if="model" class="tool-tag">{{ model }}</span>
         <ToolStatusIcon v-if="isComplete && hasError" state="error" class="tool-error" />
         <ToolStatusIcon v-if="isComplete && !hasError" state="ok" class="tool-success" />
-        <span class="tool-command" :title="prompt">{{ firstLine }}</span>
+        <span class="tool-command">{{ firstLine }}</span>
       </div>
       <button
         type="button"

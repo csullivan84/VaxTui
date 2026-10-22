@@ -13,7 +13,7 @@
     >
       <div class="tool-summary">
         <span class="tool-emoji" :class="{ running: isRunning }" aria-hidden="true">🔍</span>
-        <span class="tool-command" :title="preview || undefined">
+        <span class="tool-command">
           {{ title }}<span v-if="preview">: </span
           ><span v-if="preview" class="web-search-query-preview">{{ preview }}</span>
         </span>

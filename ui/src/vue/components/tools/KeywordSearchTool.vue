@@ -15,7 +15,7 @@
     >
       <div class="tool-summary">
         <span class="tool-emoji" :class="{ running: isRunning }" aria-hidden="true">🔍</span>
-        <span class="tool-command" :title="fullText">{{ displayText }}</span>
+        <span class="tool-command">{{ displayText }}</span>
         <ToolStatusIcon v-if="isComplete && hasError" state="error" class="tool-error" />
         <ToolStatusIcon v-if="isComplete && !hasError" state="ok" class="tool-success" />
       </div>
