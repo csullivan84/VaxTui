@@ -378,6 +378,9 @@
 
       <!-- Error banner -->
       <div v-if="error && diffView === 'files'" class="diff-viewer-error">{{ error }}</div>
+      <div v-else-if="highlightsError && diffView === 'files'" class="diff-viewer-error">
+        {{ highlightsError }}
+      </div>
 
       <!-- Main content -->
       <div
@@ -424,6 +427,9 @@
                         >{{ workingChangesStatus(d).label }}</span
                       >
                       <span v-if="d.hasTour" class="commit-picker-tour-badge">tour</span>
+                      <span v-if="d.hasHighlights" class="commit-picker-highlights-badge"
+                        >highlights</span
+                      >
                     </div>
                     <div
                       v-if="d.id !== 'working' && ((d.refs ?? []).length > 0 || d.isMergeBase)"
@@ -468,7 +474,11 @@
             </template>
             <template v-else>
               <div class="diff-viewer-sidebar-label">
-                <span>Commit Messages and Files</span>
+                <span>{{
+                  highlights
+                    ? "Commit Messages and Files by Importance"
+                    : "Commit Messages and Files"
+                }}</span>
                 <span v-if="fileIndexIndicator" class="diff-viewer-file-index">{{
                   fileIndexIndicator
                 }}</span>
@@ -480,6 +490,7 @@
                     <DiffFileTree
                       :entries="treeEntries"
                       :selected-real-path="selectedFile"
+                      :ordered="!!highlights"
                       @select="selectSidebarFile"
                     />
                   </div>
@@ -562,6 +573,9 @@
                   <span class="diff-viewer-text-number" aria-hidden="true">{{ line.number }}</span>
                   <span class="diff-viewer-text-kind" aria-hidden="true">{{ line.marker }}</span>
                   <code>{{ line.text || " " }}</code>
+                  <span v-if="line.highlight" class="diff-viewer-text-highlight" aria-hidden="true"
+                    >★ {{ line.highlight }}</span
+                  >
                 </li>
               </ol>
             </section>
@@ -725,7 +739,11 @@
         :key="commentDialogOpens"
         v-model:text="commentText"
         :where="lineCommentLabel(showCommentDialog, true)"
-        :quoted="showCommentDialog.selectedText"
+        :quoted="
+          showCommentDialog.highlight
+            ? `${showCommentDialog.selectedText}\n${highlightQuote(showCommentDialog.highlight)}`
+            : showCommentDialog.selectedText
+        "
         @submit="handleAddComment"
         @cancel="showCommentDialog = null"
       />
@@ -751,6 +769,7 @@ import { loadMonaco } from "../../services/monaco";
 import { isDarkModeActive } from "../../services/theme";
 import { buildTourCommentBlock, type TourCommentTarget } from "../composables/tourComments";
 import {
+  highlightQuote,
   lineCommentLabel,
   truncateWithEllipsis,
   useMonacoComments,
@@ -781,10 +800,22 @@ import {
   useReviewRecording,
   type ReviewConversationStart,
 } from "./useReviewRecording";
-import { COMMIT_MESSAGES_DIR, treeRealPathOrder, type DiffFileTreeEntry } from "./diffFileTree";
+import {
+  COMMIT_MESSAGES_DIR,
+  orderedRealPathOrder,
+  treeRealPathOrder,
+  type DiffFileTreeEntry,
+} from "./diffFileTree";
+import { highlightsByFile, orderByHighlights, showHighlights } from "./commitHighlights";
 import { buildTourContents } from "./commitTourContents";
 import { defaultDiffSelection, workingChangesStatus } from "./diffViewerModel";
-import type { GitDiffInfo, GitFileInfo, GitFileDiff, GitCommitMessage } from "../../types";
+import type {
+  CommitHighlights,
+  GitDiffInfo,
+  GitFileInfo,
+  GitFileDiff,
+  GitCommitMessage,
+} from "../../types";
 
 const props = defineProps<{
   cwd: string;
@@ -817,6 +848,7 @@ type LinearDiffLine = {
   number: string;
   text: string;
   ariaLabel: string;
+  highlight?: string;
 };
 
 const COMMIT_MSG_PREFIX = "commit-message:";
@@ -893,6 +925,12 @@ function openSelectedFile() {
   workspace.openFile(`${gitRoot.value.replace(/\/+$/, "")}/${selectedFile.value}`);
   emit("close");
 }
+// Highlights for the selected single commit, if it has any; they order
+// `files` and annotate lines in the editor.
+const highlights = ref<CommitHighlights | null>(null);
+// Files still load, unranked, when highlights fail to.
+const highlightsError = ref<string | null>(null);
+const highlightsByPath = computed(() => highlightsByFile(highlights.value));
 let pendingInitialFile: string | undefined;
 let loadDiffsRequestId = 0;
 let loadFilesRequestId = 0;
@@ -976,6 +1014,9 @@ function toggleReadingMode() {
 
 const linearDiffLines = computed<LinearDiffLine[]>(() => {
   if (!fileDiff.value) return [];
+  const fileHighlights = new Map(
+    (highlightsByPath.value.get(fileDiff.value.path) ?? []).map((h) => [h.line, h.comment]),
+  );
   const rows: LinearDiffLine[] = [];
   let oldNumber = 0;
   let newNumber = 0;
@@ -991,13 +1032,15 @@ const linearDiffLines = computed<LinearDiffLine[]>(() => {
         : edit.kind === "removed"
           ? `old line ${oldNumber}`
           : `new line ${newNumber}`;
+    const highlight = edit.kind === "removed" ? undefined : fileHighlights.get(newNumber);
     rows.push({
       key: `${edit.kind}:${oldNumber}:${newNumber}:${rows.length}`,
       kind: edit.kind,
       marker: edit.kind === "added" ? "+" : edit.kind === "removed" ? "−" : " ",
       number,
       text: edit.text,
-      ariaLabel: `${spokenKind}, ${location}: ${edit.text || "blank line"}`,
+      ariaLabel: `${spokenKind}, ${location}: ${edit.text || "blank line"}${highlight ? `. Highlight: ${highlight}` : ""}`,
+      highlight,
     });
   }
   return rows;
@@ -1006,7 +1049,8 @@ const linearDiffLines = computed<LinearDiffLine[]>(() => {
 const linearDiffSummary = computed(() => {
   const added = linearDiffLines.value.filter((line) => line.kind === "added").length;
   const removed = linearDiffLines.value.filter((line) => line.kind === "removed").length;
-  return `${added} ${added === 1 ? "line" : "lines"} added, ${removed} ${removed === 1 ? "line" : "lines"} removed.`;
+  const highlighted = linearDiffLines.value.filter((line) => line.highlight).length;
+  return `${added} ${added === 1 ? "line" : "lines"} added, ${removed} ${removed === 1 ? "line" : "lines"} removed.${highlighted ? ` ${highlighted} ${highlighted === 1 ? "highlight" : "highlights"}.` : ""}`;
 });
 function setLayout(v: "header" | "sidebar") {
   layout.value = v;
@@ -1072,6 +1116,7 @@ const {
   attach: attachComments,
   handleAddComment,
   openCommentFromPrompt,
+  commentOnHighlight,
   reset: resetComments,
 } = useMonacoComments({
   monaco: () => monacoMod,
@@ -1420,6 +1465,8 @@ watch(
       fileDiff.value = null;
       selectedFile.value = null;
       files.value = [];
+      highlights.value = null;
+      highlightsError.value = null;
       selectedDiff.value = null;
       selectedTo.value = "working";
       diffs.value = [];
@@ -1528,6 +1575,7 @@ function createEditor() {
   });
 }
 let commentsCleanup: (() => void) | null = null;
+let highlightsCleanup: (() => void) | null = null;
 
 function disposeEditor() {
   diffUpdateDisposable?.dispose();
@@ -1535,6 +1583,8 @@ function disposeEditor() {
   if (!diffEditor) return;
   commentsCleanup?.();
   commentsCleanup = null;
+  highlightsCleanup?.();
+  highlightsCleanup = null;
   const model = diffEditor.getModel();
   diffEditor.dispose();
   model?.original.dispose();
@@ -1629,6 +1679,8 @@ function applyFileDiffToEditor() {
   const modifiedModel = monaco.editor.createModel(fd.newContent, language, modifiedUri);
 
   const prev = diffEditor.getModel();
+  highlightsCleanup?.();
+  highlightsCleanup = null;
   diffEditor.setModel({ original: originalModel, modified: modifiedModel });
   prev?.original.dispose();
   prev?.modified.dispose();
@@ -1653,11 +1705,29 @@ function applyFileDiffToEditor() {
   });
   diffEditor.getModifiedEditor().updateOptions({ readOnly, dragAndDrop });
 
+  const fileHighlights = isCommitMsg ? [] : (highlightsByPath.value.get(fd.path) ?? []);
+  if (fileHighlights.length > 0) {
+    const editor = diffEditor.getModifiedEditor();
+    highlightsCleanup = showHighlights(monaco, editor, fileHighlights, (highlight) =>
+      commentOnHighlight(
+        highlight.line,
+        editor.getModel()?.getLineContent(highlight.line) ?? "",
+        highlight.comment,
+      ),
+    );
+  }
+  // Open at the file's first highlight, else its first change.
+  const revealLine = fileHighlights[0]?.line ?? null;
+
   let hasScrolledToFirstChange = false;
   const scrollToFirstChange = () => {
     if (hasScrolledToFirstChange || !diffEditor) return;
     const changes = diffEditor.getLineChanges();
-    if (changes && changes.length > 0) {
+    // Wait for the diff so its alignment doesn't shift the revealed line.
+    if (changes && revealLine !== null) {
+      hasScrolledToFirstChange = true;
+      revealHighlight(revealLine);
+    } else if (changes && changes.length > 0) {
       hasScrolledToFirstChange = true;
       const firstChange = changes[0];
       const targetLine = firstChange.modifiedStartLineNumber || 1;
@@ -1675,6 +1745,20 @@ function applyFileDiffToEditor() {
 watch([monacoLoaded, fileDiff, readingMode, showBinaryAsText], () => applyFileDiffToEditor(), {
   flush: "post",
 });
+
+function revealHighlight(line: number) {
+  if (!diffEditor) return;
+  const editor = diffEditor.getModifiedEditor();
+  editor.revealLineInCenter(line);
+  editor.setPosition({ lineNumber: line, column: 1 });
+  // Change navigation continues from the highlight.
+  const changes = diffEditor.getLineChanges() ?? [];
+  let index = -1;
+  for (let i = 0; i < changes.length; i++) {
+    if ((changes[i].modifiedStartLineNumber || 1) <= line) index = i;
+  }
+  currentChangeIndex.value = index;
+}
 
 // --- Data loaders ---
 async function loadDiffs() {
@@ -1747,10 +1831,21 @@ async function loadFiles(diffId: string) {
     diffId === "working"
       ? Promise.resolve<GitCommitMessage[]>([])
       : api.getGitCommitMessages(cwd, diffId, toArg).catch(() => []);
+  // Highlights describe one commit, so they apply only to its own diff.
+  const hasHighlights =
+    toArg === "self" && !!diffs.value.find((diff) => diff.id === diffId)?.hasHighlights;
+  const highlightsPromise = hasHighlights
+    ? api.getGitHighlights(cwd, diffId).catch((err) => {
+        if (requestId === loadFilesRequestId) highlightsError.value = String(err);
+        return null;
+      })
+    : Promise.resolve(null);
 
   loadFileDiffRequestId++;
   selectedFile.value = null;
   fileDiff.value = null;
+  highlights.value = null;
+  highlightsError.value = null;
   try {
     loading.value = true;
     error.value = null;
@@ -1773,9 +1868,15 @@ async function loadFiles(diffId: string) {
       selectedFile.value = pickFrom(commitFileEntries);
     }
 
-    const realFiles = (await filesPromise) || [];
+    const [realFiles, loadedHighlights] = await Promise.all([filesPromise, highlightsPromise]);
     if (requestId !== loadFilesRequestId) return;
-    const allFiles = [...commitFileEntries, ...realFiles];
+    highlights.value = loadedHighlights;
+    const allFiles = [
+      ...commitFileEntries,
+      ...(loadedHighlights
+        ? orderByHighlights(realFiles || [], loadedHighlights.files)
+        : realFiles || []),
+    ];
     files.value = allFiles;
     if (!selectedFile.value) selectedFile.value = pickFrom(allFiles);
   } catch (err) {
@@ -2097,11 +2198,14 @@ const treeEntries = computed<DiffFileTreeEntry[]>(() => {
       status: f.status,
       additions: f.additions,
       deletions: f.deletions,
+      highlightCount: highlightsByPath.value.get(f.path)?.length,
     };
   });
 });
 
-const navOrder = computed(() => treeRealPathOrder(treeEntries.value));
+const navOrder = computed(() =>
+  highlights.value ? orderedRealPathOrder(treeEntries.value) : treeRealPathOrder(treeEntries.value),
+);
 watch(navOrder, (v) => (navOrderRef.value = v), { immediate: true });
 
 const tourContents = computed(() =>
@@ -2216,6 +2320,8 @@ function fileOptionLabel(file: GitFileInfo): string {
   if (file.additions > 0) label += ` (+${file.additions})`;
   if (file.deletions > 0) label += ` (-${file.deletions})`;
   if (file.isGenerated) label += " [generated]";
+  const count = highlightsByPath.value.get(file.path)?.length ?? 0;
+  if (count > 0) label += `, ${count} ${count === 1 ? "highlight" : "highlights"}`;
   return label;
 }
 
