@@ -11,7 +11,7 @@
      in customModelConstants.ts. -->
 <template>
   <Modal
-    :is-open="isOpen"
+    :is-open="mode !== null"
     :title="t('manageModels')"
     class-name="modal-xwide"
     @close="emit('close')"
@@ -193,7 +193,7 @@ import { API_TYPE_LABELS, PROVIDER_LABELS } from "./customModelConstants";
 import { useI18n } from "../composables/i18n";
 import { api, customModelsApi, type AvailableModel, type CustomModel } from "../../services/api";
 
-const props = defineProps<{ isOpen: boolean }>();
+const props = defineProps<{ mode: "manage" | "add" | null }>();
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "modelsChanged"): void;
@@ -407,9 +407,10 @@ async function handleRefreshModels() {
 }
 
 watch(
-  () => props.isOpen,
-  (open) => {
-    if (open) {
+  () => props.mode,
+  (mode) => {
+    if (mode) {
+      if (mode === "add") handleAddNew();
       loadModels();
       const initData = window.__SHELLEY_INIT__;
       if (initData?.models) {

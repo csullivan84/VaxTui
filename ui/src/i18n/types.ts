@@ -381,7 +381,7 @@ export interface TranslationKeys {
   sendMessageToStart: string;
   noModelsTitle: string;
   noModelsExeNote: string;
-  noModelsLocalNote: string;
+  noModelsAddLink: string;
   noModelsExeRefresh: string;
   noModelSelectedPlaceholder: string;
 
