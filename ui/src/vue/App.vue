@@ -107,8 +107,8 @@
             :conversation-id="currentConversationId"
             :workspace-id="currentWorkspace?.id"
             :stream-status="streamStatus"
-            :disk-space-status="diskSpaceStatus"
-            :on-disk-space-status="applyDiskSpaceStatus"
+            :resource-statuses="Object.values(resourceStatuses)"
+            :on-resource-status="applyResourceStatus"
             :reconnect-nonce="reconnectNonce"
             :on-open-drawer="() => (drawerOpen = true)"
             :on-new-conversation="startNewConversation"
@@ -396,7 +396,8 @@ import {
   type Conversation,
   type ConversationWithState,
   type ConversationListPatchEvent,
-  type DiskSpaceStatus,
+  type ResourceKind,
+  type ResourceStatus,
   type ChatRequest,
 } from "../types";
 import { api, ApiError, type OnboardingStatus, type Workspace } from "../services/api";
@@ -666,16 +667,20 @@ const streamStatus = ref<StreamStatus>("connected");
 // Whether the global stream has reported itself open; streamStatus starts as
 // connected before it reports.
 let streamOpen = false;
-// Server-wide low-disk notice; the server sends a snapshot on every (re)connect.
-// Revisions only order statuses from one server process: a transition that
-// could not be persisted (e.g. the disk was full) is lost on restart, so a
-// snapshot is accepted even when its revision is older.
-const diskSpaceStatus = ref<DiskSpaceStatus | null>(null);
-function applyDiskSpaceStatus(status: DiskSpaceStatus, snapshot = false) {
-  if (!snapshot && diskSpaceStatus.value && status.revision < diskSpaceStatus.value.revision) {
-    return;
-  }
-  diskSpaceStatus.value = status;
+// Server-wide low disk and memory notices. Each (re)connect's snapshot
+// replaces them all, disk first, which also fixes the display order. It drops
+// kinds the server no longer monitors and is accepted even with older
+// revisions: those only order statuses of one kind from one server process,
+// and a transition that could not be persisted (e.g. the disk was full) is
+// lost on restart.
+const resourceStatuses = ref<Partial<Record<ResourceKind, ResourceStatus>>>({});
+function replaceResourceStatuses(statuses: ResourceStatus[]) {
+  resourceStatuses.value = Object.fromEntries(statuses.map((status) => [status.kind, status]));
+}
+function applyResourceStatus(status: ResourceStatus) {
+  const current = resourceStatuses.value[status.kind];
+  if (current && status.revision < current.revision) return;
+  resourceStatuses.value = { ...resourceStatuses.value, [status.kind]: status };
 }
 const reconnectNonce = ref(0);
 const showActiveTrigger = ref(0);
@@ -1520,7 +1525,8 @@ onMounted(() => {
       if (status === "connected") serverReachable();
       else serverUnreachable();
     },
-    onDiskSpaceStatus: applyDiskSpaceStatus,
+    onResourceSnapshot: replaceResourceStatuses,
+    onResourceStatus: applyResourceStatus,
     onStaleBuild: () => (uiUpdated.value = true),
     onReconnect: () => {
       readMarks.reconnected();

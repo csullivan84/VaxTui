@@ -34,6 +34,7 @@ export interface Usage {
   cache_read_input_tokens: number;
   output_tokens: number;
   cost_usd: number;
+  context_window_tokens?: number;
   model?: string;
   url?: string;
   start_time?: string | null;
@@ -56,6 +57,18 @@ export interface InPlaceCompaction {
   trims?: CompactionTrim[] | null;
   hidden_sequence_ids?: number[] | null;
   hidden_tool_use_ids?: string[] | null;
+}
+
+export interface ResourceStatus {
+  kind: ResourceKind;
+  episode_id: number;
+  revision: number;
+  active: boolean;
+  critical: boolean;
+  dismissed: boolean;
+  available_bytes: number;
+  total_bytes: number;
+  stall_percent: number;
 }
 
 export interface ApiMessageForTS {
@@ -106,16 +119,6 @@ export interface NotificationEventForTS {
   payload?: any;
 }
 
-export interface DiskSpaceStatus {
-  episode_id: number;
-  revision: number;
-  active: boolean;
-  critical: boolean;
-  dismissed: boolean;
-  available_bytes: number;
-  total_bytes: number;
-}
-
 export interface StreamResponseForTS {
   conversation_id?: string;
   messages?: ApiMessageForTS[] | null;
@@ -126,7 +129,7 @@ export interface StreamResponseForTS {
   conversation_reads?: ConversationReads | null;
   heartbeat?: boolean;
   notification_event?: NotificationEventForTS | null;
-  disk_space_status?: DiskSpaceStatus | null;
+  resource_status?: ResourceStatus | null;
   max_sequence_id?: number;
 }
 
@@ -186,5 +189,7 @@ export type MessageType =
   | "modelchange"
   | "slug"
   | "inplacecompaction";
+
+export type ResourceKind = "disk" | "memory";
 
 export type EventType = string;

@@ -33,8 +33,8 @@ import (
 	"shelley.exe.dev/llm"
 	"shelley.exe.dev/mcp"
 	"shelley.exe.dev/models"
-	"shelley.exe.dev/server/diskspace"
 	"shelley.exe.dev/server/notifications"
+	"shelley.exe.dev/server/resource"
 	"shelley.exe.dev/subpub"
 	"shelley.exe.dev/ui"
 )
@@ -130,8 +130,8 @@ type StreamResponse struct {
 	UIBuild string `json:"ui_build,omitempty"`
 	// NotificationEvent is set when a notification-worthy event occurs (e.g. agent finished).
 	NotificationEvent *notifications.Event `json:"notification_event,omitempty"`
-	// DiskSpaceStatus is global, including an immediate snapshot on reconnect.
-	DiskSpaceStatus *diskspace.DiskSpaceStatus `json:"disk_space_status,omitempty"`
+	// ResourceStatus is global, including an immediate snapshot of each kind on reconnect.
+	ResourceStatus *resource.Status `json:"resource_status,omitempty"`
 	// ToolProgress is set when a running tool reports partial output.
 	ToolProgress *llm.ToolProgress `json:"tool_progress,omitempty"`
 	// StreamDelta is set when the LLM streams partial text content.
@@ -436,8 +436,13 @@ type Server struct {
 	// events to every /api/stream2 subscriber. Events are tagged with their
 	// ConversationID so clients can route them.
 	streamPub  *subpub.SubPub[StreamResponse]
-	diskSpace  atomic.Pointer[diskSpaceMonitor]
+	diskSpace  atomic.Pointer[resourceMonitor]
+	memory     atomic.Pointer[resourceMonitor]
 	shutdownCh chan struct{} // Signals background routines to stop
+
+	// resourceRecheckEvery is copied into each resource monitor at init;
+	// zero (tests) disables re-checks of active notices.
+	resourceRecheckEvery time.Duration
 	// channelChatLocks serializes deliveries per chat; see
 	// lockChannelChat. Guarded by mu.
 	channelChatLocks map[string]*channelChatLock
@@ -632,7 +637,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	api.Handle("GET /api/conversations/snapshot", compressionHandler(http.HandlerFunc(s.handleConversationsSnapshot)))
 	api.Handle("GET /api/conversations/search", compressionHandler(http.HandlerFunc(s.handleSearchConversations)))
 	api.HandleFunc("GET /api/stream2", s.handleStream)
-	api.HandleFunc("POST /api/disk-space/dismiss", s.handleDismissDiskSpace)
+	api.HandleFunc("POST /api/resources/{kind}/dismiss", s.handleDismissResource)
 	api.Handle("GET /api/conversations/archived", compressionHandler(http.HandlerFunc(s.handleArchivedConversations)))
 	api.HandleFunc("POST /api/conversations/new", s.handleNewConversation)                         // Small response
 	api.HandleFunc("POST /api/conversations/draft", s.handleCreateDraft)                           // Small response
@@ -1152,6 +1157,8 @@ func (s *Server) getOrCreateConversationManager(ctx context.Context, conversatio
 			if err := s.recordMessageWith(ctx, conversationID, message, messageID, usage, otherUsage, afterInsert); err != nil {
 				return err
 			}
+			// Tool results follow the work that fills disks and memory.
+			s.refreshResources(context.WithoutCancel(ctx))
 			if role == roleSubagent && message.EndOfTurn && message.ErrorType != llm.ErrorTypeNone {
 				s.reportFailedTurn(context.WithoutCancel(ctx), conversationID, message)
 			}
@@ -1819,7 +1826,6 @@ func (s *Server) publishConversationState(state ConversationState) {
 		s.mu.Unlock()
 	} else {
 		go s.afterGoalTurn(state.ConversationID)
-		s.refreshDiskSpace(context.Background())
 		notifEvent = s.announceTurnEnd(state.ConversationID, state.Model)
 	}
 	s.broadcast(StreamResponse{
@@ -2139,8 +2145,8 @@ func (s *Server) tcpHandler(mux http.Handler) http.Handler {
 // The Unix socket listener gets only the logger middleware (no CSRF, no requireHeader)
 // since it is local and trusted.
 func (s *Server) StartWithListeners(tcpListener net.Listener, socketPath string) error {
-	if err := s.initDiskSpace(context.Background(), diskBytes); err != nil {
-		return fmt.Errorf("initialize disk space monitor: %w", err)
+	if err := s.initResourceMonitors(context.Background()); err != nil {
+		return err
 	}
 
 	// agent_working is runtime-only state. Decide what to do with the values the
