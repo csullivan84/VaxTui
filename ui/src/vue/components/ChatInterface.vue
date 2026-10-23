@@ -4305,11 +4305,13 @@ watch(
 watch(
   readyModelIds,
   (ready) => {
-    if (!selectedModel.value) return;
     if (ready.includes(selectedModel.value)) return;
     // Prefer the server's default (or any ready model) over showing nothing,
-    // so a mere catalog reshuffle doesn't strand the composer.
-    applyModel(pickReadyModel(models.value));
+    // so a mere catalog reshuffle doesn't strand the composer. An empty
+    // selection recovers too: a draft typed before the first provider was
+    // connected can send once a model is ready, without a reload.
+    const next = pickReadyModel(models.value);
+    if (next !== selectedModel.value) applyModel(next);
   },
   { immediate: true },
 );
