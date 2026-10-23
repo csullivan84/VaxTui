@@ -795,6 +795,7 @@ import {
   type ActiveStructuredQueryEdit,
 } from "../../utils/conversationQuery";
 import { handleModifiedNavClick } from "../utils/openInNewTab";
+import { COMPOSER_ROW_ID } from "../../utils/composerRow";
 import ConversationRow from "./ConversationDrawerRow.vue";
 import ConversationQueryEditor from "./ConversationQueryEditor.vue";
 import ConversationBulkActions from "./ConversationBulkActions.vue";
@@ -2194,9 +2195,10 @@ const displayedConversations = computed<(Conversation | ConversationWithState)[]
 const displayedConversationIds = computed(
   () => new Set(displayedConversations.value.map((conversation) => conversation.conversation_id)),
 );
-// Drafts have no archive or tags to change, so selection skips them.
+// Drafts have no archive or tags to change, so selection skips them, and the
+// composer's row until the server names its conversation.
 const selectableConversations = computed(() =>
-  displayedConversations.value.filter((c) => !c.is_draft),
+  displayedConversations.value.filter((c) => !c.is_draft && c.conversation_id !== COMPOSER_ROW_ID),
 );
 const selectableIds = computed(
   () => new Set(selectableConversations.value.map((c) => c.conversation_id)),

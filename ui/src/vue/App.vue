@@ -67,7 +67,7 @@
         :is-collapsed="drawerCollapsed"
         :conversations="drawerConversations"
         :ephemeral-terminals="ephemeralTerminals"
-        :current-conversation-id="currentConversationId"
+        :current-conversation-id="drawerCurrentConversationId"
         :viewed-conversation="viewedConversation"
         :show-active-trigger="showActiveTrigger"
         :message-sent-trigger="messageSentTrigger"
@@ -81,6 +81,8 @@
         @renamed="handleConversationRenamed"
         :mark-unread="markUnread"
         @open-herds="navigateHerd(null)"
+        @pointerenter="drawerHovered = true"
+        @pointerleave="onDrawerPointerLeave"
       />
 
       <div class="main-content">
@@ -124,6 +126,9 @@
             :on-conversation-update="updateConversation"
             :on-first-message="handleFirstMessage"
             :on-draft-created="onDraftCreated"
+            :on-composer-input="onComposerInput"
+            :on-composer-submit="onComposerSubmit"
+            :on-composer-create="onComposerCreate"
             :on-distill-new-generation="handleDistillNewGeneration"
             :most-recent-cwd="workspaceCwd"
             :is-drawer-collapsed="drawerCollapsed"
@@ -430,6 +435,7 @@ import { useI18n } from "./composables/i18n";
 import { ConversationsListKey, CurrentConversationIdKey } from "./composables/subagentLive";
 import { WorkspaceContextKey } from "./composables/workspaceContext";
 import { UiUpdatedKey } from "./composables/uiUpdated";
+import { COMPOSER_ROW_ID, withComposerRow, type ComposerRow } from "../utils/composerRow";
 import { provideOpenFileEditor } from "./composables/fileEditor";
 import { useFeatureFlag } from "./composables/featureFlags";
 import { useMobileDrawerSwipe } from "./composables/mobileDrawerSwipe";
@@ -529,7 +535,8 @@ function updateUrlWithSlug(conversation: Conversation | undefined) {
   let newSlug: string | null = null;
   if (conversation?.slug && !isGeneratedId(conversation.slug)) {
     newSlug = conversation.slug;
-  } else if (conversation?.is_draft) {
+  } else if (conversation) {
+    // Drafts, and new conversations until their slug arrives.
     newSlug = conversation.conversation_id;
   }
   if (currentSlug !== newSlug) {
@@ -559,10 +566,10 @@ const reloadPage = () => window.location.reload();
 const conversations = shallowRef<ConversationWithState[]>([]);
 const readMarks = reactive(new ReadMarks());
 
-// The drawer's rows, each marked unread, with its count of unread replies,
-// while its latest reply or the user's unread mark is newer than this user's
-// read time.
-const drawerConversations = computed(() =>
+// The listed conversations, each marked unread, with its count of unread
+// replies, while its latest reply or the user's unread mark is newer than this
+// user's read time.
+const markedConversations = computed(() =>
   conversations.value.map((c) =>
     readMarks.unreadTime(c)
       ? {
@@ -763,6 +770,107 @@ function handleTerminalInsert(text: string) {
   workspacePane.value = "chat";
 }
 
+// ---- composer row ----
+// The new conversation or draft being composed here, shown in the drawer ahead
+// of the server's list (see composerRow.ts). Changes only at milestones; the
+// live text is a separate ref that just the composer's drawer row reads, so a
+// keystroke doesn't re-render the drawer.
+const composer = shallowRef<ComposerRow | null>(null);
+const composerText = ref("");
+let composerCwd: string | null = null;
+// An unused placeholder, left by opening another row, stays (unselected) while
+// the pointer is over the drawer, so rows don't shift under it mid-click.
+const lingering = shallowRef<ComposerRow | null>(null);
+let drawerHovered = false;
+function onDrawerPointerLeave() {
+  drawerHovered = false;
+  if (!lingering.value) return;
+  // The row goes; focus on it (VoiceOver's cursor following the pointer) moves
+  // to the open conversation's row rather than falling to the page.
+  const row = document.querySelector(`.drawer [data-conversation-id="${COMPOSER_ROW_ID}"]`);
+  if (row?.contains(document.activeElement)) {
+    document.querySelector<HTMLElement>(".drawer .conversation-item.active")?.focus();
+  }
+  lingering.value = null;
+}
+// Ids listed when a request creating the composed conversation went out, while
+// any is pending (see withComposerRow).
+const creating = shallowRef<ReadonlySet<string> | null>(null);
+let pendingCreates = 0;
+const drawerConversations = computed(() => {
+  const list = withComposerRow(markedConversations.value, composer.value, creating.value);
+  return lingering.value ? withComposerRow(list, lingering.value, null) : list;
+});
+// The Herds page shows no conversation, so no draft row is current there.
+const drawerCurrentConversationId = computed(() =>
+  herdsRouteActive.value
+    ? currentConversationId.value
+    : (currentConversationId.value ?? (composer.value ? COMPOSER_ROW_ID : null)),
+);
+function newComposer(id: string | null, cwd: string | null): ComposerRow {
+  return { id, cwd, startedAt: new Date().toISOString(), sent: null, listed: false };
+}
+// The new-conversation view is a draft from the moment it opens; opening
+// another conversation ends the composition.
+watch(
+  [currentConversationId, loading],
+  ([id, isLoading]) => {
+    const row = composer.value;
+    if (id === null) {
+      if (isLoading || row?.id === null) return;
+      lingering.value = null;
+      composer.value = newComposer(null, composerCwd);
+    } else if (row && row.id !== id) {
+      const unused = row.id === null && row.sent === null && !composerText.value.trim();
+      if (unused && drawerHovered) lingering.value = row;
+      composer.value = null;
+    }
+  },
+  { immediate: true },
+);
+watch([conversations, composer], ([list, row]) => {
+  if (row?.id && !row.listed && list.some((c) => c.conversation_id === row.id)) {
+    composer.value = { ...row, listed: true };
+  }
+});
+
+// Returns a function to call when the create request settles.
+function onComposerCreate(): () => void {
+  if (pendingCreates++ === 0) {
+    creating.value = new Set(conversations.value.map((c) => c.conversation_id));
+  }
+  return () => {
+    if (--pendingCreates === 0) creating.value = null;
+  };
+}
+
+function onComposerInput(text: string, cwd: string | null) {
+  composerCwd = cwd;
+  const row = composer.value;
+  if (row?.sent != null) return;
+  composerText.value = text;
+  const id = currentConversationId.value;
+  if (row && row.id === id) {
+    if (row.cwd !== cwd) composer.value = { ...row, cwd };
+  } else if (id !== null) {
+    composer.value = newComposer(id, cwd); // an opened draft
+  }
+}
+
+// Returns a function that undoes the submission if the send fails.
+function onComposerSubmit(text: string, cwd: string | null): () => void {
+  const id = currentConversationId.value;
+  const row = composer.value?.id === id ? composer.value : newComposer(id, cwd);
+  const submitted = { ...row, sent: text };
+  composer.value = submitted;
+  return () => {
+    const current = composer.value;
+    if (current?.startedAt === submitted.startedAt && current.sent !== null) {
+      composer.value = { ...current, sent: null };
+    }
+  };
+}
+
 // ---- derived ----
 const topLevelConversations = computed(() =>
   conversations.value.filter((c) => !c.parent_conversation_id),
@@ -809,13 +917,13 @@ async function acknowledgeOpenConversation() {
 watch([currentConversationId, openUnreadTime], acknowledgeOpenConversation);
 // Showing another conversation (or none) ends the hold of a mark set while
 // the shown one was open; opening that one again reads it.
-watch(currentConversationId, () => readMarks.release());
+watch(drawerCurrentConversationId, () => readMarks.release());
 
 async function markUnread(id: string) {
   if (readMarks.marking.has(id)) return;
   readMarks.marking.add(id);
   try {
-    readMarks.mark(await api.markConversationUnread(id), currentConversationId.value);
+    readMarks.mark(await api.markConversationUnread(id), drawerCurrentConversationId.value);
     announceA11y(t("markedUnread"));
   } finally {
     readMarks.marking.delete(id);
@@ -1093,6 +1201,19 @@ async function startNewConversationWithCwd(cwd: string) {
   cwdSyncTrigger.value++;
 }
 
+// Back to the unused new conversation left in the drawer, as it was.
+function reopenLingering() {
+  const row = lingering.value;
+  lingering.value = null;
+  if (row) composer.value = row;
+  startNewConversation();
+  if (row?.cwd && row.cwd !== workspaceCwd.value) {
+    void openWorkspacePath(row.cwd, true).then((opened) => {
+      if (opened) cwdSyncTrigger.value++;
+    });
+  }
+}
+
 function setConversationCwd(cwd: string) {
   void openWorkspacePath(cwd, false);
   const conv =
@@ -1111,6 +1232,13 @@ function setConversationCwd(cwd: string) {
 function selectConversation(conversation: Conversation) {
   herdsRouteActive.value = false;
   herdsRouteId.value = null;
+  // The composer's placeholder row is the view already on screen, unless it
+  // is one left lingering.
+  if (conversation.conversation_id === COMPOSER_ROW_ID) {
+    if (composer.value?.id === null) drawerOpen.value = false;
+    else reopenLingering();
+    return;
+  }
   conversationSelectionTrigger.value++;
   currentConversationId.value = conversation.conversation_id;
   viewedConversation.value = conversation;
@@ -1137,6 +1265,10 @@ function handleConversationArchived(
   void messageStore.delete(conversationId);
   btwStore.clear(conversationId);
   if (currentConversationId.value === conversationId) {
+    if (nextConversation?.conversation_id === COMPOSER_ROW_ID) {
+      reopenLingering();
+      return;
+    }
     if (nextConversation && nextConversation.conversation_id !== conversationId) {
       currentConversationId.value = nextConversation.conversation_id;
       viewedConversation.value = nextConversation;
@@ -1182,8 +1314,12 @@ function onDraftCreated(conversation: Conversation) {
   // the returned draft as the current fallback before changing ids so
   // ChatInterface sees is_draft immediately and skips message loading without
   // fabricating an empty complete message cache.
+  const id = conversation.conversation_id;
+  const row = composer.value;
+  composer.value =
+    row && (row.id === null || row.id === id) ? { ...row, id } : newComposer(id, conversation.cwd);
   viewedConversation.value = conversation;
-  currentConversationId.value = conversation.conversation_id;
+  currentConversationId.value = id;
 }
 
 function onCommandPaletteClose() {
@@ -1268,6 +1404,13 @@ async function handleFirstMessage(
   skills?: string[],
   keepFoundSecrets?: boolean,
 ) {
+  // The composer row stands in for the new conversation until the response
+  // names it.
+  const typed = composer.value?.id === null ? composer.value : null;
+  const row = typed ?? newComposer(null, cwd ?? null);
+  const pending: ComposerRow = { ...row, sent: row.sent ?? message };
+  composer.value = pending;
+  const settle = onComposerCreate();
   try {
     const response = await api.sendMessageWithNewConversation({
       message,
@@ -1282,12 +1425,18 @@ async function handleFirstMessage(
     // they already reported ended stays ended (no later patch would say so).
     const listed = conversations.value.find((c) => c.conversation_id === newConversationId);
     messageStore.setAgentWorking(newConversationId, listed?.working ?? true);
+    if (composer.value === pending) {
+      composer.value = { ...pending, id: newConversationId };
+    }
     currentConversationId.value = newConversationId;
     handleMessageSent(newConversationId);
   } catch (err) {
+    if (composer.value === pending) composer.value = typed && { ...typed, sent: null };
     console.error("Failed to send first message:", err);
     error.value = err instanceof Error ? err.message : "Failed to send message";
     throw err;
+  } finally {
+    settle();
   }
 }
 
@@ -1529,9 +1678,9 @@ onMounted(() => {
   globalStreamHandle = connectGlobalStream({
     getHash: () => conversationListHash,
     onListPatch: handleConversationListPatch,
-    onConversationReads: (reads) => readMarks.snapshot(reads, currentConversationId.value),
+    onConversationReads: (reads) => readMarks.snapshot(reads, drawerCurrentConversationId.value),
     onConversationRead: (read) => readMarks.read(read),
-    onConversationUnread: (mark) => readMarks.mark(mark, currentConversationId.value),
+    onConversationUnread: (mark) => readMarks.mark(mark, drawerCurrentConversationId.value),
     onNotificationEvent: handleNotificationEvent,
     onStatusChange: (status) => {
       streamStatus.value = status;

@@ -904,6 +904,14 @@ const props = withDefaults(
     scrollToBottomTrigger?: number;
     onConversationUnarchived?: (conversation: Conversation) => void;
     onDraftCreated?: (conversation: Conversation) => void;
+    /** The composer text of a new conversation or draft changed. */
+    onComposerInput?: (text: string, cwd: string | null) => void;
+    /** A new conversation or draft is being sent; the result undoes that if
+     *  the send fails. */
+    onComposerSubmit?: (text: string, cwd: string | null) => () => void;
+    /** A request creating a new conversation's draft went out; the result
+     *  marks it settled. */
+    onComposerCreate?: () => () => void;
     /** Comment block from the standalone file editor (App-level modal) to
      *  inject into the message input. Fresh object per submit. */
     externalCommentText?: { text: string } | null;
@@ -4239,6 +4247,7 @@ async function sendMessage(message: string, skills: string[] = [], keepFoundSecr
     return;
   }
 
+  let undoSubmit: (() => void) | undefined;
   try {
     sending.value = true;
     error.value = null;
@@ -4260,6 +4269,7 @@ async function sendMessage(message: string, skills: string[] = [], keepFoundSecr
       skills,
       keep_found_secrets: keepFoundSecrets || undefined,
     };
+    if (isDraft) undoSubmit = props.onComposerSubmit?.(request.message, selectedCwd.value || null);
     let effectiveId = props.conversationId || draftConvId;
     if (!effectiveId && inflightCreate) effectiveId = await inflightCreate;
     if (!effectiveId && props.onFirstMessage) {
@@ -4283,6 +4293,7 @@ async function sendMessage(message: string, skills: string[] = [], keepFoundSecr
     error.value = err instanceof Error ? err.message : "Unknown error";
     recordActiveModelError(err);
     agentWorking.value = false;
+    undoSubmit?.();
     throw err;
   } finally {
     sending.value = false;
@@ -4618,6 +4629,12 @@ function seedComposer(value: string, saved = value) {
   draftText = saved;
   composerText = value;
   draftSeed.value = { value, saved };
+  reportComposer(saved);
+}
+// App shows the new conversation or draft being composed in the drawer.
+function reportComposer(value: string) {
+  if (props.conversationId && !props.currentConversation?.is_draft) return;
+  props.onComposerInput?.(value, selectedCwd.value || null);
 }
 // A BTW summary comes from the model, which never sees a secret: it is saved
 // with the composer's text unless that text waits to be saved itself.
@@ -4668,7 +4685,8 @@ function createDraftForSession(
   sessionVersion: number,
   creation: { model: string; cwd: string | undefined },
 ): Promise<string> {
-  return api.createDraft({ draft: draft.text, ...creation }).then((conv) => {
+  const settle = props.onComposerCreate?.();
+  const created = api.createDraft({ draft: draft.text, ...creation }).then((conv) => {
     // The pending create owns its latest text even after leaving /new. Move
     // that cache to the saved id, without clearing a newer /new composer.
     saveCachedDraft(conv.conversation_id, draft.text, conv.updated_at);
@@ -4691,6 +4709,7 @@ function createDraftForSession(
     props.onDraftCreated?.(conv);
     return conv.conversation_id;
   });
+  return created.finally(() => settle?.());
 }
 
 async function saveDraft(value: string) {
@@ -4733,6 +4752,7 @@ function handleDraftChange(value: string) {
   // reconcile against; the cache is authoritative).
   saveCachedDraft(draftConvId, value, draftSyncedAt);
   draftAutosave.schedule(value);
+  reportComposer(value);
 }
 function handleTextChange(value: string) {
   composerText = value;
@@ -5440,6 +5460,9 @@ watch(
   },
   { immediate: true },
 );
+watch([() => props.conversationId, selectedCwd], () => reportComposer(draftText), {
+  immediate: true,
+});
 
 // Reconnect nonce -> re-fetch focused conversation.
 watch(

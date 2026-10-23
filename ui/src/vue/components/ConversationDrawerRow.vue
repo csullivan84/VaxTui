@@ -53,7 +53,11 @@
             v-else
             class="conversation-title"
             :title="conversation.slug || undefined"
-            @dblclick="!ctx.selectionMode.value && ctx.handleStartRename($event, conversation)"
+            @dblclick="
+              !ctx.selectionMode.value &&
+              !isPlaceholder &&
+              ctx.handleStartRename($event, conversation)
+            "
           >
             <em v-if="!conversation.slug">untitled</em>
             <template v-else>
@@ -332,7 +336,7 @@
             />
           </svg>
         </button>
-        <div v-if="isDraft" class="conversation-actions drawer-actions-row">
+        <div v-if="isDraft && !isPlaceholder" class="conversation-actions drawer-actions-row">
           <DeleteButton :conversation-id="conversation.conversation_id" />
         </div>
       </div>
@@ -464,6 +468,7 @@ import {
 } from "./conversationDrawerShared";
 import { isTagSelected } from "../../utils/tagFilter";
 import { perfCount } from "../../utils/perf";
+import { COMPOSER_ROW_ID } from "../../utils/composerRow";
 import GearIcon from "./GearIcon.vue";
 
 const props = defineProps<{
@@ -544,6 +549,8 @@ const participantTooltipHtml = computed(() => {
   return `<span class="conversation-participant-tooltip-list">${rows}</span>`;
 });
 const isDraft = computed(() => !!props.conversation.is_draft);
+// Stands in for a conversation the server has yet to create: nothing to edit.
+const isPlaceholder = computed(() => props.conversation.conversation_id === COMPOSER_ROW_ID);
 
 const isActive = computed(
   () => props.conversation.conversation_id === ctx.currentConversationId.value,
@@ -625,7 +632,7 @@ const isExpanded = computed(() =>
 );
 const itemArchived = computed(() => props.conversation.archived);
 const hasActions = computed(
-  () => !ctx.selectionMode.value && !isDraft.value && !itemArchived.value,
+  () => !ctx.selectionMode.value && !isDraft.value && !itemArchived.value && !isPlaceholder.value,
 );
 const selected = computed(() => ctx.selectionIds.value.has(props.conversation.conversation_id));
 const selectable = computed(() => ctx.selectableIds.value.has(props.conversation.conversation_id));
