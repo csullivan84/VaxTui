@@ -817,17 +817,25 @@ const props = withDefaults(
 
 const { t } = useI18n();
 const { markdownMode } = useMarkdownMode();
-// The tool overrides this conversation was started with, plus any turned on
-// since (the Compact in Place button).
-const conversationToolOverrides = computed<Record<string, string>>(() => {
+// The open conversation's options, as far as the composer reads them.
+const conversationOptions = computed<{
+  tool_overrides?: Record<string, string>;
+  disable_compact_nudges?: boolean;
+  kind?: string;
+}>(() => {
   const raw = props.currentConversation?.conversation_options;
   if (!raw) return {};
   try {
-    return JSON.parse(raw)?.tool_overrides ?? {};
+    return JSON.parse(raw) ?? {};
   } catch {
     return {};
   }
 });
+// The tool overrides this conversation was started with, plus any turned on
+// since (the Compact in Place button).
+const conversationToolOverrides = computed<Record<string, string>>(
+  () => conversationOptions.value.tool_overrides ?? {},
+);
 // With the message_user tool on, the agent chats through it, and the view has
 // its own (brief) default.
 const messageUserEnabled = computed(
@@ -1981,6 +1989,17 @@ const conversationThinkingLevel = computed<string | null>(() => {
 // with it, or the Compact in Place button enabled it.
 const compactInPlaceEnabled = computed(
   () => conversationToolOverrides.value[COMPACT_IN_PLACE_TOOL] === "on",
+);
+
+// Whether the agent is told its context size as it grows (contextNudger in
+// server/compact_in_place.go). The Compact in Place button enables the tool
+// without nudges, and /btw readers run without the tool whatever their
+// options say (ensureLoop).
+const contextNudgesOn = computed(
+  () =>
+    compactInPlaceEnabled.value &&
+    !conversationOptions.value.disable_compact_nudges &&
+    conversationOptions.value.kind !== "btw_reader",
 );
 
 const displayTitle = computed(() => {
@@ -4172,6 +4191,7 @@ const statusContentProps = computed(() => {
     onStartNewGeneration: handleStartNewGeneration,
     onCompactInPlace: handleCompactInPlace,
     compactInPlaceBusy: agentWorking.value && !compactInPlaceEnabled.value,
+    contextNudges: contextNudgesOn.value,
     onSelectModel: setSelectedModel,
     onSelectCombination: setSelectedCombination,
     // The status readout's inline picker only renders for a conversation that
