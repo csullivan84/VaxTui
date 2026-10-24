@@ -10,10 +10,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/creack/pty"
-
 	"shelley.exe.dev/dtach"
 	"shelley.exe.dev/exescroll"
+	"shelley.exe.dev/pty"
 )
 
 type terminalMessageKind int
@@ -93,7 +92,7 @@ type exeScrollPTYClient struct {
 }
 
 func newExeScrollPTYClient(cmd *exec.Cmd, cols, rows uint16, exitFile string) (*exeScrollPTYClient, error) {
-	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: cols, Rows: rows})
+	ptmx, err := pty.Start(cmd, cols, rows)
 	if err != nil {
 		return nil, fmt.Errorf("start exe-scroll: %w", err)
 	}
@@ -138,7 +137,7 @@ func (c *exeScrollPTYClient) SendInput(data []byte) error {
 }
 
 func (c *exeScrollPTYClient) SendResize(cols, rows uint16) error {
-	return pty.Setsize(c.pty, &pty.Winsize{Cols: cols, Rows: rows})
+	return pty.SetSize(c.pty, cols, rows)
 }
 
 func (c *exeScrollPTYClient) Close() error {
