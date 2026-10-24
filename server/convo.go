@@ -141,6 +141,11 @@ type ConversationManager struct {
 	// appear before the distillation status.
 	distillSetupDone chan struct{}
 
+	// startingGeneration holds queued messages back, from both the drain and
+	// the running turn, while StartNewGeneration interrupts the turn, so they
+	// go out in the new generation. It is set under modelSettingsMu.
+	startingGeneration bool
+
 	// draining is true while a drainPendingMessages owner is in flight. A
 	// concurrent caller records drainRequested and returns the owner's drainDone
 	// token; the owner makes another pass before publishing completion. This
@@ -150,10 +155,11 @@ type ConversationManager struct {
 	drainRequested bool
 	drainDone      chan struct{}
 
-	// modelSettingsMu serializes model/reasoning changes with manual resume.
-	// Both operations rebuild the loop, and model changes persist before that
-	// rebuild, so sharing this lock prevents resume from selecting the old model
-	// while a concurrent /model request is between those two steps.
+	// modelSettingsMu serializes model/reasoning changes and
+	// StartNewGeneration with each other and with manual resume. They rebuild
+	// the loop, and model changes persist before that rebuild, so sharing this
+	// lock prevents resume from selecting the old model while a concurrent
+	// /model request is between those two steps.
 	modelSettingsMu sync.Mutex
 	// retryMu serializes RetryLastLLMRequest so concurrent retry POSTs don't
 	// produce duplicate LLM calls or double-broadcast user_data updates.
@@ -1359,7 +1365,7 @@ func (cm *ConversationManager) takeInjectable(ctx context.Context, generation ui
 
 	cm.mu.Lock()
 	stale := cm.loopTearingDown || cm.loop == nil || cm.loopGeneration != generation ||
-		cm.distilling || cm.cancelling
+		cm.distilling || cm.cancelling || cm.startingGeneration
 	compacted := !stale && cm.compactedGeneration == generation
 	if compacted {
 		cm.compactedGeneration = 0
@@ -1587,13 +1593,13 @@ func (cm *ConversationManager) drainPendingMessagesOwned(s *Server) {
 	cm.waitForLoopTeardownLocked()
 
 	for {
-		// Never feed the loop while distillation rewrites the conversation;
-		// runDistillNewGeneration drains again once SetDistilling(false)
-		// returns.
+		// Never feed the loop while distillation rewrites the conversation or
+		// StartNewGeneration holds the queue; runDistillNewGeneration and
+		// startNewGeneration drain again when they are done.
 		cm.mu.Lock()
-		distilling := cm.distilling
+		held := cm.distilling || cm.startingGeneration
 		cm.mu.Unlock()
-		if distilling {
+		if held {
 			return
 		}
 		queued, err := cm.db.GetQueuedMessages(ctx, cm.conversationID)
@@ -2488,6 +2494,46 @@ func (cm *ConversationManager) resetLoopAfter(markUnhydrated bool, mutate func()
 	return nil
 }
 
+// StartNewGeneration has bump move the conversation to a new generation,
+// drops the loop, and hydrates the new generation, so it starts with its
+// system prompt. Like ApplySettings, it first stops a running turn the way
+// the cancel button does, so the turn ends in the old generation, and holds
+// queued messages back for the caller to drain into the new one. A turn
+// that starts after the stop fails it with errAgentWorking rather than
+// being abandoned by the reset.
+func (cm *ConversationManager) StartNewGeneration(ctx context.Context, bump func() error) error {
+	cm.modelSettingsMu.Lock()
+	defer cm.modelSettingsMu.Unlock()
+	cm.mu.Lock()
+	cm.startingGeneration = true
+	cm.mu.Unlock()
+	defer func() {
+		cm.mu.Lock()
+		cm.startingGeneration = false
+		cm.mu.Unlock()
+	}()
+	if cm.IsAgentWorking() {
+		if err := cm.cancelConversation(ctx, false, ""); err != nil {
+			return fmt.Errorf("stop the running turn: %w", err)
+		}
+	}
+	// Bump under the loop lifecycle lock, so a turn starts either before it
+	// (and is refused here) or after it, hydrating the new generation first.
+	err := cm.resetLoopAfter(true, func() error {
+		if cm.IsAgentWorking() {
+			return errAgentWorking
+		}
+		return bump()
+	})
+	if err != nil {
+		return err
+	}
+	if err := cm.Hydrate(ctx); err != nil {
+		return fmt.Errorf("hydrate after generation bump: %w", err)
+	}
+	return nil
+}
+
 // CancelConversation cancels the active loop, clears queued user work, and
 // synchronously ends its turn.
 func (cm *ConversationManager) CancelConversation(ctx context.Context) error {
@@ -2511,8 +2557,11 @@ func (cm *ConversationManager) SendQueuedNow(ctx context.Context, s *Server, que
 }
 
 // cancelConversation cancels the active loop and synchronously ends its turn.
-// When clearQueued is false, queued_messages survive
-// the interruption so SendQueuedNow can feed them immediately afterward.
+// When clearQueued is false, queued_messages survive the interruption so the
+// caller (SendQueuedNow, ApplySettings, StartNewGeneration) can feed them
+// afterward; and if no turn is running once it holds the lifecycle lock,
+// because the turn ended on its own since the caller looked, it does nothing,
+// rather than end that turn a second time.
 // The loop records the complete tool-result batch, including partial output from
 // cancelled tools, before this method writes the end-of-turn marker.
 func (cm *ConversationManager) cancelConversation(ctx context.Context, clearQueued bool, sendQueuedID string) error {
@@ -2540,7 +2589,7 @@ func (cm *ConversationManager) cancelConversation(ctx context.Context, clearQueu
 	}
 
 	cm.mu.Lock()
-	if sendQueuedID != "" && !cm.agentWorking {
+	if !clearQueued && !cm.agentWorking {
 		cm.mu.Unlock()
 		cm.loopLifecycleMu.Unlock()
 		return nil
