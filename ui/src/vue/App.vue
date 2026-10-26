@@ -1095,6 +1095,7 @@ async function handleFirstMessage(
   model: string,
   cwd?: string,
   conversationOptions?: ChatRequest["conversation_options"],
+  skills?: string[],
 ) {
   try {
     const response = await api.sendMessageWithNewConversation({
@@ -1102,6 +1103,7 @@ async function handleFirstMessage(
       model,
       cwd,
       conversation_options: conversationOptions,
+      skills,
     });
     const newConversationId = response.conversation_id;
     // The conversation list's patches can beat the response: a first turn

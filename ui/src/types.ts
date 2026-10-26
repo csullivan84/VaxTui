@@ -147,6 +147,8 @@ export interface ChatRequest {
     compact_nudge_tokens?: number;
   };
   queue?: boolean;
+  /** Composer-selected skill names; the server prefixes mentions to the message. */
+  skills?: string[];
 }
 // Notification event types
 export type NotificationEventType = "agent_done" | "agent_error";
