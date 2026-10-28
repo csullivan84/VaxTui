@@ -1,3 +1,4 @@
+import type { InjectionKey, Ref } from "vue";
 import type { ConversationWithState } from "../types";
 
 // The conversation this tab is composing (a new conversation or a draft) is
@@ -21,6 +22,14 @@ export interface ComposerRow {
    * archived), so does the composer's. */
   listed: boolean;
 }
+
+/** Shared with the drawer rows. */
+export interface ComposerPreview {
+  /** The placeholder can be deleted, leaving it for another row: there is
+   * one to open, and nothing typed is saved or about to be. */
+  leavable: Readonly<Ref<boolean>>;
+}
+export const ComposerPreviewKey: InjectionKey<ComposerPreview> = Symbol("composerPreview");
 
 export function composerRowId(row: ComposerRow): string {
   return row.id ?? COMPOSER_ROW_ID;

@@ -26,7 +26,7 @@
          (e: "toggle-collapse"): void               // onToggleCollapse
          (e: "select-conversation", c: Conversation): void   // onSelectConversation
          (e: "new-conversation"): void              // onNewConversation
-         (e: "archived", id: string, next?: Conversation | null): void  // onConversationArchived
+         (e: "removed", id: string, next?: Conversation | null): void  // archived or deleted
          (e: "unarchived", c: Conversation): void   // onConversationUnarchived
          (e: "renamed", c: Conversation): void      // onConversationRenamed
          (e: "open-herds"): void -->
@@ -858,7 +858,7 @@ const emit = defineEmits<{
   (e: "toggle-collapse"): void;
   (e: "select-conversation", c: Conversation): void;
   (e: "new-conversation"): void;
-  (e: "archived", id: string, next?: Conversation | null): void;
+  (e: "removed", id: string, next?: Conversation | null): void;
   (e: "unarchived", c: Conversation): void;
   (e: "renamed", c: Conversation): void;
   (e: "open-herds"): void;
@@ -1620,7 +1620,7 @@ async function handleArchive(e: MouseEvent, conversationId: string) {
   try {
     rowError.value = "";
     await api.archiveConversation(conversationId);
-    emit("archived", conversationId, nextConversation);
+    emit("removed", conversationId, nextConversation);
     if (showArchived.value) void loadArchivedConversations();
   } catch (err) {
     rowError.value = errorMessage(err);
@@ -1646,12 +1646,15 @@ function handleDeleteClick(e: MouseEvent, conversationId: string) {
 async function handleConfirmDelete(e: MouseEvent, conversationId: string) {
   e.stopPropagation();
   pendingDeleteId.value = null;
+  const nextConversation = neighborAfterRemoval(flatVisualOrder, conversationId);
   try {
     rowError.value = "";
-    await api.deleteConversation(conversationId);
+    // The composer's placeholder has nothing saved to delete.
+    if (conversationId !== COMPOSER_ROW_ID) await api.deleteConversation(conversationId);
     archivedConversations.value = archivedConversations.value.filter(
       (c) => c.conversation_id !== conversationId,
     );
+    emit("removed", conversationId, nextConversation);
   } catch (err) {
     rowError.value = errorMessage(err);
   }
@@ -2324,7 +2327,7 @@ async function archiveSelection() {
         } else {
           await api.archiveConversation(id);
           archivedConversations.value = [];
-          emit("archived", id, next);
+          emit("removed", id, next);
         }
         done.push(id);
         bulkStatus.value = `${done.length} of ${targets.length} ${restore ? "restored" : "archived"}`;

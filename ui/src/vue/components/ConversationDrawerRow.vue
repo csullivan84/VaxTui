@@ -336,7 +336,7 @@
             />
           </svg>
         </button>
-        <div v-if="isDraft && !isPlaceholder" class="conversation-actions drawer-actions-row">
+        <div v-if="deletable" class="conversation-actions drawer-actions-row">
           <DeleteButton :conversation-id="conversation.conversation_id" />
         </div>
       </div>
@@ -468,7 +468,7 @@ import {
 } from "./conversationDrawerShared";
 import { isTagSelected } from "../../utils/tagFilter";
 import { perfCount } from "../../utils/perf";
-import { COMPOSER_ROW_ID } from "../../utils/composerRow";
+import { COMPOSER_ROW_ID, ComposerPreviewKey } from "../../utils/composerRow";
 import GearIcon from "./GearIcon.vue";
 
 const props = defineProps<{
@@ -476,6 +476,7 @@ const props = defineProps<{
 }>();
 
 const ctx = inject(DrawerCtxKey)!;
+const composerPreview = inject(ComposerPreviewKey, null);
 
 const renameInput = ref<HTMLInputElement | null>(null);
 const tagInput = ref<HTMLInputElement | null>(null);
@@ -551,6 +552,10 @@ const participantTooltipHtml = computed(() => {
 const isDraft = computed(() => !!props.conversation.is_draft);
 // Stands in for a conversation the server has yet to create: nothing to edit.
 const isPlaceholder = computed(() => props.conversation.conversation_id === COMPOSER_ROW_ID);
+
+const deletable = computed(
+  () => isDraft.value && (!isPlaceholder.value || !!composerPreview?.leavable.value),
+);
 
 const isActive = computed(
   () => props.conversation.conversation_id === ctx.currentConversationId.value,
