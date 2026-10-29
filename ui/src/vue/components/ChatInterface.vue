@@ -579,6 +579,7 @@
 </template>
 
 <script setup lang="ts">
+import { provideIframeVersions } from "../composables/iframeVersions";
 import {
   computed,
   nextTick,
@@ -1223,6 +1224,7 @@ const toolProgress = ref<Record<string, ToolProgress>>({});
 // only the running tool's component instead of re-rendering every message
 // via a changed prop identity (see composables/toolProgress.ts).
 provideToolProgress(toolProgress);
+provideIframeVersions(messages);
 const streamingText = ref("");
 const modelHealthRevision = ref(0);
 const streamingThinking = ref("");

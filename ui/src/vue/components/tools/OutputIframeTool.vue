@@ -43,7 +43,24 @@
           state="ok"
           class="output-iframe-tool-success"
         />
+        <span
+          v-if="version && version.total > 1"
+          class="output-iframe-tool-version"
+          aria-hidden="true"
+          :title="`Version ${version.version} of ${version.total} of ${version.path}`"
+        >
+          v{{ version.version }}<template v-if="superseded"> of {{ version.total }}</template>
+        </span>
       </div>
+      <button
+        v-if="superseded && version"
+        type="button"
+        class="output-iframe-tool-version-jump"
+        :aria-label="`Updated below: jump to version ${version.total} of ${title}`"
+        @click.stop="jumpToLatest"
+      >
+        updated below <span aria-hidden="true">↓</span>
+      </button>
       <div class="output-iframe-tool-actions">
         <template v-if="isComplete && !hasError && html">
           <button
@@ -151,7 +168,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onUnmounted } from "vue";
+import { computed, inject, nextTick, ref, onMounted, onUnmounted } from "vue";
 import JSZip from "jszip";
 import type { LLMContent } from "../../../types";
 import ToolAccessibleBody from "./ToolAccessibleBody.vue";
@@ -159,6 +176,9 @@ import ToolChevron from "./ToolChevron.vue";
 import RunningToolTime from "./RunningToolTime.vue";
 import ToolStatusIcon from "./ToolStatusIcon.vue";
 import { toolOutcomeSuffix } from "../../utils/toolStatus";
+import { useIframeVersion } from "../../composables/iframeVersions";
+import { chunkMountKey } from "../chunkMount";
+import { focusInPlace } from "../../../utils/focusInPlace";
 
 interface EmbeddedFile {
   name: string;
@@ -175,6 +195,7 @@ const props = defineProps<{
   hasError?: boolean;
   executionTime?: string;
   display?: unknown;
+  toolUseId?: string;
 }>();
 
 // Script injected into iframe to report its content height
@@ -238,7 +259,37 @@ function escapeHtml(str: string): string {
 }
 
 // State
+const version = useIframeVersion(() => props.toolUseId);
+const superseded = computed(() => !!version.value && version.value.latestId !== props.toolUseId);
 const isExpanded = ref(true);
+
+const chunkMount = inject(chunkMountKey, null);
+
+async function jumpToLatest() {
+  const id = version.value?.latestId;
+  if (!id) return;
+  // Long conversations mount chunks lazily; make sure the target exists.
+  if (chunkMount?.revealTarget({ toolUseId: id })) await nextTick();
+  const anchor = document.querySelector<HTMLElement>(`[data-tool-use-id="${CSS.escape(id)}"]`);
+  const el = anchor?.nextElementSibling instanceof HTMLElement ? anchor.nextElementSibling : anchor;
+  if (!el) return;
+  // Cards in between can change height as they mount, so jump instantly and
+  // re-align once layout settles instead of trusting one smooth scroll.
+  el.scrollIntoView({ block: "start" });
+  // Move focus with the view so VoiceOver lands on the latest version's card.
+  const summary = el.querySelector<HTMLElement>(".output-iframe-tool-summary");
+  if (summary) summary.focus({ preventScroll: true });
+  else focusInPlace(el);
+  window.setTimeout(() => el.isConnected && el.scrollIntoView({ block: "start" }), 300);
+  window.clearTimeout(Number(el.dataset.highlightTimer));
+  el.classList.remove("message-highlight");
+  void el.offsetWidth;
+  el.classList.add("message-highlight");
+  el.dataset.highlightTimer = String(
+    window.setTimeout(() => el.classList.remove("message-highlight"), 2200),
+  );
+}
+
 const iframeHeight = ref(300);
 const iframeRef = ref<HTMLIFrameElement | null>(null);
 
@@ -503,11 +554,18 @@ const isComplete = computed(() => !props.isRunning && props.toolResult !== undef
 const downloadLabel = computed(() => (hasMultipleFiles.value ? "Download ZIP" : "Download HTML"));
 const errorText = computed(() => props.toolResult?.[0]?.Text || "Failed to display HTML content");
 const outputLabel = computed(() => `HTML output: ${title.value}`);
+const versionLabel = computed(() =>
+  version.value && version.value.total > 1
+    ? `, version ${version.value.version} of ${version.value.total}`
+    : "",
+);
 const toggleLabel = computed(
   () =>
     (isExpanded.value
       ? `Collapse HTML output: ${title.value}`
-      : `Expand HTML output: ${title.value}`) + toolOutcomeSuffix(isComplete.value, props.hasError),
+      : `Expand HTML output: ${title.value}`) +
+    versionLabel.value +
+    toolOutcomeSuffix(isComplete.value, props.hasError),
 );
 const collapsedPlainText = computed(() => {
   const parts = [`Title:\n${title.value}`, `Filename:\n${filename.value}`];
