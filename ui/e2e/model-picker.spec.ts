@@ -90,6 +90,22 @@ test.describe("Model picker (PrimeVue)", () => {
     await expect(searchbox).not.toBeFocused();
   });
 
+  test("new-chat search stays usable when the viewport becomes compact", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/new");
+
+    await page.locator(".status-bar-new .model-picker.p-select").click();
+    const searchbox = page.locator(".model-picker-panel").getByRole("searchbox");
+    await searchbox.click();
+    await page.setViewportSize({ width: 390, height: 460 });
+
+    await expect(searchbox).toBeVisible();
+    await expect(searchbox).toBeFocused();
+    await searchbox.fill("predict");
+    await expect(searchbox).toHaveValue("predict");
+    await expect(page.locator(".model-picker-panel .p-select-option")).toContainText("predictable");
+  });
+
   test("effort pills select a level, persist it, and keep the popover open", async ({ page }) => {
     test.setTimeout(60000);
 
