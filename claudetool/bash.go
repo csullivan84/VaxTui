@@ -63,6 +63,12 @@ type BashTool struct {
 	// resourceNotes, if set, appends a note on OOM kills, resource
 	// pressure, and a nearly full disk to the output of commands.
 	resourceNotes *resourceNotes
+	// VM, if set, is where the conversation's work happens: each call
+	// names its target, the VM or this host (see VM).
+	VM VM
+	// HostDir, with a VM, is the working directory here, for commands on
+	// this host; WorkingDir is then on the VM.
+	HostDir *MutableWorkingDir
 
 	// cdHinted records that the chained-cd hint has been shown. The hint
 	// is shown at most once per BashTool, that is, once per conversation:
@@ -106,7 +112,7 @@ func (b *BashTool) Tool() *llm.Tool {
 	return &llm.Tool{
 		Name:        bashName,
 		Description: strings.TrimSpace(bashDescription),
-		InputSchema: llm.MustSchema(bashInputSchema),
+		InputSchema: llm.MustSchema(targetSchema(bashInputSchema, b.VM)),
 		Run:         llm.RunJSON(b.run),
 	}
 }
@@ -178,6 +184,11 @@ write a file and run it; both can share one call.
 type bashInput struct {
 	Command    string `json:"command"`
 	Background bool   `json:"background,omitempty"`
+	// SSHTarget is required when the conversation has a VM: its name, or
+	// "" for this machine.
+	SSHTarget *string `json:"ssh_target,omitempty"`
+	// vm is the resolved target: nil for this host.
+	vm VM
 }
 
 // BashDisplayData is the display data sent to the UI for bash tool results.
@@ -196,9 +207,18 @@ type BashBackgroundDisplay struct {
 }
 
 func (b *BashTool) run(ctx context.Context, req bashInput) llm.ToolOut {
-	// Check that the working directory exists
-	wd := b.WorkingDir.Get()
-	if _, err := os.Stat(wd); err != nil {
+	vm, err := targetVM(b.VM, req.SSHTarget)
+	if err != nil {
+		return llm.ErrorToolOut(err)
+	}
+	req.vm = vm
+	wd := b.dirFor(vm)
+	if vm != nil {
+		// A missing directory there fails there.
+		if err := vm.Prepare(ctx); err != nil {
+			return llm.ErrorToolOut(err)
+		}
+	} else if _, err := os.Stat(wd); err != nil {
 		if os.IsNotExist(err) {
 			return llm.ErrorfToolOut("working directory does not exist: %s (use change_dir to switch to a valid directory)", wd)
 		}
@@ -210,7 +230,7 @@ func (b *BashTool) run(ctx context.Context, req bashInput) llm.ToolOut {
 	}
 
 	// do a quick permissions check (NOT a security barrier)
-	err := bashkit.Check(req.Command)
+	err = bashkit.Check(req.Command)
 	if err != nil {
 		return llm.ErrorToolOut(err)
 	}
@@ -223,7 +243,7 @@ func (b *BashTool) run(ctx context.Context, req bashInput) llm.ToolOut {
 	}
 
 	// Check for missing tools and try to install them if needed, best effort only
-	if b.EnableJITInstall {
+	if b.EnableJITInstall && vm == nil {
 		err := b.checkAndInstallMissingTools(ctx, req.Command)
 		if err != nil {
 			slog.DebugContext(ctx, "failed to auto-install missing tools", "error", err)
@@ -236,6 +256,9 @@ func (b *BashTool) run(ctx context.Context, req bashInput) llm.ToolOut {
 	}
 
 	display := BashDisplayData{WorkingDir: wd}
+	if vm != nil {
+		display.WorkingDir = vm.Name() + ":" + wd
+	}
 
 	res, execErr := b.executeBashInDir(ctx, req, wd)
 	if execErr != nil {
@@ -313,24 +336,52 @@ const (
 // command in its own process group, recording its exit status in exitPath
 // and its combined output in log. It is deliberately not tied to a
 // context: a backgrounded job must outlive the tool call and Shelley.
-func (b *BashTool) makeBashCommand(command, wd string, log *os.File, exitPath string) (*exec.Cmd, error) {
-	cmd := exec.Command("bash", "-c", bashJobWrapper, "shelley-job", command, exitPath)
-	cmd.Dir = wd
+//
+// On a VM, the wrapper runs the command there (see VMJobScript) with the
+// same environment, minus this host's SHELLEY_* variables. A read-only
+// bash runs only on this host, inside its sandbox.
+func (b *BashTool) makeBashCommand(vm VM, command, wd string, log *os.File, exitPath string) (*exec.Cmd, error) {
+	if b.ReadOnly && vm != nil {
+		return nil, errors.New("a read-only bash runs only on this host")
+	}
+	commandEnv := []string{
+		"SKETCH=1",     // signal that this has been run by Sketch, sometimes useful for scripts
+		"EDITOR=false", // interactive editors won't work
+		`GIT_SEQUENCE_EDITOR=echo "To do an interactive rebase, run it in a tmux session." && exit 1`,
+	}
+	var cmd *exec.Cmd
+	if vm != nil {
+		argv := vm.Command(VMJobScript, append([]string{wd, command}, commandEnv...)...)
+		cmd = exec.Command("bash", append([]string{"-c", vmBashJobWrapper, "shelley-job", exitPath}, argv...)...)
+		cmd.Dir = b.dirFor(nil)
+	} else {
+		cmd = exec.Command("bash", "-c", bashJobWrapper, "shelley-job", command, exitPath)
+		cmd.Dir = wd
+	}
 	cmd.Stdin = nil
 	cmd.Stdout = log
 	cmd.Stderr = log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Strip any inherited SHELLEY_* vars so we control them explicitly below.
 	env := stripShelleyEnv(cmd.Environ())
-	env = append(env, "SKETCH=1")     // signal that this has been run by Sketch, sometimes useful for scripts
-	env = append(env, "EDITOR=false") // interactive editors won't work
-	env = append(env, `GIT_SEQUENCE_EDITOR=echo "To do an interactive rebase, run it in a tmux session." && exit 1`)
-	env = append(env, b.Env.Environ(cmd.Dir)...)
+	if vm == nil {
+		env = append(env, commandEnv...)
+		env = append(env, b.Env.Environ(cmd.Dir)...)
+	}
 	cmd.Env = env
 	if b.ReadOnly {
 		return cmd, b.sandbox(cmd, wd, exitPath)
 	}
 	return cmd, nil
+}
+
+// dirFor is where a command on vm (nil for this host) starts: with a VM the
+// conversation's working directory is there, and this host's is HostDir.
+func (b *BashTool) dirFor(vm VM) string {
+	if vm == nil && b.HostDir != nil {
+		return b.HostDir.Get()
+	}
+	return b.WorkingDir.Get()
 }
 
 const (
@@ -362,7 +413,7 @@ func (b *BashTool) executeBashInDir(ctx context.Context, req bashInput, wd strin
 	if err != nil {
 		return bashResult{}, fmt.Errorf("create job log: %w", err)
 	}
-	cmd, err := b.makeBashCommand(req.Command, wd, log, job.ExitPath)
+	cmd, err := b.makeBashCommand(req.vm, req.Command, wd, log, job.ExitPath)
 	if err != nil {
 		log.Close()
 		os.Remove(job.LogPath)
@@ -370,7 +421,10 @@ func (b *BashTool) executeBashInDir(ctx context.Context, req bashInput, wd strin
 	}
 	// The git tracker watches where the command runs git until it exits,
 	// even if that is after it moves to the background.
-	releaseGitDirs := b.touchGitDirs(req.Command, wd)
+	releaseGitDirs := func() {}
+	if req.vm == nil {
+		releaseGitDirs = b.touchGitDirs(req.Command, wd)
+	}
 	job.StartedAt = time.Now()
 	err = cmd.Start()
 	log.Close() // the job holds its own descriptor
@@ -389,7 +443,12 @@ func (b *BashTool) executeBashInDir(ctx context.Context, req bashInput, wd strin
 		releaseGitDirs()
 		return bashResult{}, fmt.Errorf("job %s (PGID %d): %w", job.ID, job.PID, err)
 	}
-	watch := b.resourceNotes.watch(job.PID)
+	// The notes read this host's memory and disk: a job on a VM is elsewhere.
+	notes := b.resourceNotes
+	if req.vm != nil {
+		notes = nil
+	}
+	watch := notes.watch(job.PID)
 	exited := make(chan struct{})
 	go waitBashJob(cmd, job, watch, releaseGitDirs, exited)
 	if req.Background {

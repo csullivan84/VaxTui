@@ -41,7 +41,13 @@ type PatchTool struct {
 	Provider string
 	Profile  string
 	// WorkingDir is the shared mutable working directory.
-	WorkingDir     *MutableWorkingDir
+	WorkingDir *MutableWorkingDir
+	// VM, if set, is where the conversation's work happens: each call
+	// names its target, the VM or this host (see VM).
+	VM VM
+	// HostDir, with a VM, is the working directory here, for patches on
+	// this host; WorkingDir is then on the VM.
+	HostDir        *MutableWorkingDir
 	clipboardMu    sync.RWMutex
 	clipboards     map[string]string
 	clipboardLocks sync.Map // map[string]*sync.Mutex
@@ -59,10 +65,16 @@ func canonicalPatchPath(path string) string {
 	return path
 }
 
-// pathLockFor requires pathLocksMu to be held.
-func (p *PatchTool) pathLockFor(path string) *patchPathLock {
-	path = canonicalPatchPath(path)
-	info, _ := os.Stat(path)
+// pathLockFor requires pathLocksMu to be held. A path on vm (nil for this
+// host) is locked by name: its aliases there are unknown here.
+func (p *PatchTool) pathLockFor(vm VM, path string) *patchPathLock {
+	var info os.FileInfo
+	if vm != nil {
+		path = vm.Name() + ":" + path
+	} else {
+		path = canonicalPatchPath(path)
+		info, _ = os.Stat(path)
+	}
 	for _, candidate := range p.pathLocks {
 		if candidate.path == path {
 			return candidate
@@ -79,12 +91,12 @@ func (p *PatchTool) pathLockFor(path string) *patchPathLock {
 	return lock
 }
 
-func (p *PatchTool) lockPaths(paths []string) func() {
+func (p *PatchTool) lockPaths(vm VM, paths []string) func() {
 	p.pathLocksMu.Lock()
 	seen := make(map[*patchPathLock]bool, len(paths))
 	locks := make([]*patchPathLock, 0, len(paths))
 	for _, path := range paths {
-		lock := p.pathLockFor(path)
+		lock := p.pathLockFor(vm, path)
 		if !seen[lock] {
 			seen[lock] = true
 			locks = append(locks, lock)
@@ -104,8 +116,8 @@ func (p *PatchTool) lockPaths(paths []string) func() {
 	}
 }
 
-func (p *PatchTool) lockPath(path string) func() {
-	return p.lockPaths([]string{path})
+func (p *PatchTool) lockPath(vm VM, path string) func() {
+	return p.lockPaths(vm, []string{path})
 }
 
 func (p *PatchTool) lockClipboards(patches []PatchRequest) func() {
@@ -154,9 +166,19 @@ func (p *PatchTool) getClipboard(name string) (string, bool) {
 	return text, ok
 }
 
+// dirFor is where relative paths on vm (nil for this host) resolve.
+func (p *PatchTool) dirFor(vm VM) string {
+	if vm == nil && p.HostDir != nil {
+		return p.HostDir.Get()
+	}
+	return p.WorkingDir.Get()
+}
+
 // Tool returns an llm.Tool based on p.
 func (p *PatchTool) Tool() *llm.Tool {
-	if p.Profile == "codex_apply_patch" {
+	// apply_patch is freeform, with no room for a target; with a VM, the
+	// nested schema stands in.
+	if p.Profile == "codex_apply_patch" && p.VM == nil {
 		return p.applyPatchTool()
 	}
 	schema := PatchNestedInputSchema
@@ -168,7 +190,7 @@ func (p *PatchTool) Tool() *llm.Tool {
 	return &llm.Tool{
 		Name:        PatchName,
 		Description: description,
-		InputSchema: llm.MustSchema(schema),
+		InputSchema: llm.MustSchema(targetSchema(schema, p.VM)),
 		Run:         p.Run,
 	}
 }
@@ -304,12 +326,18 @@ an oldText anchor. The file is written only after every edit validates.`
 type PatchInput struct {
 	Path    string         `json:"path"`
 	Patches []PatchRequest `json:"patches"`
+	// SSHTarget is required when the conversation has a VM: its name, or
+	// "" for this machine.
+	SSHTarget *string `json:"ssh_target,omitempty"`
+	// vm is the resolved target: nil for this host.
+	vm VM
 }
 
 type PatchSimpleInput struct {
-	Path   string            `json:"path"`
-	Edits  []PatchSimpleEdit `json:"edits"`
-	Append *string           `json:"append"`
+	Path      string            `json:"path"`
+	Edits     []PatchSimpleEdit `json:"edits"`
+	Append    *string           `json:"append"`
+	SSHTarget *string           `json:"ssh_target,omitempty"`
 }
 
 type PatchSimpleEdit struct {
@@ -451,7 +479,7 @@ func (p *PatchTool) runApplyPatch(ctx context.Context, text string) llm.ToolOut 
 			paths = append(paths, resolvePath(p.WorkingDir.Get(), path))
 		}
 	}
-	unlock := p.lockPaths(paths)
+	unlock := p.lockPaths(nil, paths)
 	defer unlock()
 	if err := ctx.Err(); err != nil {
 		return llm.ErrorToolOut(err)
@@ -928,10 +956,20 @@ func applyPatchHunkSelector(header string) (int, string, error) {
 }
 
 func (p *PatchTool) runInput(ctx context.Context, input PatchInput) llm.ToolOut {
-	input.Path = resolvePath(p.WorkingDir.Get(), input.Path)
+	vm, err := targetVM(p.VM, input.SSHTarget)
+	if err != nil {
+		return llm.ErrorToolOut(err)
+	}
+	input.vm = vm
+	if vm != nil {
+		if err := vm.Prepare(ctx); err != nil {
+			return llm.ErrorToolOut(err)
+		}
+	}
+	input.Path = resolvePath(p.dirFor(vm), input.Path)
 	unlockClipboards := p.lockClipboards(input.Patches)
 	defer unlockClipboards()
-	unlockPath := p.lockPath(input.Path)
+	unlockPath := p.lockPath(vm, input.Path)
 	defer unlockPath()
 	output := p.patchRun(ctx, &input)
 	if p.Callback != nil {
@@ -955,7 +993,7 @@ func (p *PatchTool) patchParse(m json.RawMessage) (PatchInput, error) {
 		if simple.Append != nil {
 			patches = append(patches, PatchRequest{Operation: "append_eof", NewText: *simple.Append})
 		}
-		return validatePatchInput(PatchInput{Path: simple.Path, Patches: patches})
+		return validatePatchInput(PatchInput{Path: simple.Path, Patches: patches, SSHTarget: simple.SSHTarget})
 	}
 	var nested PatchInput
 	if err := decoder.Decode(&nested); err != nil {
@@ -992,7 +1030,8 @@ func (p *PatchTool) patchRun(ctx context.Context, input *PatchInput) llm.ToolOut
 	}
 	// TODO: check whether the file is autogenerated, and if so, require a "force" flag to modify it.
 
-	orig, err := os.ReadFile(input.Path)
+	files := NewHostFS(input.vm)
+	orig, err := files.ReadFile(ctx, input.Path)
 	// If the file doesn't exist, we can still apply patches
 	// that don't require finding existing text.
 	switch {
@@ -1159,10 +1198,7 @@ func (p *PatchTool) patchRun(ctx context.Context, input *PatchInput) llm.ToolOut
 	if err != nil {
 		return llm.ErrorToolOut(err)
 	}
-	if err := os.MkdirAll(filepath.Dir(input.Path), 0o700); err != nil {
-		return llm.ErrorfToolOut("failed to create directory %q: %w", filepath.Dir(input.Path), err)
-	}
-	if err := os.WriteFile(input.Path, patched, 0o600); err != nil {
+	if err := files.WriteFile(ctx, input.Path, patched, 0o600); err != nil {
 		return llm.ErrorfToolOut("failed to write patched contents to file %q: %w", input.Path, err)
 	}
 
@@ -1182,6 +1218,9 @@ func (p *PatchTool) patchRun(ctx context.Context, input *PatchInput) llm.ToolOut
 	displayData := PatchDisplayData{
 		Path: input.Path,
 		Diff: diff,
+	}
+	if input.vm != nil {
+		displayData.Path = input.vm.Name() + ":" + input.Path
 	}
 
 	return llm.ToolOut{

@@ -147,6 +147,14 @@ type ToolSetConfig struct {
 	// Secrets, if set, redacts stored secrets from every tool's output
 	// (server/secrets.go).
 	Secrets Secrets
+	// VM, if set, is another machine the conversation works on: bash, patch
+	// and change_dir calls then choose their target, it or this host (see
+	// VM). WorkingDir is then on the VM, and HostDir is the one here.
+	VM VM
+	// HostDir, with a VM, is the conversation's working directory on this
+	// host, where tools that only work here (read_image, output_iframe,
+	// message_user, llm_one_shot) resolve relative paths.
+	HostDir string
 }
 
 // ToolSet holds a set of tools for a single conversation.
@@ -236,7 +244,12 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 		}
 	}
 	wd := NewMutableWorkingDir(workingDir)
-	gitTracker := gitstate.NewTracker(wd.Get)
+	hostWD := wd
+	if cfg.VM != nil {
+		hostWD = NewMutableWorkingDir(cfg.HostDir)
+	}
+	// The tracker reports this host's repositories.
+	gitTracker := gitstate.NewTracker(hostWD.Get)
 
 	env := cfg.Env
 	env.ConversationID = cfg.ConversationID
@@ -253,6 +266,8 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 		UserWaiting:                cfg.UserWaiting,
 		UserWaitingBackgroundAfter: cfg.BashUserWaitingBackgroundAfter,
 		ReadOnly:                   cfg.BashReadOnly,
+		VM:                         cfg.VM,
+		HostDir:                    hostWD,
 	}
 	if cfg.BashResourceNotes {
 		bashTool.resourceNotes = newResourceNotes()
@@ -265,21 +280,26 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 			patchProfile = llm.PatchProfile(svc)
 		}
 	}
-	patchTool := &PatchTool{WorkingDir: wd, Provider: patchProvider, Profile: patchProfile}
+	patchTool := &PatchTool{WorkingDir: wd, Provider: patchProvider, Profile: patchProfile, VM: cfg.VM, HostDir: hostWD}
 
 	changeDirTool := &ChangeDirTool{
 		WorkingDir: wd,
 		OnChange:   cfg.OnWorkingDirChange,
+		VM:         cfg.VM,
+		HostDir:    hostWD,
 	}
 
-	outputIframeTool := &OutputIframeTool{WorkingDir: wd}
+	outputIframeTool := &OutputIframeTool{WorkingDir: hostWD}
 
 	tools := []*llm.Tool{
 		bashTool.Tool(),
 		patchTool.Tool(),
 		changeDirTool.Tool(),
 		outputIframeTool.Tool(),
-		readCodeTool(wd),
+	}
+	// read_code reads this host's files: with a VM, the work is elsewhere.
+	if cfg.VM == nil {
+		tools = append(tools, readCodeTool(wd))
 	}
 
 	// Build the available models list (shared by subagent and llm_one_shot tools).
@@ -318,7 +338,7 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 		tools = append(tools, CompactInPlaceTool(cfg.InPlaceCompactor))
 	}
 	if cfg.UserMessageFinder != nil {
-		tools = append(tools, MessageUserTool(cfg.UserMessageFinder, cfg.UserChat, wd))
+		tools = append(tools, MessageUserTool(cfg.UserMessageFinder, cfg.UserChat, hostWD))
 	}
 
 	// Add LLM one-shot tool if LLM provider is configured
@@ -326,7 +346,7 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 		llmOneShotTool := &LLMOneShotTool{
 			LLMProvider:     cfg.LLMProvider,
 			ModelID:         cfg.ModelID,
-			WorkingDir:      wd,
+			WorkingDir:      hostWD,
 			AvailableModels: availableModels,
 		}
 		tools = append(tools, llmOneShotTool.Tool())
