@@ -375,7 +375,31 @@
       @dismiss="dismissResourceNotice"
     />
 
-    <StatusHookRow :status="hookStatus" :stale="hookStatusStale" />
+    <StatusHookRow :status="hookStatus" :stale="hookStatusStale" @action="handleStatusHookAction">
+      <template #open_models="{ item }">
+        <ModelPicker
+          inline
+          :style="{ color: item.color, backgroundColor: item.bgcolor }"
+          :title="item.title || item.body"
+          :trigger-label="item.body"
+          :models="models"
+          :selected-model="selectedModel"
+          :thinking-level="statusContentProps.thinkingLevel"
+          :disabled="agentWorking || sending"
+          :disabled-reason="agentWorking ? t('modelSwitchBusy') : undefined"
+          :refreshing="refreshingModels"
+          @select-model="
+            conversationLive ? switchConversationModel($event) : setSelectedModel($event)
+          "
+          @select-combination="selectStatusHookCombination"
+          @thinking-change="
+            conversationLive ? switchConversationThinkingLevel($event) : setThinkingLevel($event)
+          "
+          @manage-models="props.onOpenModelsModal?.()"
+          @refresh-models="handleRefreshModels"
+        />
+      </template>
+    </StatusHookRow>
 
     <!-- Status bar -->
     <div :class="statusBarClass" role="region" aria-label="Conversation status">
@@ -721,6 +745,7 @@ import ChatStatusContent from "./ChatStatusContent.vue";
 import StatusAnnouncer from "./StatusAnnouncer.vue";
 import KeyboardHelpDialog from "./KeyboardHelpDialog.vue";
 import StatusHookRow from "./StatusHookRow.vue";
+import type { StatusBarItem } from "../../services/api";
 import MarkdownContent from "./MarkdownContent.vue";
 import InlineText from "./InlineText.vue";
 import ThinkingContent from "./tools/ThinkingContent.vue";
@@ -956,8 +981,45 @@ const { status: hookStatus, stale: hookStatusStale } = useStatusBar(
       ? null
       : props.conversationId,
   () => !loading.value,
-  [() => messages.value.at(-1)?.sequence_id],
+  [() => messages.value.at(-1)?.sequence_id, () => props.currentConversation?.model],
 );
+// A conversation the server knows (not a draft): its model is server state.
+const conversationLive = computed(
+  () => !!props.conversationId && !props.currentConversation?.is_draft,
+);
+function selectStatusHookCombination(
+  model: string,
+  level: Exclude<ThinkingLevel, "default"> | null,
+) {
+  if (conversationLive.value) switchConversationCombination(model, level);
+  else setSelectedCombination(model, level);
+}
+function handleStatusHookAction(item: StatusBarItem) {
+  switch (item.action) {
+    case "open_files":
+      props.onOpenFileFinder?.();
+      break;
+    case "open_mcp":
+      props.onOpenMcpServersModal?.();
+      break;
+    case "open_commands":
+      props.onOpenCommandPalette?.();
+      break;
+    case "open_diff":
+      if (item.args?.commit) handleOpenDiffViewer(item.args.commit);
+      else showDiffViewer.value = true;
+      break;
+    case "open_terminal":
+      focusOrOpenTerminal();
+      break;
+    case "open_git":
+      showGitGraph.value = true;
+      break;
+    case "open_directory":
+      showDirectoryPicker.value = true;
+      break;
+  }
+}
 const renderingConversation = ref(false);
 const showLoadingProgressUI = ref(false);
 const loadingProgress = ref<{

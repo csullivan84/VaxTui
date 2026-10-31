@@ -100,7 +100,7 @@ func parseCommitTourCommand(message string) (hash, cwd string, ok bool, err erro
 	return fields[0], cwd, true, nil
 }
 
-func validCommitTourHash(hash string) bool {
+func validCommitHash(hash string) bool {
 	if len(hash) < 4 || len(hash) > 64 {
 		return false
 	}
@@ -125,7 +125,7 @@ func canonicalCommitTourPath(path string) (string, error) {
 }
 
 func resolveCommitTourTarget(cwd, hash string) (commitTourTarget, error) {
-	if hash != "" && !validCommitTourHash(hash) {
+	if hash != "" && !validCommitHash(hash) {
 		return commitTourTarget{}, errors.New("invalid commit hash")
 	}
 	if fi, err := os.Stat(cwd); err != nil || !fi.IsDir() {

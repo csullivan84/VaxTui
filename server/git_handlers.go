@@ -53,7 +53,7 @@ type GitFileInfo struct {
 }
 
 func resolveCommit(ctx context.Context, gitRoot, hash string) (string, error) {
-	if !validCommitTourHash(hash) {
+	if !validCommitHash(hash) {
 		return "", errors.New("invalid commit hash")
 	}
 	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", hash+"^{commit}")
