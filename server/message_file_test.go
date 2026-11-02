@@ -516,20 +516,55 @@ func TestHandleMessageDownload_RelativeToCwd(t *testing.T) {
 	}
 }
 
-// Only an explicit sandbox: link authorizes a download. A path the message
-// merely mentions (or shows as an image) is not an offer to download it.
-func TestHandleMessageDownload_RequiresSandboxLink(t *testing.T) {
+// Only a link authorizes a download, as sandbox: or a plain local path. A path
+// the message merely mentions (or shows as an image, or puts in a code span) is
+// not an offer to download it.
+func TestHandleMessageDownload_RequiresLink(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	secret := filepath.Join(dir, "secret.txt")
-	if err := os.WriteFile(secret, []byte("TOP SECRET"), 0o644); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"secret.txt", "linked.txt", "plain.txt", "shown.png"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
-	srv, msgID := setupFileServer(t, dir, "I read "+secret+", [this](./secret.txt), and `[x](sandbox:"+secret+")`.")
+	secret := filepath.Join(dir, "secret.txt")
+	srv, msgID := setupFileServer(t, dir, "I read "+secret+" and `[x](sandbox:"+secret+")`. ![s](shown.png) "+
+		"[linked](sandbox:"+dir+"/linked.txt) [plain](plain.txt) [abs]("+dir+"/plain.txt) [web](https://example.com"+secret+")")
 
-	for _, p := range []string{secret, "./secret.txt"} {
-		if resp := getDownload(t, srv, msgID, p); resp.StatusCode != http.StatusNotFound {
-			t.Errorf("%s: expected 404, got %d", p, resp.StatusCode)
+	for p, want := range map[string]int{
+		secret:                         http.StatusNotFound,
+		"./secret.txt":                 http.StatusNotFound,
+		"shown.png":                    http.StatusNotFound,
+		"https://example.com" + secret: http.StatusNotFound,
+		dir + "/linked.txt":            http.StatusOK,
+		"plain.txt":                    http.StatusOK,
+		dir + "/plain.txt":             http.StatusOK,
+	} {
+		if resp := getDownload(t, srv, msgID, p); resp.StatusCode != want {
+			t.Errorf("%s: expected %d, got %d", p, want, resp.StatusCode)
+		}
+	}
+}
+
+func TestLinkedFilePath(t *testing.T) {
+	t.Parallel()
+	for dest, want := range map[string]string{
+		"sandbox:/tmp/a.txt":   "/tmp/a.txt",
+		"/tmp/a.png":           "/tmp/a.png",
+		"out/a.png":            "out/a.png",
+		"../a b.txt":           "../a b.txt",
+		"":                     "",
+		"#section":             "",
+		"?q=1":                 "",
+		"//host/a.png":         "",
+		"/c/abc?message_id=1":  "",
+		"/api/message/x/file":  "",
+		"https://example.com/": "",
+		"mailto:a@b.c":         "",
+		"localhost:8000/a":     "",
+	} {
+		if got, ok := linkedFilePath(dest); got != want || ok != (want != "") {
+			t.Errorf("linkedFilePath(%q) = %q, %v; want %q", dest, got, ok, want)
 		}
 	}
 }

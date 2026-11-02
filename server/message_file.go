@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -92,23 +93,46 @@ func (s *Server) handleMessageFile(w http.ResponseWriter, r *http.Request) {
 // so Shelley adopts it (see system_prompt.txt) rather than fighting it.
 const sandboxScheme = "sandbox:"
 
-// handleMessageDownload serves a local file linked from a message's markdown as
-// [name](sandbox:<path>), as an attachment of any type.
+// urlScheme matches a destination that starts with a URI scheme.
+var urlScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*:`)
+
+// linkedFilePath returns the file a link destination names: the path of a
+// sandbox: link, or the destination itself when it is a local path, absolute
+// or relative, rather than a URL, a fragment, or one of Shelley's own pages.
+// Models link files they made either way. Mirrors linkedFilePath in
+// ui/src/utils/markdownRender.ts.
+func linkedFilePath(dest string) (string, bool) {
+	if p, ok := strings.CutPrefix(dest, sandboxScheme); ok {
+		return p, true
+	}
+	for _, prefix := range []string{"#", "?", "//", "/c/", "/api/"} {
+		if strings.HasPrefix(dest, prefix) {
+			return "", false
+		}
+	}
+	if dest == "" || urlScheme.MatchString(dest) {
+		return "", false
+	}
+	return dest, true
+}
+
+// handleMessageDownload serves a local file linked from a message's markdown,
+// as [name](sandbox:<path>) or [name](<path>), as an attachment of any type.
 // Route: GET /api/message/{message_id}/download?path=<path>
 //
-// path is the link's destination after "sandbox:", exactly as a markdown
+// path is the link's file path (see linkedFilePath), exactly as a markdown
 // parser yields it. Unlike handleMessageFile there is no content check, so the
-// capability is stricter: path must equal the destination of a sandbox: link
-// in the message. A path the message merely mentions, shows as an image, or
-// that is a prefix of a link is not an offer to download it. The destination
-// is a URI, so it is percent-decoded to name the file. Serving as an
-// attachment keeps the bytes from ever rendering on Shelley's origin.
+// capability is stricter: path must be the file of a link in the message. A
+// path the message merely mentions, shows as an image, or that is a prefix of
+// a link is not an offer to download it. The destination is a URI, so it is
+// percent-decoded to name the file. Serving as an attachment keeps the bytes
+// from ever rendering on Shelley's origin.
 func (s *Server) handleMessageDownload(w http.ResponseWriter, r *http.Request) {
 	reqPath, msg, convID, ok := s.messageFileRequest(w, r)
 	if !ok {
 		return
 	}
-	if !slices.Contains(sandboxLinkPaths(msg), reqPath) {
+	if !slices.Contains(linkedFilePaths(msg), reqPath) {
 		http.Error(w, "path not linked by message", http.StatusNotFound)
 		return
 	}
@@ -130,12 +154,12 @@ func (s *Server) handleMessageDownload(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
 
-// sandboxLinkPaths returns the destinations, minus the scheme, of the
-// sandbox: links and autolinks in m, read as the UI renders it: each run of
-// adjacent text blocks is one GFM document, and an image's alt text holds no
-// links. Backslash escapes are resolved, as the UI's markdown parser does;
+// linkedFilePaths returns the file paths (see linkedFilePath) of the links
+// and autolinks in m, read as the UI renders it: each run of adjacent text
+// blocks is one GFM document, and an image's alt text holds no links.
+// Backslash escapes are resolved, as the UI's markdown parser does;
 // percent-encoding is kept.
-func sandboxLinkPaths(m *llm.Message) []string {
+func linkedFilePaths(m *llm.Message) []string {
 	md := goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser()
 	var paths []string
 	for _, run := range textRuns(m) {
@@ -153,7 +177,7 @@ func sandboxLinkPaths(m *llm.Message) []string {
 			case *ast.AutoLink:
 				dest = string(n.URL(src))
 			}
-			if p, ok := strings.CutPrefix(dest, sandboxScheme); ok {
+			if p, ok := linkedFilePath(dest); ok {
 				paths = append(paths, p)
 			}
 			return ast.WalkContinue, nil
