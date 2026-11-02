@@ -219,3 +219,32 @@ LIMIT 1;
 SELECT EXISTS (
   SELECT 1 FROM messages WHERE conversation_id = ? AND external_message_id = ?
 );
+
+-- name: GetGenerationMaxSequenceID :one
+SELECT CAST(COALESCE(MAX(sequence_id), 0) AS INTEGER) FROM messages
+WHERE conversation_id = ? AND generation = ?;
+
+-- name: ListMessagesThrough :many
+-- The context-visible messages of a generation, up to and including sequence_id.
+SELECT * FROM messages
+WHERE conversation_id = ? AND generation = ? AND sequence_id <= ? AND excluded_from_context = FALSE
+ORDER BY sequence_id ASC;
+
+-- name: ListConversationParticipants :many
+-- The authenticated authors of the conversations' messages, with their
+-- message counts.
+SELECT conversation_id, CAST(user_email AS TEXT) AS user_email, COUNT(*) AS message_count
+FROM messages
+WHERE user_email IS NOT NULL AND user_email <> '' AND conversation_id IN (sqlc.slice('conversation_ids'))
+GROUP BY conversation_id, user_email
+ORDER BY conversation_id, user_email;
+
+-- name: ListConversationMessageSizes :many
+-- Each conversation's message count and the bytes of its JSON payloads.
+SELECT COUNT(*) AS messages,
+    CAST(COALESCE(SUM(COALESCE(LENGTH(llm_data), 0) + COALESCE(LENGTH(user_data), 0) + COALESCE(LENGTH(display_data), 0)), 0) AS INTEGER) AS bytes
+FROM messages
+GROUP BY conversation_id;
+
+-- name: CountMessagesByTypeAll :many
+SELECT type, COUNT(*) AS count FROM messages GROUP BY type ORDER BY COUNT(*) DESC;

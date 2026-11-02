@@ -561,3 +561,11 @@ SELECT * FROM conversations WHERE external_conversation_id = ?;
 SELECT * FROM conversations
 WHERE external_conversation_id IS NOT NULL AND queued_messages != '[]'
 ORDER BY created_at ASC;
+
+-- name: CountConversationsByGeneration :many
+-- Conversations with messages by their current generation.
+SELECT c.current_generation, COUNT(*) AS count
+FROM conversations c
+WHERE EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.conversation_id)
+GROUP BY c.current_generation
+ORDER BY c.current_generation;

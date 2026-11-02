@@ -106,6 +106,43 @@ func (q *Queries) CountConversations(ctx context.Context) (int64, error) {
 	return count, err
 }
 
+const countConversationsByGeneration = `-- name: CountConversationsByGeneration :many
+SELECT c.current_generation, COUNT(*) AS count
+FROM conversations c
+WHERE EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.conversation_id)
+GROUP BY c.current_generation
+ORDER BY c.current_generation
+`
+
+type CountConversationsByGenerationRow struct {
+	CurrentGeneration int64 `json:"current_generation"`
+	Count             int64 `json:"count"`
+}
+
+// Conversations with messages by their current generation.
+func (q *Queries) CountConversationsByGeneration(ctx context.Context) ([]CountConversationsByGenerationRow, error) {
+	rows, err := q.db.QueryContext(ctx, countConversationsByGeneration)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountConversationsByGenerationRow{}
+	for rows.Next() {
+		var i CountConversationsByGenerationRow
+		if err := rows.Scan(&i.CurrentGeneration, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createChannelConversation = `-- name: CreateChannelConversation :one
 INSERT INTO conversations (conversation_id, user_initiated, model, conversation_options, external_conversation_id, external_endpoint)
 VALUES (?, TRUE, ?, ?, ?, ?)

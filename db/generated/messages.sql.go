@@ -7,6 +7,7 @@ package generated
 
 import (
 	"context"
+	"strings"
 )
 
 const copyMessagesForFork = `-- name: CopyMessagesForFork :exec
@@ -97,6 +98,38 @@ func (q *Queries) CountMessagesByType(ctx context.Context, arg CountMessagesByTy
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const countMessagesByTypeAll = `-- name: CountMessagesByTypeAll :many
+SELECT type, COUNT(*) AS count FROM messages GROUP BY type ORDER BY COUNT(*) DESC
+`
+
+type CountMessagesByTypeAllRow struct {
+	Type  string `json:"type"`
+	Count int64  `json:"count"`
+}
+
+func (q *Queries) CountMessagesByTypeAll(ctx context.Context) ([]CountMessagesByTypeAllRow, error) {
+	rows, err := q.db.QueryContext(ctx, countMessagesByTypeAll)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountMessagesByTypeAllRow{}
+	for rows.Next() {
+		var i CountMessagesByTypeAllRow
+		if err := rows.Scan(&i.Type, &i.Count); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const countMessagesInConversation = `-- name: CountMessagesInConversation :one
@@ -264,6 +297,23 @@ func (q *Queries) GetGenerationAtOrBeforeSequence(ctx context.Context, arg GetGe
 	var generation int64
 	err := row.Scan(&generation)
 	return generation, err
+}
+
+const getGenerationMaxSequenceID = `-- name: GetGenerationMaxSequenceID :one
+SELECT CAST(COALESCE(MAX(sequence_id), 0) AS INTEGER) FROM messages
+WHERE conversation_id = ? AND generation = ?
+`
+
+type GetGenerationMaxSequenceIDParams struct {
+	ConversationID string `json:"conversation_id"`
+	Generation     int64  `json:"generation"`
+}
+
+func (q *Queries) GetGenerationMaxSequenceID(ctx context.Context, arg GetGenerationMaxSequenceIDParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, getGenerationMaxSequenceID, arg.ConversationID, arg.Generation)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const getLatestActionableMessage = `-- name: GetLatestActionableMessage :one
@@ -453,6 +503,91 @@ func (q *Queries) ListAgentMessagesSinceLastUser(ctx context.Context, arg ListAg
 			&i.OtherUsageData,
 			&i.ExternalMessageID,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listConversationMessageSizes = `-- name: ListConversationMessageSizes :many
+SELECT COUNT(*) AS messages,
+    CAST(COALESCE(SUM(COALESCE(LENGTH(llm_data), 0) + COALESCE(LENGTH(user_data), 0) + COALESCE(LENGTH(display_data), 0)), 0) AS INTEGER) AS bytes
+FROM messages
+GROUP BY conversation_id
+`
+
+type ListConversationMessageSizesRow struct {
+	Messages int64 `json:"messages"`
+	Bytes    int64 `json:"bytes"`
+}
+
+// Each conversation's message count and the bytes of its JSON payloads.
+func (q *Queries) ListConversationMessageSizes(ctx context.Context) ([]ListConversationMessageSizesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listConversationMessageSizes)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListConversationMessageSizesRow{}
+	for rows.Next() {
+		var i ListConversationMessageSizesRow
+		if err := rows.Scan(&i.Messages, &i.Bytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listConversationParticipants = `-- name: ListConversationParticipants :many
+SELECT conversation_id, CAST(user_email AS TEXT) AS user_email, COUNT(*) AS message_count
+FROM messages
+WHERE user_email IS NOT NULL AND user_email <> '' AND conversation_id IN (/*SLICE:conversation_ids*/?)
+GROUP BY conversation_id, user_email
+ORDER BY conversation_id, user_email
+`
+
+type ListConversationParticipantsRow struct {
+	ConversationID string `json:"conversation_id"`
+	UserEmail      string `json:"user_email"`
+	MessageCount   int64  `json:"message_count"`
+}
+
+// The authenticated authors of the conversations' messages, with their
+// message counts.
+func (q *Queries) ListConversationParticipants(ctx context.Context, conversationIds []string) ([]ListConversationParticipantsRow, error) {
+	query := listConversationParticipants
+	var queryParams []interface{}
+	if len(conversationIds) > 0 {
+		for _, v := range conversationIds {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:conversation_ids*/?", strings.Repeat(",?", len(conversationIds))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:conversation_ids*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListConversationParticipantsRow{}
+	for rows.Next() {
+		var i ListConversationParticipantsRow
+		if err := rows.Scan(&i.ConversationID, &i.UserEmail, &i.MessageCount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -758,6 +893,60 @@ type ListMessagesTailParams struct {
 // missing data and re-fetch forever.
 func (q *Queries) ListMessagesTail(ctx context.Context, arg ListMessagesTailParams) ([]Message, error) {
 	rows, err := q.db.QueryContext(ctx, listMessagesTail, arg.ConversationID, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Message{}
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.ConversationID,
+			&i.SequenceID,
+			&i.Type,
+			&i.LlmData,
+			&i.UserData,
+			&i.UsageData,
+			&i.CreatedAt,
+			&i.DisplayData,
+			&i.ExcludedFromContext,
+			&i.Generation,
+			&i.LlmApiUrl,
+			&i.ModelName,
+			&i.ForkedFromMessageID,
+			&i.UserEmail,
+			&i.OtherUsageData,
+			&i.ExternalMessageID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMessagesThrough = `-- name: ListMessagesThrough :many
+SELECT message_id, conversation_id, sequence_id, type, llm_data, user_data, usage_data, created_at, display_data, excluded_from_context, generation, llm_api_url, model_name, forked_from_message_id, user_email, other_usage_data, external_message_id FROM messages
+WHERE conversation_id = ? AND generation = ? AND sequence_id <= ? AND excluded_from_context = FALSE
+ORDER BY sequence_id ASC
+`
+
+type ListMessagesThroughParams struct {
+	ConversationID string `json:"conversation_id"`
+	Generation     int64  `json:"generation"`
+	SequenceID     int64  `json:"sequence_id"`
+}
+
+// The context-visible messages of a generation, up to and including sequence_id.
+func (q *Queries) ListMessagesThrough(ctx context.Context, arg ListMessagesThroughParams) ([]Message, error) {
+	rows, err := q.db.QueryContext(ctx, listMessagesThrough, arg.ConversationID, arg.Generation, arg.SequenceID)
 	if err != nil {
 		return nil, err
 	}

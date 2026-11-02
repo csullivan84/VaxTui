@@ -51,22 +51,6 @@ type Conversation struct {
 	ExternalEndpoint       *string   `json:"external_endpoint"`
 }
 
-type McpOauth struct {
-	ServerName string    `json:"server_name"`
-	Client     string    `json:"client"`
-	Token      string    `json:"token"`
-	UpdatedAt  time.Time `json:"updated_at"`
-}
-
-type McpServer struct {
-	Name        string    `json:"name"`
-	Url         string    `json:"url"`
-	Description string    `json:"description"`
-	Headers     string    `json:"headers"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-}
-
 type Herd struct {
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`
@@ -90,6 +74,22 @@ type HerdMember struct {
 	DesiredState   string    `json:"desired_state"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+type McpOauth struct {
+	ServerName string    `json:"server_name"`
+	Client     string    `json:"client"`
+	Token      string    `json:"token"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+type McpServer struct {
+	Name        string    `json:"name"`
+	Url         string    `json:"url"`
+	Description string    `json:"description"`
+	Headers     string    `json:"headers"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 type Message struct {
