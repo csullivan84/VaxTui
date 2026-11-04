@@ -1316,6 +1316,13 @@ func (s *Server) insertMessages(ctx context.Context, conversationID string, para
 		}
 		if slices.ContainsFunc(params, func(p db.CreateMessageParams) bool { return p.MarkAgentDone }) {
 			mgr.syncAgentWorking(false)
+			// Only an actual successful turn gets a suggestion. Compaction
+			// carries old end-of-turn rows through this same insertion path.
+			if i := slices.IndexFunc(params, func(p db.CreateMessageParams) bool {
+				return p.MarkAgentDone && p.Type == db.MessageTypeAgent
+			}); i >= 0 {
+				mgr.scheduleNextPromptSuggestion(s, created[i].SequenceID)
+			}
 		}
 		mgr.Touch()
 	}

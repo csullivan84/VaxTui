@@ -96,6 +96,20 @@
         aria-hidden="true"
         @change="handleFileSelect"
       />
+      <button
+        v-if="suggestion"
+        id="next-prompt-suggestion"
+        type="button"
+        class="next-prompt-suggestion"
+        data-testid="next-prompt-suggestion"
+        :title="t('useSuggestionTitle')"
+        :disabled="isDisabled"
+        @mousedown.prevent
+        @click="acceptSuggestion"
+      >
+        <span class="next-prompt-suggestion-label">{{ t("suggestionLabel") }}</span>
+        <span class="next-prompt-suggestion-text">{{ suggestion }} <kbd aria-hidden="true">Tab</kbd></span>
+      </button>
       <div
         v-if="attachments.length > 0 || selectedSkills.length > 0"
         class="message-attachments"
@@ -408,6 +422,8 @@
           ref="textareaRef"
           :value="message"
           :placeholder="placeholderText"
+          :aria-keyshortcuts="suggestion ? 'Tab' : undefined"
+          :aria-describedby="suggestion ? 'next-prompt-suggestion' : undefined"
           class="message-textarea"
           :disabled="isDisabled"
           :rows="initialRows ?? 1"
@@ -666,6 +682,7 @@ import type {
   RecordingPreparation,
 } from "./recordingDestination";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
+import { announceA11y } from "../../services/a11yAnnouncer";
 import { isMac } from "../../utils/menuShortcuts";
 import {
   CONCRETE_THINKING_LEVELS,
@@ -739,6 +756,9 @@ const props = withDefaults(
     cwd?: string;
     /** Child conversations cannot start nested BTW readers. */
     isChildConversation?: boolean;
+    /** Suggested next message, shown above the text box; Tab in the empty
+     * composer or a click on it takes it. */
+    nextPromptSuggestion?: string | null;
   }>(),
   {
     recordingInlineAvailable: true,
@@ -864,6 +884,40 @@ watch(isSmallScreen, (small) => {
   initialPlatform = small;
   hint.value = pickPlaceholderHint(small);
 });
+
+// The suggested next message shows in full just above the text box while
+// the composer could take it: not replaced by a recording, and empty (no
+// text or attachments). Typing hides it; Tab or a click on it takes it.
+const suggestion = computed(() =>
+  (!recordingActive.value || recordingFloating.value) &&
+  message.value === "" &&
+  !attachments.value.length
+    ? (props.nextPromptSuggestion ?? "")
+    : "",
+);
+
+// A new suggestion in the open conversation is announced, never focused: the
+// text box describes it too, for whoever reaches it later.
+watch(
+  () => [props.conversationId, props.nextPromptSuggestion] as const,
+  ([id, next], [prevId, prev]) => {
+    if (id !== prevId || !next || next === prev || !suggestion.value) return;
+    announceA11y(`${t("suggestionLabel")}: ${next}. ${t("useSuggestionHint")}`);
+  },
+);
+
+// Taking it from its button moves focus to the text box, as the button
+// leaves with the suggestion.
+function acceptSuggestion() {
+  if (!suggestion.value || isDisabled.value) return;
+  setMessage(suggestion.value);
+  announceA11y(t("suggestionUsed"));
+  void nextTick(() => {
+    const textarea = textareaRef.value;
+    textarea?.focus();
+    textarea?.setSelectionRange(textarea.value.length, textarea.value.length);
+  });
+}
 
 const placeholderText = computed(() => {
   if (hint.value.id !== "default" && hint.value.text) return hint.value.text;
@@ -1970,6 +2024,11 @@ function handleKeyDown(e: KeyboardEvent) {
       chooseModelArg(slashMenuSelectedIndex.value);
       return;
     }
+  }
+  if (suggestion.value && e.key === "Tab" && !e.shiftKey && !e.altKey && !isModEvent(e)) {
+    e.preventDefault();
+    acceptSuggestion();
+    return;
   }
   // Escape blurs the textarea so follow-up shortcuts work.
   if (e.key === "Escape") {

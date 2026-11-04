@@ -23,9 +23,5 @@ WHERE conversation_id = ? AND job_id = ? AND NOT exited RETURNING *;
 -- A job is unfinished until its exit notice is queued in its conversation.
 SELECT COUNT(*) FROM background_jobs WHERE conversation_id = ? AND (NOT exited OR NOT notified);
 
--- name: CountUnfinishedBackgroundJobs :one
--- A job is unfinished until its exit notice is queued in its conversation.
-SELECT COUNT(*) FROM background_jobs WHERE conversation_id = ? AND (NOT exited OR NOT notified);
-
 -- name: ListRunningBackgroundJobs :many
 SELECT * FROM background_jobs WHERE conversation_id = ? AND NOT exited ORDER BY started_at;

@@ -141,6 +141,18 @@ type ConversationManager struct {
 	// status/system messages. QueueMessage waits on it so user messages cannot
 	// appear before the distillation status.
 	distillSetupDone chan struct{}
+	// lastRequest is the turn's last successful provider request, sent
+	// through lastRequestService, and lastRequestTail what the loop recorded
+	// for context after it: its reply, and any tool results. After the turn,
+	// the request and its tail are the next turn's prefix, which a next
+	// prompt suggestion extends. All guarded by mu.
+	lastRequest        *llm.Request
+	lastRequestService llm.Service
+	lastRequestTail    []llm.Message
+	// cancelSuggestion stops the next prompt suggestion request, if one is
+	// in flight. Activity calls it (see cancelSuggestionLocked). Guarded by
+	// mu.
+	cancelSuggestion context.CancelFunc
 
 	// startingGeneration holds queued messages back, from both the drain and
 	// the running turn, while StartNewGeneration interrupts the turn, so they
@@ -381,6 +393,10 @@ func (cm *ConversationManager) setAgentWorking(working, persist bool) {
 	if working {
 		// The queue drains again when this turn ends.
 		cm.undrainable = ""
+		cm.cancelSuggestionLocked()
+		// A turn whose requests go unreported must not extend an earlier
+		// turn's request.
+		cm.lastRequestTail = nil
 	}
 	if cm.agentWorking == working {
 		cm.mu.Unlock()
@@ -614,6 +630,7 @@ func (cm *ConversationManager) AcceptUserMessage(ctx context.Context, service ll
 	if service == nil {
 		return false, fmt.Errorf("llm service is required")
 	}
+	cm.cancelNextPromptSuggestion()
 
 	cm.loopLifecycleMu.Lock()
 	defer cm.loopLifecycleMu.Unlock()
@@ -1189,6 +1206,7 @@ func (cm *ConversationManager) HasQueuedTranscription(ctx context.Context) (bool
 // queued message, and only its ready transition (see drainQueueIfIdle) makes
 // it deliverable.
 func (cm *ConversationManager) QueueTranscription(ctx context.Context, qm db.QueuedMessage) (db.QueuedMessage, error) {
+	cm.cancelNextPromptSuggestion()
 	cm.waitDistillingSetup()
 	cm.loopLifecycleMu.Lock()
 	defer cm.loopLifecycleMu.Unlock()
@@ -1281,6 +1299,7 @@ func (cm *ConversationManager) InjectMessage(ctx context.Context, modelID string
 }
 
 func (cm *ConversationManager) queueMessage(ctx context.Context, modelID string, message llm.Message, midTurn bool) error {
+	cm.cancelNextPromptSuggestion()
 	cm.waitDistillingSetup()
 
 	cm.loopLifecycleMu.Lock()
@@ -2444,7 +2463,18 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 		Tools:          toolSet.Tools(),
 		ThinkingLevel:  llm.ParseThinkingLevel(conversationOpts.ThinkingLevel),
 		PromptCacheKey: promptCacheKey,
-		RecordMessage:  recordMessage,
+		RecordMessage: func(ctx context.Context, message llm.Message, usage llm.Usage, otherUsage []llm.PurposedUsage) error {
+			// Before recording: recording the turn's end schedules the
+			// suggestion, which reads the tail.
+			if !message.ExcludedFromContext && cm.isCurrentLoopGeneration(generation) {
+				cm.mu.Lock()
+				if cm.lastRequestTail != nil {
+					cm.lastRequestTail = append(cm.lastRequestTail, message)
+				}
+				cm.mu.Unlock()
+			}
+			return recordMessage(ctx, message, usage, otherUsage)
+		},
 		RecordWarning: func(ctx context.Context, text string) error {
 			return cm.recordWarning(ctx, text)
 		},
@@ -2464,6 +2494,16 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 		},
 		OnStreamDelta: sf.Push,
 		OnStreamDone:  sf.Flush,
+		OnSuccessfulRequest: func(req *llm.Request) {
+			if !cm.isCurrentLoopGeneration(generation) {
+				return
+			}
+			last := *req
+			last.OnStream, last.OnRetry = nil, nil
+			cm.mu.Lock()
+			cm.lastRequest, cm.lastRequestService, cm.lastRequestTail = &last, service, []llm.Message{}
+			cm.mu.Unlock()
+		},
 		InjectMessages: func(ctx context.Context) (loop.Injection, error) {
 			return cm.takeInjectable(ctx, generation, nudger)
 		},
@@ -2587,6 +2627,7 @@ func (cm *ConversationManager) resetLoop(markUnhydrated bool) {
 // loopLifecycleMu so no turn can start while it runs. If mutate fails, the
 // loop is left alone and the error returned.
 func (cm *ConversationManager) resetLoopAfter(markUnhydrated bool, mutate func() error) error {
+	cm.cancelNextPromptSuggestion()
 	cm.loopLifecycleMu.Lock()
 	cm.waitForLoopTeardownLocked()
 	if err := mutate(); err != nil {
@@ -2689,6 +2730,7 @@ const operationCancelledText = "[Operation cancelled]"
 // The loop records the complete tool-result batch, including partial output from
 // cancelled tools, before this method writes the end-of-turn marker.
 func (cm *ConversationManager) cancelConversation(ctx context.Context, clearQueued bool, sendQueuedID string) error {
+	cm.cancelNextPromptSuggestion()
 	cm.loopLifecycleMu.Lock()
 	cm.waitForLoopTeardownLocked()
 	if sendQueuedID != "" {
