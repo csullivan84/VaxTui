@@ -29,8 +29,7 @@
       aria-atomic="false"
       aria-label="Terminal output (read-only). Tab returns to shell input; Escape leaves the terminal."
       @keydown="onOutputLogKeydown"
-      >{{ bufferText || "(no output yet)" }}</pre
-    >
+      >{{ bufferText || "(no output yet)" }}</pre>
   </div>
 </template>
 
@@ -51,6 +50,7 @@ import {
   type TermStatus,
 } from "./terminalHelpers";
 import { announceA11y } from "../../services/a11yAnnouncer";
+import { splitInput } from "./terminalInput";
 
 const props = defineProps<{
   term: EphemeralTerminal;
@@ -434,7 +434,8 @@ onMounted(() => {
       } else if (msg.type === "attached" && msg.term_id) {
         emit("attached", props.term.id, msg.term_id, msg.close_on_exit);
       } else if (msg.type === "unpersisted") {
-        const notice = "The disk is full, so this terminal ends if this page reloads or disconnects.";
+        const notice =
+          "The disk is full, so this terminal ends if this page reloads or disconnects.";
         xterm.write(`\x1b[33m${notice}\x1b[0m\r\n`);
         scheduleMirrorRefresh(xterm);
         announceA11y(notice);
@@ -469,9 +470,10 @@ onMounted(() => {
   };
 
   xterm.onData((data) => {
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "input", data }));
-    }
+    if (socket.readyState !== WebSocket.OPEN) return;
+    // A paste is one onData string of any size; the server reads at most 32 KiB per message.
+    for (const piece of splitInput(data))
+      socket.send(JSON.stringify({ type: "input", data: piece }));
   });
 
   ro = new ResizeObserver(fitAndNotifyServer);
