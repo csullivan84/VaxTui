@@ -223,12 +223,12 @@ func (s *Server) openLocalFile(w http.ResponseWriter, r *http.Request, conversat
 	// anything on the machine. Nothing we want to serve is a non-regular file.
 	fi, err := os.Stat(path)
 	if err != nil || !fi.Mode().IsRegular() {
-		http.Error(w, "not found", http.StatusNotFound)
+		http.Error(w, "file not found", http.StatusNotFound)
 		return nil, nil, false
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		http.Error(w, "not found", http.StatusNotFound)
+		http.Error(w, "file not found", http.StatusNotFound)
 		return nil, nil, false
 	}
 	return f, fi, true
