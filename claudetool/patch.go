@@ -154,11 +154,6 @@ func (p *PatchTool) getClipboard(name string) (string, bool) {
 	return text, ok
 }
 
-// getWorkingDir returns the current working directory.
-func (p *PatchTool) getWorkingDir() string {
-	return p.WorkingDir.Get()
-}
-
 // Tool returns an llm.Tool based on p.
 func (p *PatchTool) Tool() *llm.Tool {
 	if p.Profile == "codex_apply_patch" {
@@ -454,7 +449,7 @@ func (p *PatchTool) runApplyPatch(ctx context.Context, text string) llm.ToolOut 
 				continue
 			}
 			if !filepath.IsAbs(path) {
-				path = filepath.Join(p.getWorkingDir(), path)
+				path = filepath.Join(p.WorkingDir.Get(), path)
 			}
 			paths = append(paths, filepath.Clean(path))
 		}
@@ -470,7 +465,7 @@ func (p *PatchTool) runApplyPatch(ctx context.Context, text string) llm.ToolOut 
 	for _, file := range files {
 		path := file.path
 		if !filepath.IsAbs(path) {
-			path = filepath.Join(p.getWorkingDir(), path)
+			path = filepath.Join(p.WorkingDir.Get(), path)
 		}
 		path = filepath.Clean(path)
 		old, readErr := os.ReadFile(path)
@@ -481,7 +476,7 @@ func (p *PatchTool) runApplyPatch(ctx context.Context, text string) llm.ToolOut 
 		if file.movePath != "" {
 			movePath := file.movePath
 			if !filepath.IsAbs(movePath) {
-				movePath = filepath.Join(p.getWorkingDir(), movePath)
+				movePath = filepath.Join(p.WorkingDir.Get(), movePath)
 			}
 			movePath = filepath.Clean(movePath)
 			if movePath != path {
@@ -945,7 +940,7 @@ func applyPatchHunkSelector(header string) (int, string, error) {
 
 func (p *PatchTool) runInput(ctx context.Context, input PatchInput) llm.ToolOut {
 	if !filepath.IsAbs(input.Path) {
-		input.Path = filepath.Join(p.getWorkingDir(), input.Path)
+		input.Path = filepath.Join(p.WorkingDir.Get(), input.Path)
 	}
 	input.Path = filepath.Clean(input.Path)
 	unlockClipboards := p.lockClipboards(input.Patches)

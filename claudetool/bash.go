@@ -105,11 +105,6 @@ func (b *BashTool) Tool() *llm.Tool {
 	}
 }
 
-// getWorkingDir returns the current working directory.
-func (b *BashTool) getWorkingDir() string {
-	return b.WorkingDir.Get()
-}
-
 // isNoTrailerSet checks if user has disabled co-author trailer via git config.
 func isNoTrailerSet() bool {
 	out, err := exec.Command("git", "config", "--get", "shelley.no-trailer").Output()
@@ -194,7 +189,7 @@ type BashBackgroundDisplay struct {
 
 func (b *BashTool) run(ctx context.Context, req bashInput) llm.ToolOut {
 	// Check that the working directory exists
-	wd := b.getWorkingDir()
+	wd := b.WorkingDir.Get()
 	if _, err := os.Stat(wd); err != nil {
 		if os.IsNotExist(err) {
 			return llm.ErrorfToolOut("working directory does not exist: %s (use change_dir to switch to a valid directory)", wd)
@@ -336,10 +331,6 @@ const (
 type bashResult struct {
 	out string
 	job *BackgroundJob
-}
-
-func (b *BashTool) executeBash(ctx context.Context, req bashInput) (bashResult, error) {
-	return b.executeBashInDir(ctx, req, b.getWorkingDir())
 }
 
 func (b *BashTool) executeBashInDir(ctx context.Context, req bashInput, wd string) (bashResult, error) {
