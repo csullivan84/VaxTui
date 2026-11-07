@@ -27,6 +27,7 @@ const (
 	promptCacheKey
 	modelIDKey
 	providerKey
+	openAIProtocolKey
 )
 
 // shelleyRequestIDHeader is the header Shelley sets on every LLM request with a
@@ -124,6 +125,17 @@ func ProviderFromContext(ctx context.Context) string {
 	return ""
 }
 
+// WithOpenAIProtocol marks requests made by an OpenAI-compatible adapter.
+func WithOpenAIProtocol(ctx context.Context) context.Context {
+	return context.WithValue(ctx, openAIProtocolKey, true)
+}
+
+// IsOpenAIProtocol reports whether an OpenAI-compatible adapter marked the context.
+func IsOpenAIProtocol(ctx context.Context) bool {
+	v, _ := ctx.Value(openAIProtocolKey).(bool)
+	return v
+}
+
 const idleTimeoutMessage = "llm stream idle timeout: no data received within idle window"
 
 type idleTimeoutError struct {
@@ -196,11 +208,13 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		switch ProviderFromContext(req.Context()) {
 		case "fireworks":
 			req.Header.Set("x-session-affinity", cacheKey)
-		case "openai":
+		default:
 			// Codex and some OpenAI-compatible gateways need the header
 			// even when the body carries prompt_cache_key. api.openai.com
 			// ignores it.
-			req.Header.Set("session-id", cacheKey)
+			if IsOpenAIProtocol(req.Context()) {
+				req.Header.Set("session-id", cacheKey)
+			}
 		}
 	}
 
