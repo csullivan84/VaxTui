@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 
 	"shelley.exe.dev/gitstate"
@@ -65,15 +64,7 @@ func (c *ChangeDirTool) run(ctx context.Context, req changeDirInput) llm.ToolOut
 		return llm.ErrorfToolOut("path is required")
 	}
 
-	// Get current working directory
-	currentWD := c.WorkingDir.Get()
-
-	// Resolve the path
-	targetPath := req.Path
-	if !filepath.IsAbs(targetPath) {
-		targetPath = filepath.Join(currentWD, targetPath)
-	}
-	targetPath = filepath.Clean(targetPath)
+	targetPath := resolvePath(c.WorkingDir.Get(), req.Path)
 
 	// Validate the directory exists
 	info, err := os.Stat(targetPath)
