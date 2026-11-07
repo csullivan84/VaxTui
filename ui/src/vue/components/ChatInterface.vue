@@ -588,6 +588,7 @@ import {
   provide,
   reactive,
   ref,
+  shallowRef,
   useId,
   watch,
 } from "vue";
@@ -655,6 +656,7 @@ import { useVersionChecker } from "../composables/versionChecker";
 import { provideToolProgress } from "../composables/toolProgress";
 import { closeImageComment, useImageCommentTarget } from "../composables/imageComment";
 import { closeMarkdownDoc, useMarkdownDoc } from "../composables/markdownDoc";
+import { llmData } from "../../utils/llmData";
 import { isImeComposing } from "../../utils/imeComposing";
 import { focusInPlace } from "../../utils/focusInPlace";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
@@ -877,7 +879,10 @@ defineExpose({
   beginRecording: (mode: RecordingMode) => messageInputRef.value?.beginRecording(mode),
 });
 
-const messages = ref<Message[]>([]);
+// Shallow: rows are immutable and the list is only ever replaced whole. Deep
+// proxies made every computed walking a large conversation track each field
+// it read, which dominated opening one.
+const messages = shallowRef<Message[]>([]);
 const btwExchanges = ref<BtwExchange[]>([]);
 
 // The id of the bottom-most message in the conversation. Provided to
@@ -1814,26 +1819,19 @@ function messageSnippet(m: Message): string {
   const cached = snippetCache.get(m.message_id);
   if (cached !== undefined) return cached;
   let snippet = "";
-  if (m.llm_data) {
-    try {
-      const llm = typeof m.llm_data === "string" ? JSON.parse(m.llm_data) : m.llm_data;
-      const content: LLMContent[] = llm?.Content || [];
-      for (const c of content) {
-        if (c.Type === LLM_TYPE_TEXT && c.Text?.trim()) {
-          snippet = c.Text.trim().slice(0, 100);
-          break;
-        }
+  const content: LLMContent[] = llmData(m)?.Content || [];
+  for (const c of content) {
+    if (c.Type === LLM_TYPE_TEXT && c.Text?.trim()) {
+      snippet = c.Text.trim().slice(0, 100);
+      break;
+    }
+  }
+  if (!snippet) {
+    for (const c of content) {
+      if (c.Type === LLM_TYPE_TOOL_USE && c.ToolName) {
+        snippet = c.ToolName;
+        break;
       }
-      if (!snippet) {
-        for (const c of content) {
-          if (c.Type === LLM_TYPE_TOOL_USE && c.ToolName) {
-            snippet = c.ToolName;
-            break;
-          }
-        }
-      }
-    } catch {
-      /* ignore malformed llm_data */
     }
   }
   snippetCache.set(m.message_id, snippet);
@@ -4449,31 +4447,18 @@ watch(messages, (current) => {
   if (!active) return;
   for (const message of current) {
     if (message.sequence_id <= active.startSequence) continue;
-    if (message.type === "agent" && message.llm_data) {
-      try {
-        const llm =
-          typeof message.llm_data === "string" ? JSON.parse(message.llm_data) : message.llm_data;
-        const hasText = (llm?.Content || []).some(
-          (content: LLMContent) => content.Type === LLM_TYPE_TEXT && content.Text?.trim(),
-        );
-        if (hasText && recordModelFirstContent(active.modelId)) modelHealthRevision.value++;
-      } catch {
-        // Message rendering owns malformed-payload reporting.
-      }
+    if (message.type === "agent") {
+      const hasText = (llmData(message)?.Content || []).some(
+        (content) => content.Type === LLM_TYPE_TEXT && content.Text?.trim(),
+      );
+      if (hasText && recordModelFirstContent(active.modelId)) modelHealthRevision.value++;
     }
     if (message.type === "error" && !active.handledErrors.has(message.message_id)) {
       active.handledErrors.add(message.message_id);
-      let text = "Unknown error";
-      try {
-        const llm =
-          typeof message.llm_data === "string" ? JSON.parse(message.llm_data) : message.llm_data;
-        text =
-          (llm?.Content || []).find(
-            (content: LLMContent) => content.Type === LLM_TYPE_TEXT && content.Text,
-          )?.Text || text;
-      } catch {
-        // Keep the concise generic error when payload parsing fails.
-      }
+      const text =
+        (llmData(message)?.Content || []).find(
+          (content) => content.Type === LLM_TYPE_TEXT && content.Text,
+        )?.Text || "Unknown error";
       recordModelError(active.modelId, text);
       modelHealthRevision.value++;
     }
