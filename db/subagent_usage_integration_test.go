@@ -11,7 +11,7 @@ func TestSubagentUsageWithMigratedSchemaAndUnrelatedMessages(t *testing.T) {
 	database := setupTestDB(t)
 	ctx := context.Background()
 	for _, id := range []string{"root", "child", "grandchild", "unrelated"} {
-		err := database.WithTx(ctx, func(q *generated.Queries) error {
+		err := database.QueriesTx(ctx, func(q *generated.Queries) error {
 			_, err := q.CreateConversation(ctx, generated.CreateConversationParams{
 				ConversationID: id, UserInitiated: true, ConversationOptions: "{}",
 			})

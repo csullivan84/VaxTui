@@ -338,7 +338,7 @@ func (g *loremGen) compact(ctx context.Context, turnIdx int) error {
 	carried := g.carriedTail(turnIdx)
 
 	// Bump the conversation generation (mirrors IncrementConversationGeneration).
-	if _, err := db.WithTxRes(g.s.db, ctx, func(q *generated.Queries) (generated.Conversation, error) {
+	if _, err := db.QueriesTxRes(g.s.db, ctx, func(q *generated.Queries) (generated.Conversation, error) {
 		return q.IncrementConversationGeneration(ctx, g.convID)
 	}); err != nil {
 		return fmt.Errorf("increment generation: %w", err)

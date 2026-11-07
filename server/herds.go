@@ -211,7 +211,7 @@ func (s *Server) conversationExists(ctx context.Context, conversationID *string)
 	if conversationID == nil || *conversationID == "" {
 		return true, nil
 	}
-	err := s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		_, err := q.GetConversation(ctx, *conversationID)
 		return err
 	})
@@ -333,7 +333,7 @@ func summarizeMembers(members []herdMemberAPI) herdSummaryAPI {
 
 func (s *Server) listMemberAPIs(ctx context.Context, herdID string, includeOutput bool) ([]herdMemberAPI, error) {
 	var rows []generated.HerdMember
-	err := s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		var err error
 		rows, err = q.ListHerdMembers(ctx, herdID)
 		return err
@@ -476,7 +476,7 @@ func (s *Server) handleListHerds(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	includeArchived := r.URL.Query().Get("archived") == "1" || r.URL.Query().Get("archived") == "true"
 	var rows []generated.Herd
-	err := s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		var err error
 		if includeArchived {
 			rows, err = q.ListHerds(ctx)
@@ -546,7 +546,7 @@ func (s *Server) handleCreateHerd(w http.ResponseWriter, r *http.Request) {
 		defCmd = "bash"
 	}
 	var h generated.Herd
-	err = s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err = s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		var err error
 		h, err = q.CreateHerd(ctx, generated.CreateHerdParams{
 			ID:             id,
@@ -585,7 +585,7 @@ func isUniqueNameErr(err error) bool {
 
 func (s *Server) loadHerd(ctx context.Context, herdID string) (generated.Herd, error) {
 	var h generated.Herd
-	err := s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		var err error
 		h, err = q.GetHerd(ctx, herdID)
 		return err
@@ -673,7 +673,7 @@ func (s *Server) handlePatchHerd(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var updated generated.Herd
-	err = s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err = s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		var err error
 		updated, err = q.UpdateHerd(ctx, generated.UpdateHerdParams{
 			Name:           name,
@@ -765,7 +765,7 @@ func (s *Server) handleAddMember(w http.ResponseWriter, r *http.Request, herdID 
 		return
 	}
 	var member generated.HerdMember
-	err = s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err = s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		maxSort, err := q.MaxHerdMemberSortOrder(ctx, herdID)
 		if err != nil {
 			return err
@@ -806,7 +806,7 @@ func (s *Server) addLiveTerminalMember(w http.ResponseWriter, r *http.Request, h
 
 	// Existing membership?
 	var existing *generated.HerdMember
-	err := s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		m, err := q.GetHerdMemberByTerminal(ctx, &tid)
 		if err == nil {
 			existing = &m
@@ -837,7 +837,7 @@ func (s *Server) addLiveTerminalMember(w http.ResponseWriter, r *http.Request, h
 		}
 		// Atomic move: reassign herd_id, keep terminal.
 		var moved generated.HerdMember
-		err := s.db.WithTx(ctx, func(q *generated.Queries) error {
+		err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 			maxSort, err := q.MaxHerdMemberSortOrder(ctx, h.ID)
 			if err != nil {
 				return err
@@ -901,7 +901,7 @@ func (s *Server) addLiveTerminalMember(w http.ResponseWriter, r *http.Request, h
 	}
 	tidCopy := tid
 	var member generated.HerdMember
-	err = s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err = s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		maxSort, err := q.MaxHerdMemberSortOrder(ctx, h.ID)
 		if err != nil {
 			return err
@@ -937,7 +937,7 @@ func (s *Server) addLiveTerminalMember(w http.ResponseWriter, r *http.Request, h
 
 func (s *Server) loadMember(ctx context.Context, herdID, memberID string) (generated.HerdMember, error) {
 	var m generated.HerdMember
-	err := s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		var err error
 		m, err = q.GetHerdMember(ctx, memberID)
 		return err
@@ -1016,7 +1016,7 @@ func (s *Server) handlePatchMember(w http.ResponseWriter, r *http.Request, herdI
 		targetHerd = th.ID
 	}
 	var updated generated.HerdMember
-	err = s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err = s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		var err error
 		if targetHerd != m.HerdID {
 			maxSort, err := q.MaxHerdMemberSortOrder(ctx, targetHerd)
@@ -1080,7 +1080,7 @@ func (s *Server) handleDeleteMember(w http.ResponseWriter, r *http.Request, herd
 		})
 		return
 	}
-	err = s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err = s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		if err := q.DeleteHerdMember(ctx, memberID); err != nil {
 			return err
 		}
@@ -1120,7 +1120,7 @@ func (s *Server) handleMemberDetach(w http.ResponseWriter, r *http.Request) {
 		t := *m.TerminalID
 		terminalID = &t
 	}
-	err = s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err = s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		if err := q.DeleteHerdMember(ctx, memberID); err != nil {
 			return err
 		}
@@ -1249,7 +1249,7 @@ func (s *Server) openMember(ctx context.Context, h generated.Herd, m generated.H
 }
 
 func (s *Server) setMemberDesired(ctx context.Context, m generated.HerdMember, terminalID *string, desired string) error {
-	return s.db.WithTx(ctx, func(q *generated.Queries) error {
+	return s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		_, err := q.UpdateHerdMember(ctx, generated.UpdateHerdMemberParams{
 			HerdID:         m.HerdID,
 			TerminalID:     terminalID,
@@ -1379,7 +1379,7 @@ func (s *Server) handleHerdOpenAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var members []generated.HerdMember
-	err = s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err = s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		var err error
 		members, err = q.ListHerdMembers(ctx, herdID)
 		return err
@@ -1416,7 +1416,7 @@ func (s *Server) handleHerdCloseAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var members []generated.HerdMember
-	err = s.db.WithTx(ctx, func(q *generated.Queries) error {
+	err = s.db.QueriesTx(ctx, func(q *generated.Queries) error {
 		var err error
 		members, err = q.ListHerdMembers(ctx, herdID)
 		return err

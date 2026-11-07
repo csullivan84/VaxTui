@@ -717,7 +717,7 @@ func TestPiDistillFailureRollsBackGeneration(t *testing.T) {
 		synctest.Wait()
 		convID := h.convID
 		ctx := t.Context()
-		if _, err := db.WithTxRes(h.db, ctx, func(q *generated.Queries) (struct{}, error) {
+		if _, err := db.QueriesTxRes(h.db, ctx, func(q *generated.Queries) (struct{}, error) {
 			return struct{}{}, q.SetConversationTurnInterrupted(ctx, generated.SetConversationTurnInterruptedParams{
 				TurnInterrupted: true,
 				ConversationID:  convID,
