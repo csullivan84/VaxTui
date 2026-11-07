@@ -1011,13 +1011,7 @@ func (s *Service) PatchProfile() string {
 // emitted and the provider applies its own default (often not "off" for
 // reasoning models), which Shelley cannot name — so it returns "".
 func (s *Service) DefaultReasoningLevel() string {
-	if s.ReasoningEffort != "" {
-		return s.ReasoningEffort
-	}
-	if s.ThinkingLevel != llm.ThinkingLevelDefault && s.ThinkingLevel != llm.ThinkingLevelOff {
-		return s.ThinkingLevel.Name()
-	}
-	return ""
+	return defaultReasoningLevel(s.ThinkingLevel, s.ReasoningEffort)
 }
 
 // SupportsImages reports whether this model accepts image inputs. Defaults
@@ -1031,10 +1025,23 @@ func (s *Service) MaxImageDimension() int {
 }
 
 // MaxImageBytes returns the maximum allowed encoded size for a single image.
-// OpenAI's vision docs cap image inputs at 20 MB per image
+func (s *Service) MaxImageBytes() int { return maxImageBytes }
+
+// maxImageBytes is OpenAI's 20 MB per-image input cap
 // (https://platform.openai.com/docs/guides/images-vision).
-func (s *Service) MaxImageBytes() int {
-	return 20 * 1024 * 1024
+const maxImageBytes = 20 * 1024 * 1024
+
+// defaultReasoningLevel implements DefaultReasoningLevel for both OpenAI
+// services: a provider-verbatim effort is returned untouched, else the
+// configured level by name.
+func defaultReasoningLevel(level llm.ThinkingLevel, effort string) string {
+	if effort != "" {
+		return effort
+	}
+	if level != llm.ThinkingLevelDefault && level != llm.ThinkingLevelOff {
+		return level.Name()
+	}
+	return ""
 }
 
 func modelReasoningCapabilities(endpoint string, model Model) (modelsdev.ReasoningCapabilities, bool) {
