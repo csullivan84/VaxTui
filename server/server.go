@@ -1109,6 +1109,9 @@ func (s *Server) getOrCreateConversationManager(ctx context.Context, conversatio
 		}
 		manager := NewConversationManager(conversationID, s.db, s.logger, config, s.integrationSkills, recordMessage, recordTurnStart, onStateChange, s.streamPub)
 		manager.role = role
+		manager.queueUserMessage = func(ctx context.Context, model string, message llm.Message, inject bool) error {
+			return manager.queueMessageLocked(ctx, s, model, message, inject)
+		}
 		manager.onTurnStartRejected = func() { go manager.drainPendingMessages(s) }
 		manager.recordDrainedQueued = func(ctx context.Context, qm db.QueuedMessage, messages []llm.Message) (int64, error) {
 			return s.recordDrainedQueuedMessages(ctx, conversationID, qm, messages)

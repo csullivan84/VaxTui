@@ -94,6 +94,9 @@ type ConversationManager struct {
 	toolSetConfig          claudetool.ToolSetConfig
 	integrationSkills      *integrationSkillCache
 	toolSet                *claudetool.ToolSet // created per-conversation when loop starts
+	// queueUserMessage queues a message sent while a turn runs; see
+	// AcceptUserMessage. The caller holds loopLifecycleMu.
+	queueUserMessage func(ctx context.Context, model string, message llm.Message, inject bool) error
 
 	subpub *subpub.SubPub[StreamResponse]
 	// streamPub mirrors per-conversation events to the server-wide /api/stream2
@@ -600,23 +603,14 @@ func (cm *ConversationManager) Hydrate(ctx context.Context) error {
 	return nil
 }
 
-// AcceptUserMessage enqueues a user message, ensuring the loop is ready first.
-// The message is recorded to the database immediately so it appears in the UI,
-// even if the loop is busy processing a previous request.
+// AcceptUserMessage starts a turn with message, recording it first. While a
+// turn runs, it queues message instead: the turn takes it at its next model
+// request, after the current tool round, and records it then, so the
+// transcript keeps the order the model sees (a message recorded between a
+// tool call and its result would split them).
 func (cm *ConversationManager) AcceptUserMessage(ctx context.Context, service llm.Service, modelID string, message llm.Message) (bool, error) {
-	first, _, err := cm.acceptUserMessage(ctx, service, modelID, message)
-	return first, err
-}
-
-// AcceptUserMessageWithID returns the exact turn-start row ID while preserving
-// AcceptUserMessage's behavior for ordinary callers.
-func (cm *ConversationManager) AcceptUserMessageWithID(ctx context.Context, service llm.Service, modelID string, message llm.Message) (bool, string, error) {
-	return cm.acceptUserMessage(ctx, service, modelID, message)
-}
-
-func (cm *ConversationManager) acceptUserMessage(ctx context.Context, service llm.Service, modelID string, message llm.Message) (bool, string, error) {
 	if service == nil {
-		return false, "", fmt.Errorf("llm service is required")
+		return false, fmt.Errorf("llm service is required")
 	}
 
 	cm.loopLifecycleMu.Lock()
@@ -624,17 +618,17 @@ func (cm *ConversationManager) acceptUserMessage(ctx context.Context, service ll
 	cm.waitForLoopTeardownLocked()
 
 	if err := cm.Hydrate(ctx); err != nil {
-		return false, "", err
+		return false, err
 	}
 
 	cm.mu.Lock()
 	hadLoop := cm.loop != nil
 	cm.mu.Unlock()
 	if _, err := cm.recordInterruptedToolResults(ctx); err != nil {
-		return false, "", fmt.Errorf("failed to record interrupted tool results: %w", err)
+		return false, fmt.Errorf("failed to record interrupted tool results: %w", err)
 	}
 	if err := cm.ensureLoopLocked(service, modelID); err != nil {
-		return false, "", err
+		return false, err
 	}
 
 	cm.mu.Lock()
@@ -643,15 +637,21 @@ func (cm *ConversationManager) acceptUserMessage(ctx context.Context, service ll
 	loopInstance := cm.loop
 	recordTurnStart := cm.recordTurnStartMessage
 	cm.mu.Unlock()
+	// A working flag without a loop is stale (see
+	// TestAcceptUserMessageClearsStaleWorkingWithoutPriorLoop): no turn would
+	// take the message, so it starts one.
+	if wasWorking && hadLoop {
+		return false, cm.queueUserMessage(ctx, modelID, message, true)
+	}
 
 	if loopInstance == nil {
-		return false, "", fmt.Errorf("conversation loop not initialized")
+		return false, fmt.Errorf("conversation loop not initialized")
 	}
 	if recordTurnStart == nil {
 		if !hadLoop {
 			cm.discardUnstartedLoopLocked(loopInstance)
 		}
-		return false, "", fmt.Errorf("turn-start recorder not configured")
+		return false, fmt.Errorf("turn-start recorder not configured")
 	}
 
 	modelMessage, err := messageWithContextSenderProvenance(ctx, message)
@@ -659,7 +659,7 @@ func (cm *ConversationManager) acceptUserMessage(ctx context.Context, service ll
 		if !hadLoop {
 			cm.discardUnstartedLoopLocked(loopInstance)
 		}
-		return false, "", fmt.Errorf("prepare user message provenance: %w", err)
+		return false, fmt.Errorf("prepare user message provenance: %w", err)
 	}
 
 	// Reserve the working state before the fallible write. Other request paths
@@ -677,19 +677,19 @@ func (cm *ConversationManager) acceptUserMessage(ctx context.Context, service ll
 		if !hadLoop {
 			cm.discardUnstartedLoopLocked(loopInstance)
 		}
-		return false, "", fmt.Errorf("record user message: %w", err)
+		return false, fmt.Errorf("record user message: %w", err)
 	}
 	if created == nil {
 		cm.rejectTurnStart(wasWorking && hadLoop)
 		if !hadLoop {
 			cm.discardUnstartedLoopLocked(loopInstance)
 		}
-		return false, "", fmt.Errorf("turn-start recorder returned no message")
+		return false, fmt.Errorf("turn-start recorder returned no message")
 	}
 	if turnUserDataFromContext(ctx) == nil && cm.showsSequenceIDs() && typedUserForLLM(message, nil) {
 		modelMessage, err = messageWithSequenceID(modelMessage, derefString(created.ExternalMessageID), created.SequenceID)
 		if err != nil {
-			return false, created.MessageID, fmt.Errorf("render user message: %w", err)
+			return false, fmt.Errorf("render user message: %w", err)
 		}
 	}
 
@@ -699,7 +699,7 @@ func (cm *ConversationManager) acceptUserMessage(ctx context.Context, service ll
 	cm.mu.Unlock()
 	loopInstance.QueueUserMessage(modelMessage)
 
-	return isFirst, created.MessageID, nil
+	return isFirst, nil
 }
 
 // rejectTurnStart restores an idle manager after a turn-start write fails.
@@ -1283,6 +1283,11 @@ func (cm *ConversationManager) queueMessage(ctx context.Context, s *Server, mode
 	cm.loopLifecycleMu.Lock()
 	defer cm.loopLifecycleMu.Unlock()
 	cm.waitForLoopTeardownLocked()
+	return cm.queueMessageLocked(ctx, s, modelID, message, midTurn)
+}
+
+// queueMessageLocked is queueMessage for a caller that holds loopLifecycleMu.
+func (cm *ConversationManager) queueMessageLocked(ctx context.Context, s *Server, modelID string, message llm.Message, midTurn bool) error {
 	// A subagent report must not slip between Stop's initial check and its
 	// queue clear. Stop raises this fence before taking the same lifecycle
 	// lock; whichever obtains it first determines whether the report lands

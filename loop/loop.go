@@ -382,12 +382,6 @@ func (l *Loop) currentSystem() []llm.SystemContent {
 }
 
 func (l *Loop) pending(ctx context.Context, messages []llm.Message) ([]llm.Message, error) {
-	l.mu.Lock()
-	queued := l.messageQueue
-	l.messageQueue = nil
-	l.history = append(l.history, queued...)
-	l.mu.Unlock()
-	messages = append(messages, queued...)
 	if l.injectMessages == nil {
 		return messages, nil
 	}
