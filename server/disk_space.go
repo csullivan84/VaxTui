@@ -242,6 +242,5 @@ func (s *Server) handleDismissDiskSpace(w http.ResponseWriter, r *http.Request) 
 		s.internalError(w, "Failed to dismiss disk space notice", err)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(status)
+	writeJSON(w, http.StatusOK, status)
 }

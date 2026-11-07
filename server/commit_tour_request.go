@@ -827,8 +827,7 @@ func (s *Server) handleCommitTourStatus(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "failed to read commit tour status", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(status)
+	writeJSON(w, http.StatusOK, status)
 }
 
 func (s *Server) handleCommitTourCommand(ctx context.Context, w http.ResponseWriter, conversation generated.Conversation, modelID, reasoning, message string) bool {
@@ -886,13 +885,11 @@ func (s *Server) handleCommitTourCommand(ctx context.Context, w http.ResponseWri
 		}
 		go s.notifySubscribers(context.WithoutCancel(ctx), conversation.ConversationID, *marker)
 	}
-	w.Header().Set("Content-Type", "application/json")
+	code := http.StatusOK
 	if started {
-		w.WriteHeader(http.StatusAccepted)
-	} else {
-		w.WriteHeader(http.StatusOK)
+		code = http.StatusAccepted
 	}
-	json.NewEncoder(w).Encode(map[string]any{"status": "accepted", "tour": status})
+	writeJSON(w, code, map[string]any{"status": "accepted", "tour": status})
 	return true
 }
 

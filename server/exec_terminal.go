@@ -362,8 +362,7 @@ func (s *Server) handleTerminalsList(w http.ResponseWriter, r *http.Request) {
 	for _, t := range list {
 		out = append(out, makeTerminalDTO(t, owners[t.ID]))
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(out)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // handleTerminalScope handles PUT /api/terminals/{id}/scope, moving a terminal
@@ -428,8 +427,7 @@ func (s *Server) handleTerminalScope(w http.ResponseWriter, r *http.Request) {
 	if owners, ownerErr := s.terminalOwners(r.Context()); ownerErr == nil {
 		owner = owners[sess.ID]
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(makeTerminalDTO(sess, owner))
+	writeJSON(w, http.StatusOK, makeTerminalDTO(sess, owner))
 }
 
 // handleTerminalDelete kills a session and removes its on-disk record.

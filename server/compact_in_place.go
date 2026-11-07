@@ -224,8 +224,7 @@ func (s *Server) handleEnableCompactInPlace(w http.ResponseWriter, r *http.Reque
 		s.internalError(w, "Failed to reload conversation", err, "conversationID", conversationID)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(updated)
+	writeJSON(w, http.StatusOK, updated)
 }
 
 // compactionEvidence returns the context nudges in items, and the
