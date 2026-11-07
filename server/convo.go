@@ -94,12 +94,7 @@ type ConversationManager struct {
 	toolSetConfig          claudetool.ToolSetConfig
 	integrationSkills      *integrationSkillCache
 	toolSet                *claudetool.ToolSet // created per-conversation when loop starts
-	// queueUserMessage queues a message sent while a turn runs; see
-	// AcceptUserMessage. The caller holds loopLifecycleMu.
-	queueUserMessage func(ctx context.Context, model string, message llm.Message, inject bool) error
-	// server is the manager's server, for background job check-ins (see
-	// backgroundCheckInAllowed).
-	server *Server
+	server                 *Server
 
 	subpub *subpub.SubPub[StreamResponse]
 	// streamPub mirrors per-conversation events to the server-wide /api/stream2
@@ -229,7 +224,7 @@ type ConversationManager struct {
 // NewConversationManager constructs a manager with dependencies but defers hydration until needed.
 type turnStartRecordFunc func(context.Context, llm.Message, llm.Usage, []llm.PurposedUsage) (*generated.Message, error)
 
-func NewConversationManager(conversationID string, database *db.DB, baseLogger *slog.Logger, toolSetConfig claudetool.ToolSetConfig, integrationSkills *integrationSkillCache, recordMessage loop.MessageRecordFunc, recordTurnStartMessage turnStartRecordFunc, onStateChange func(ConversationState), streamPub *subpub.SubPub[StreamResponse]) *ConversationManager {
+func NewConversationManager(server *Server, conversationID string, database *db.DB, baseLogger *slog.Logger, toolSetConfig claudetool.ToolSetConfig, integrationSkills *integrationSkillCache, recordMessage loop.MessageRecordFunc, recordTurnStartMessage turnStartRecordFunc, onStateChange func(ConversationState), streamPub *subpub.SubPub[StreamResponse]) *ConversationManager {
 	logger := baseLogger
 	if logger == nil {
 		logger = slog.Default()
@@ -237,6 +232,7 @@ func NewConversationManager(conversationID string, database *db.DB, baseLogger *
 	logger = logger.With("conversationID", conversationID)
 
 	return &ConversationManager{
+		server:                 server,
 		conversationID:         conversationID,
 		db:                     database,
 		lastActivity:           time.Now(),
@@ -653,7 +649,7 @@ func (cm *ConversationManager) AcceptUserMessage(ctx context.Context, service ll
 	// TestAcceptUserMessageClearsStaleWorkingWithoutPriorLoop): no turn would
 	// take the message, so it starts one.
 	if wasWorking && hadLoop {
-		return false, cm.queueUserMessage(ctx, modelID, message, true)
+		return false, cm.queueMessageLocked(ctx, modelID, message, true)
 	}
 
 	if loopInstance == nil {
@@ -1198,29 +1194,29 @@ func (cm *ConversationManager) HasQueuedTranscription(ctx context.Context) (bool
 // never drains immediately: until the item is ready it blocks every later
 // queued message, and only its ready transition (see drainQueueIfIdle) makes
 // it deliverable.
-func (cm *ConversationManager) QueueTranscription(ctx context.Context, s *Server, qm db.QueuedMessage) (db.QueuedMessage, error) {
+func (cm *ConversationManager) QueueTranscription(ctx context.Context, qm db.QueuedMessage) (db.QueuedMessage, error) {
 	cm.waitDistillingSetup()
 	cm.loopLifecycleMu.Lock()
 	defer cm.loopLifecycleMu.Unlock()
 	cm.waitForLoopTeardownLocked()
 
-	_, queued, err := s.db.CreateQueuedTranscription(ctx, cm.conversationID, qm)
+	_, queued, err := cm.server.db.CreateQueuedTranscription(ctx, cm.conversationID, qm)
 	if err != nil {
 		return db.QueuedMessage{}, err
 	}
 	cm.Touch()
-	go s.notifySubscribers(context.WithoutCancel(ctx), cm.conversationID)
+	go cm.server.notifySubscribers(context.WithoutCancel(ctx), cm.conversationID)
 	return queued, nil
 }
 
 // drainQueueIfIdle starts the queue drainer unless a running turn or
 // distillation will start it when it ends.
-func (cm *ConversationManager) drainQueueIfIdle(s *Server) {
+func (cm *ConversationManager) drainQueueIfIdle() {
 	cm.mu.Lock()
 	needsDrain := !cm.agentWorking && !cm.distilling
 	cm.mu.Unlock()
 	if needsDrain {
-		go cm.drainPendingMessages(s)
+		go cm.drainPendingMessages()
 	}
 }
 
@@ -1279,27 +1275,27 @@ func (cm *ConversationManager) recoverFailedUpgradeResume(ctx context.Context, r
 // only when it drains. The append bumps updated_at, which re-sorts the
 // conversation and fires the conversation-list patch + per-conversation
 // broadcast so the new queued entry reaches subscribers via stream2 diffs.
-func (cm *ConversationManager) QueueMessage(ctx context.Context, s *Server, modelID string, message llm.Message) error {
-	return cm.queueMessage(ctx, s, modelID, message, false)
+func (cm *ConversationManager) QueueMessage(ctx context.Context, modelID string, message llm.Message) error {
+	return cm.queueMessage(ctx, modelID, message, false)
 }
 
 // InjectMessage queues message like QueueMessage, but a running turn takes
 // it at its next LLM round instead of after the turn ends.
-func (cm *ConversationManager) InjectMessage(ctx context.Context, s *Server, modelID string, message llm.Message) error {
-	return cm.queueMessage(ctx, s, modelID, message, true)
+func (cm *ConversationManager) InjectMessage(ctx context.Context, modelID string, message llm.Message) error {
+	return cm.queueMessage(ctx, modelID, message, true)
 }
 
-func (cm *ConversationManager) queueMessage(ctx context.Context, s *Server, modelID string, message llm.Message, midTurn bool) error {
+func (cm *ConversationManager) queueMessage(ctx context.Context, modelID string, message llm.Message, midTurn bool) error {
 	cm.waitDistillingSetup()
 
 	cm.loopLifecycleMu.Lock()
 	defer cm.loopLifecycleMu.Unlock()
 	cm.waitForLoopTeardownLocked()
-	return cm.queueMessageLocked(ctx, s, modelID, message, midTurn)
+	return cm.queueMessageLocked(ctx, modelID, message, midTurn)
 }
 
 // queueMessageLocked is queueMessage for a caller that holds loopLifecycleMu.
-func (cm *ConversationManager) queueMessageLocked(ctx context.Context, s *Server, modelID string, message llm.Message, midTurn bool) error {
+func (cm *ConversationManager) queueMessageLocked(ctx context.Context, modelID string, message llm.Message, midTurn bool) error {
 	if data, ok := turnUserDataFromContext(ctx).(backgroundJobUserData); ok && data.CheckIn {
 		allowed, err := cm.backgroundCheckInAllowed(ctx, data.BackgroundJobID)
 		if err != nil || !allowed {
@@ -1321,9 +1317,9 @@ func (cm *ConversationManager) queueMessageLocked(ctx context.Context, s *Server
 	// lock; whichever obtains it first determines whether the report lands
 	// before Stop (and gets cleared) or is rejected afterward.
 	if source, ok := turnUserDataFromContext(ctx).(senderMessageUserData); ok && source.SenderRelationship == senderRelationshipSubagent {
-		s.mu.Lock()
-		stopped := s.stoppedParents[cm.conversationID]
-		s.mu.Unlock()
+		cm.server.mu.Lock()
+		stopped := cm.server.stoppedParents[cm.conversationID]
+		cm.server.mu.Unlock()
 		if stopped {
 			return fmt.Errorf("parent conversation %s was stopped", cm.conversationID)
 		}
@@ -1347,11 +1343,11 @@ func (cm *ConversationManager) queueMessageLocked(ctx context.Context, s *Server
 		Inject:            midTurn,
 		ExternalMessageID: externalMessageIDFromContext(ctx),
 	}
-	if _, err := s.db.AppendQueuedMessage(ctx, cm.conversationID, qm); err != nil {
+	if _, err := cm.server.db.AppendQueuedMessage(ctx, cm.conversationID, qm); err != nil {
 		return fmt.Errorf("failed to append queued message: %w", err)
 	}
 	if turnUserDataFromContext(ctx) == nil {
-		s.resumeParentCompletions(cm.conversationID)
+		cm.server.resumeParentCompletions(cm.conversationID)
 	}
 	cm.refreshUserWaiting(ctx)
 	cm.Touch()
@@ -1359,10 +1355,10 @@ func (cm *ConversationManager) queueMessageLocked(ctx context.Context, s *Server
 	// Broadcast the updated conversation (with the new queued_messages array)
 	// to per-conversation subscribers. The list-patch stream is refreshed
 	// automatically by the Pool.OnCommit hook fired by the append's Tx.
-	go s.notifySubscribers(context.WithoutCancel(ctx), cm.conversationID)
+	go cm.server.notifySubscribers(context.WithoutCancel(ctx), cm.conversationID)
 
 	cm.logger.Info("Queued user message", "queued_id", qm.ID, "midTurn", midTurn)
-	cm.drainQueueIfIdle(s)
+	cm.drainQueueIfIdle()
 	return nil
 }
 
@@ -1542,35 +1538,35 @@ func (cm *ConversationManager) takeInjectable(ctx context.Context, generation ui
 }
 
 // CancelQueuedMessages clears the conversation's queued_messages array.
-func (cm *ConversationManager) CancelQueuedMessages(ctx context.Context, s *Server) (*generated.Conversation, error) {
+func (cm *ConversationManager) CancelQueuedMessages(ctx context.Context) (*generated.Conversation, error) {
 	cm.loopLifecycleMu.Lock()
 	defer cm.loopLifecycleMu.Unlock()
 	cm.waitForLoopTeardownLocked()
-	conv, err := s.db.ClearQueuedMessages(ctx, cm.conversationID)
+	conv, err := cm.server.db.ClearQueuedMessages(ctx, cm.conversationID)
 	if err != nil {
 		return nil, err
 	}
 	cm.logger.Info("Cancelled queued messages")
 	cm.refreshUserWaiting(ctx)
-	go s.notifySubscribers(context.WithoutCancel(ctx), cm.conversationID)
+	go cm.server.notifySubscribers(context.WithoutCancel(ctx), cm.conversationID)
 	return conv, nil
 }
 
 // CancelQueuedMessage removes a single queued message by its QueuedMessage id.
 // Used by the per-ghost cancel affordance in the UI. Removing a pending
 // transcription can unblock the messages queued behind it.
-func (cm *ConversationManager) CancelQueuedMessage(ctx context.Context, s *Server, queuedID string) (*generated.Conversation, error) {
+func (cm *ConversationManager) CancelQueuedMessage(ctx context.Context, queuedID string) (*generated.Conversation, error) {
 	cm.loopLifecycleMu.Lock()
 	defer cm.loopLifecycleMu.Unlock()
 	cm.waitForLoopTeardownLocked()
-	conv, err := s.db.RemoveQueuedMessages(ctx, cm.conversationID, queuedID)
+	conv, err := cm.server.db.RemoveQueuedMessages(ctx, cm.conversationID, queuedID)
 	if err != nil {
 		return nil, err
 	}
 	cm.logger.Info("Cancelled queued message", "queued_id", queuedID)
 	cm.refreshUserWaiting(ctx)
-	go s.notifySubscribers(context.WithoutCancel(ctx), cm.conversationID)
-	cm.drainQueueIfIdle(s)
+	go cm.server.notifySubscribers(context.WithoutCancel(ctx), cm.conversationID)
+	cm.drainQueueIfIdle()
 	return conv, nil
 }
 
@@ -1644,13 +1640,13 @@ func (s *Server) generateSlugAsync(conversationID, source, modelID string) {
 // drainPendingMessages feeds the conversation's durable queued_messages to
 // the loop in FIFO order. Must be called when agentWorking transitions to false
 // (and after SetDistilling(false), via runDistillNewGeneration's defer).
-func (cm *ConversationManager) drainPendingMessages(s *Server) <-chan struct{} {
+func (cm *ConversationManager) drainPendingMessages() <-chan struct{} {
 	owner, done := cm.beginPendingDrain()
 	if !owner {
 		return done
 	}
 	for {
-		cm.drainPendingMessagesOwned(s)
+		cm.drainPendingMessagesOwned()
 		if !cm.finishPendingDrainPass(done) {
 			return done
 		}
@@ -1687,7 +1683,7 @@ func (cm *ConversationManager) finishPendingDrainPass(done chan struct{}) bool {
 }
 
 // drainPendingMessagesOwned performs one drain pass. The caller owns draining.
-func (cm *ConversationManager) drainPendingMessagesOwned(s *Server) {
+func (cm *ConversationManager) drainPendingMessagesOwned() {
 	ctx := context.Background()
 
 	// Feeding a message is a lifecycle publication: cancellation/reset must not
@@ -1731,7 +1727,7 @@ func (cm *ConversationManager) drainPendingMessagesOwned(s *Server) {
 		// to record here. Without a recorded message, the next queued message
 		// drains again. Retrying immediately would hot-spin on a persistent
 		// failure such as a DB outage.
-		if err := cm.feedQueued(ctx, s, queued); err != nil {
+		if err := cm.feedQueued(ctx, queued); err != nil {
 			cm.logger.Error("Failed to drain queued messages", "error", err)
 			return
 		}
@@ -1741,7 +1737,7 @@ func (cm *ConversationManager) drainPendingMessagesOwned(s *Server) {
 // feedQueued records queued items in order and feeds them to the loop,
 // starting one from the DB if none is running. It stops at the first item that
 // fails so later items never overtake it. The caller holds loopLifecycleMu.
-func (cm *ConversationManager) feedQueued(ctx context.Context, s *Server, queued []db.QueuedMessage) error {
+func (cm *ConversationManager) feedQueued(ctx context.Context, queued []db.QueuedMessage) error {
 	cm.mu.Lock()
 	loopInstance := cm.loop
 	cm.mu.Unlock()
@@ -1759,7 +1755,7 @@ func (cm *ConversationManager) feedQueued(ctx context.Context, s *Server, queued
 		if i := slices.IndexFunc(queued, func(qm db.QueuedMessage) bool { return qm.Model != "" }); i >= 0 {
 			modelID = queued[i].Model
 		}
-		svc, err := s.llmManager.GetService(modelID)
+		svc, err := cm.server.llmManager.GetService(modelID)
 		if err != nil {
 			return fmt.Errorf("failed to get LLM service %q: %w", modelID, err)
 		}
@@ -1786,7 +1782,7 @@ func (cm *ConversationManager) feedQueued(ctx context.Context, s *Server, queued
 			return err
 		}
 		if qm.Kind == db.QueuedMessageKindTranscription {
-			s.generateSlugAsync(cm.conversationID, messageText(user), qm.Model)
+			cm.server.generateSlugAsync(cm.conversationID, messageText(user), qm.Model)
 		}
 		// notifySubscribers (fired by the record) already carried the cleaned
 		// array, so the ghost clears live.
@@ -2651,7 +2647,7 @@ func (cm *ConversationManager) CancelConversation(ctx context.Context) error {
 
 // SendQueuedNow interrupts the active turn without clearing its durable queue,
 // then starts draining from the FIFO head.
-func (cm *ConversationManager) SendQueuedNow(ctx context.Context, s *Server, queuedID string) error {
+func (cm *ConversationManager) SendQueuedNow(ctx context.Context, queuedID string) error {
 	cm.mu.Lock()
 	distilling := cm.distilling
 	cm.mu.Unlock()
@@ -2661,7 +2657,7 @@ func (cm *ConversationManager) SendQueuedNow(ctx context.Context, s *Server, que
 	if err := cm.cancelConversation(ctx, false, queuedID); err != nil {
 		return err
 	}
-	go cm.drainPendingMessages(s)
+	go cm.drainPendingMessages()
 	return nil
 }
 

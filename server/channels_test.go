@@ -289,7 +289,7 @@ func TestChannelMessageInjectsAfterCurrentTool(t *testing.T) {
 				t.Fatal(err)
 			}
 			if queuedUI {
-				if err := manager.QueueMessage(t.Context(), server, "predictable", llm.UserStringMessage("from the UI")); err != nil {
+				if err := manager.QueueMessage(t.Context(), "predictable", llm.UserStringMessage("from the UI")); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -379,7 +379,7 @@ func TestChannelMessageDeliversToChatConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.QueueMessage(t.Context(), server, "predictable", llm.UserStringMessage("from the UI")); err != nil {
+	if err := manager.QueueMessage(t.Context(), "predictable", llm.UserStringMessage("from the UI")); err != nil {
 		t.Fatal(err)
 	}
 	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -807,7 +807,7 @@ func TestChannelMessageWaitsForDistillation(t *testing.T) {
 		t.Fatalf("queue during distillation = %+v", queued)
 	}
 	manager.SetDistilling(false)
-	manager.drainQueueIfIdle(server)
+	manager.drainQueueIfIdle()
 	idle(conv.ConversationID)
 	if got := strings.Join(channelUserMessages(t, database, conv.ConversationID), "\n"); got != "m1: first\nm2: second" {
 		t.Fatalf("user messages:\n%s", got)

@@ -96,7 +96,7 @@ func TestBackgroundCheckInQueuedDedupAndExit(t *testing.T) {
 		cm.mu.Lock()
 		cm.startingGeneration = false
 		cm.mu.Unlock()
-		cm.drainQueueIfIdle(s)
+		cm.drainQueueIfIdle()
 		synctest.Wait()
 		notices := backgroundJobNotices(t, database, job.ConversationID)
 		if len(notices) != 1 || notices[0].CheckIn {

@@ -249,7 +249,7 @@ func (s *Server) queueBackgroundJobNotice(ctx context.Context, job claudetool.Ba
 	modelID := cm.modelID
 	cm.mu.Unlock()
 	ctx = contextWithTurnUserData(ctx, data)
-	return cm.InjectMessage(ctx, s, modelID, llm.UserStringMessage(data.Text))
+	return cm.InjectMessage(ctx, modelID, llm.UserStringMessage(data.Text))
 }
 
 // BackgroundJobInfo describes a running background job to the UI.

@@ -126,7 +126,7 @@ func (s *Server) runDistillNewGeneration(ctx context.Context, conversationID, so
 		s.mu.Unlock()
 		if ok {
 			manager.SetDistilling(false)
-			manager.drainPendingMessages(s)
+			manager.drainPendingMessages()
 		}
 	}()
 

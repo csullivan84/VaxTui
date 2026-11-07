@@ -38,7 +38,7 @@ func TestUserMessageDeliveredDespiteQueuedWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.InjectMessage(t.Context(), server, "predictable", llm.UserStringMessage("report")); err != nil {
+	if err := manager.InjectMessage(t.Context(), "predictable", llm.UserStringMessage("report")); err != nil {
 		t.Fatal(err)
 	}
 	chat("second")
@@ -243,7 +243,7 @@ func TestUserWaitingFollowsQueue(t *testing.T) {
 	}
 
 	notice := contextWithTurnUserData(t.Context(), backgroundJobUserData{BackgroundJobID: "job", Text: "job done"})
-	if err := manager.InjectMessage(notice, server, "predictable", llm.UserStringMessage("job done")); err != nil {
+	if err := manager.InjectMessage(notice, "predictable", llm.UserStringMessage("job done")); err != nil {
 		t.Fatal(err)
 	}
 	waits(false, "for a job notice")

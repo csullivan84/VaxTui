@@ -168,7 +168,7 @@ func (s *Server) receiveChannelEvent(ctx context.Context, endpoint string, ev ch
 		if delivered {
 			// The original may wait in a queue nothing drains, as after
 			// a restart.
-			manager.drainQueueIfIdle(s)
+			manager.drainQueueIfIdle()
 			return nil
 		}
 	}
@@ -193,7 +193,7 @@ func (s *Server) receiveChannelEvent(ctx context.Context, endpoint string, ev ch
 	// Distillation still holds them for the new generation.
 	message := llm.UserStringMessage(ev.Text)
 	if manager.IsAgentWorking() || manager.IsDistilling() {
-		return manager.InjectMessage(ctx, s, modelID, message)
+		return manager.InjectMessage(ctx, modelID, message)
 	}
 	if ev.FirstReaction != "" || ev.FirstReply != "" {
 		answered, err := manager.answerFirstMessage(ctx, message, ev.FirstReaction, ev.FirstReply)
@@ -367,7 +367,7 @@ func (s *Server) recoverChannelQueues(ctx context.Context) {
 			s.logger.Error("Failed to restore channel conversation", "conversationID", conv.ConversationID, "error", err)
 			continue
 		}
-		manager.drainQueueIfIdle(s)
+		manager.drainQueueIfIdle()
 	}
 }
 
