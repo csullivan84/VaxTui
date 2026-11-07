@@ -382,6 +382,12 @@ import {
   type ChatRequest,
 } from "../types";
 import { api, ApiError, type OnboardingStatus, type Workspace } from "../services/api";
+import {
+  absorbUnreachable,
+  serverReachable,
+  serverUnreachable,
+  unreachableSince,
+} from "../services/serverReachability";
 import { btwStore } from "../services/btwStore";
 import { messageStore } from "../services/messageStore";
 import {
@@ -809,7 +815,17 @@ async function resolveInitialSlug(convs: Conversation[]): Promise<Conversation |
   return null;
 }
 
+let loadWhenReachable = false;
+// Shelley answers again (e.g. restarted), seen by a poll before the stream's
+// next retry: reconnect the stream now, and load what failed meanwhile.
+watch(unreachableSince, (since) => {
+  if (since !== null) return;
+  if (streamStatus.value !== "connected") globalStreamHandle?.forceReconnect();
+  if (loadWhenReachable) void loadConversations();
+});
+
 async function loadConversations() {
+  loadWhenReachable = false;
   try {
     loading.value = true;
     error.value = null;
@@ -834,6 +850,11 @@ async function loadConversations() {
       viewedConversation.value = topLevel[0];
     }
   } catch (err) {
+    // Shown once for the page; loads again when Shelley answers.
+    if (absorbUnreachable(err)) {
+      loadWhenReachable = true;
+      return;
+    }
     console.error("Failed to load conversations:", err);
     // The server's reason (e.g. a full disk) beats a generic line.
     error.value = err instanceof ApiError ? err.message : t("failedToLoadConversations");
@@ -1347,7 +1368,11 @@ onMounted(() => {
     getHash: () => conversationListHash,
     onListPatch: handleConversationListPatch,
     onNotificationEvent: handleNotificationEvent,
-    onStatusChange: (status) => (streamStatus.value = status),
+    onStatusChange: (status) => {
+      streamStatus.value = status;
+      if (status === "connected") serverReachable();
+      else serverUnreachable();
+    },
     onDiskSpaceStatus: applyDiskSpaceStatus,
     onStaleBuild: () => (uiUpdated.value = true),
     onReconnect: () => {

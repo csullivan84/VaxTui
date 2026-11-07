@@ -189,6 +189,7 @@
       </div>
     </div>
 
+    <ServerReachability />
     <p v-if="rowError" class="error-line drawer-error" role="alert">
       {{ rowError }}
       <button type="button" class="text-button" @click="dismissRowError">{{ t("dismiss") }}</button>
@@ -516,6 +517,7 @@ import {
 import { handleModifiedNavClick } from "../utils/openInNewTab";
 import ConversationRow from "./ConversationDrawerRow.vue";
 import ConversationQueryEditor from "./ConversationQueryEditor.vue";
+import ServerReachability from "./ServerReachability.vue";
 import Button from "primevue/button";
 import ContextMenu from "primevue/contextmenu";
 import type { MenuItem } from "primevue/menuitem";
