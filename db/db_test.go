@@ -243,7 +243,7 @@ func TestDB_QueriesTxRes(t *testing.T) {
 	defer cancel()
 
 	// Test QueriesTxRes with a simple function that returns a string
-	result, err := QueriesTxRes(db, ctx, func(queries *generated.Queries) (string, error) {
+	result, err := db.QueriesTxRes(ctx, func(queries *generated.Queries) (string, error) {
 		return "test result", nil
 	})
 	if err != nil {
@@ -255,7 +255,7 @@ func TestDB_QueriesTxRes(t *testing.T) {
 	}
 
 	// Test QueriesTxRes with error handling
-	_, err = QueriesTxRes(db, ctx, func(queries *generated.Queries) (string, error) {
+	_, err = db.QueriesTxRes(ctx, func(queries *generated.Queries) (string, error) {
 		return "", fmt.Errorf("test error")
 	})
 

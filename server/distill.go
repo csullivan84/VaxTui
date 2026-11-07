@@ -310,7 +310,7 @@ func (s *Server) handleDistillNewGeneration(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	conversation, err := db.QueriesTxRes(s.db, ctx, func(q *generated.Queries) (generated.Conversation, error) {
+	conversation, err := s.db.QueriesTxRes(ctx, func(q *generated.Queries) (generated.Conversation, error) {
 		return q.IncrementConversationGeneration(ctx, req.SourceConversationID)
 	})
 	if err != nil {
