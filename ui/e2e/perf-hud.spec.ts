@@ -47,7 +47,7 @@ test.describe("Performance HUD", () => {
     expect(counters!.length).toBeGreaterThan(0);
   });
 
-  test("cached loads keep useful status visible and reach the HUD", async ({ page, request }) => {
+  test("IndexedDB loads show status, memory loads render at once, both reach the HUD", async ({ page, request }) => {
     await setPageFeatureFlag(page, "performance-hud", true);
 
     const generated = await request.post("/debug/loremipsum?json=1", {
@@ -181,17 +181,18 @@ test.describe("Performance HUD", () => {
           }
         ).__shelleyLoadingStatuses ?? [],
     );
-    expect(
-      memoryStatuses.some(
-        (status) => status.text.includes(expectedMessageText) && status.messageElements === 0,
-      ),
-    ).toBeTruthy();
-    const memoryLoads = await page.evaluate(() => window.__shelleyPerf?.loads() ?? []);
-    expect(memoryLoads.at(-1)).toMatchObject({
-      conversationId,
-      source: "memory",
-      messages: expectedMessages,
-    });
+    // A memory hit renders in the switch's own flush: no loading status.
+    expect(memoryStatuses).toEqual([]);
+    // The load is recorded once it has rendered, which on a busy machine can
+    // trail the first message becoming visible; until then the latest entry
+    // is still the IndexedDB load above.
+    await expect
+      .poll(() => page.evaluate(() => window.__shelleyPerf?.loads().at(-1)))
+      .toMatchObject({
+        conversationId,
+        source: "memory",
+        messages: expectedMessages,
+      });
     await hud.locator(".perf-hud-title").click();
     await expect(hud.locator(".perf-hud-load").first()).toContainText("Memory");
   });
