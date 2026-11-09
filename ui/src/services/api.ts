@@ -1,5 +1,6 @@
 import {
   Conversation,
+  ConversationRead,
   ConversationWithParticipants,
   ConversationWithState,
   DiskSpaceStatus,
@@ -176,6 +177,21 @@ class ApiService {
     const response = await fetch(`${this.baseUrl}/conversations/snapshot`);
     if (!response.ok) {
       throw await responseError(response, "Failed to load conversations");
+    }
+    return response.json();
+  }
+
+  async acknowledgeConversationRead(
+    conversationId: string,
+    readAt: number,
+  ): Promise<ConversationRead> {
+    const response = await fetch(`${this.baseUrl}/conversation/${conversationId}/read`, {
+      method: "POST",
+      headers: this.postHeaders,
+      body: JSON.stringify({ read_at: readAt }),
+    });
+    if (!response.ok) {
+      throw await responseError(response, "Failed to mark conversation as read");
     }
     return response.json();
   }

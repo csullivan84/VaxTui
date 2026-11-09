@@ -65,7 +65,7 @@
       <ConversationDrawer
         :is-open="drawerOpen"
         :is-collapsed="drawerCollapsed"
-        :conversations="conversations"
+        :conversations="drawerConversations"
         :ephemeral-terminals="ephemeralTerminals"
         :current-conversation-id="currentConversationId"
         :viewed-conversation="viewedConversation"
@@ -352,7 +352,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, provide, ref, watch, shallowRef } from "vue";
+import { computed, reactive, onMounted, onUnmounted, provide, ref, watch, shallowRef } from "vue";
 import ChatInterface from "./components/ChatInterface.vue";
 import type { RecordingMode } from "./components/recordingDestination";
 import { isImeComposing } from "../utils/imeComposing";
@@ -379,6 +379,7 @@ import {
   type ConversationWithState,
   type ConversationListPatchEvent,
   type DiskSpaceStatus,
+  type ConversationRead,
   type ChatRequest,
 } from "../types";
 import { api, ApiError, type OnboardingStatus, type Workspace } from "../services/api";
@@ -529,8 +530,28 @@ provide(UiUpdatedKey, uiUpdated);
 const reloadPage = () => window.location.reload();
 
 // ---- state ----
-// Patches replace the list (and only the rows they touch), so deep reactivity is unnecessary.
 const conversations = shallowRef<ConversationWithState[]>([]);
+const firstSeenAt = ref<number | null>(null);
+const readTimes = reactive(new Map<string, number>());
+
+function observeRead({ conversation_id: id, read_at }: ConversationRead) {
+  if (read_at > (readTimes.get(id) ?? 0)) readTimes.set(id, read_at);
+}
+
+function unreadTime(c: ConversationWithState) {
+  const time = c.last_attention_at ?? 0;
+  return firstSeenAt.value !== null &&
+    time > Math.max(firstSeenAt.value, readTimes.get(c.conversation_id) ?? 0)
+    ? time
+    : 0;
+}
+
+// The drawer's rows, each marked unread while its latest reply is newer than
+// this user's read time.
+const drawerConversations = computed(() =>
+  conversations.value.map((c) => (unreadTime(c) ? { ...c, unread: true } : c)),
+);
+
 const currentConversationId = ref<string | null>(null);
 // Subagent tool widgets (SubagentTool.vue) join their slug against the live
 // conversation list to show what the subagent is doing right now.
@@ -687,6 +708,27 @@ const currentConversation = computed<ConversationWithState | undefined>(() => {
   }
   return undefined;
 });
+
+// The open conversation is read once its tab is visible and focused: its
+// latest reply time is acknowledged, which clears it on the user's devices.
+const openUnreadTime = computed(() => {
+  const c = currentConversation.value;
+  return c ? unreadTime(c) : 0;
+});
+const pendingReads = new Set<number>();
+
+async function acknowledgeOpenConversation() {
+  const time = openUnreadTime.value;
+  const id = currentConversationId.value;
+  if (!id || !time || pendingReads.has(time) || document.hidden || !document.hasFocus()) return;
+  pendingReads.add(time);
+  try {
+    observeRead(await api.acknowledgeConversationRead(id, time));
+  } finally {
+    pendingReads.delete(time);
+  }
+}
+watch(openUnreadTime, acknowledgeOpenConversation);
 
 // Ordinary terminals belong to the active workspace. Herd membership
 // supersedes workspace placement until the terminal is detached from the herd.
@@ -1306,6 +1348,8 @@ watch(
 
 // ---- lifecycle ----
 onMounted(() => {
+  document.addEventListener("visibilitychange", acknowledgeOpenConversation);
+  window.addEventListener("focus", acknowledgeOpenConversation);
   initializeA11yTrace();
   void loadOnboarding();
   void loadWorkspaces().catch((cause) => {
@@ -1367,6 +1411,11 @@ onMounted(() => {
   globalStreamHandle = connectGlobalStream({
     getHash: () => conversationListHash,
     onListPatch: handleConversationListPatch,
+    onConversationReads: (snapshot) => {
+      firstSeenAt.value = snapshot.first_seen_at;
+      snapshot.receipts?.forEach(observeRead);
+    },
+    onConversationRead: observeRead,
     onNotificationEvent: handleNotificationEvent,
     onStatusChange: (status) => {
       streamStatus.value = status;
@@ -1387,6 +1436,8 @@ onMounted(() => {
 let terminalsHydrationCancel: (() => void) | null = null;
 
 onUnmounted(() => {
+  document.removeEventListener("visibilitychange", acknowledgeOpenConversation);
+  window.removeEventListener("focus", acknowledgeOpenConversation);
   terminalsHydrationCancel?.();
   globalStreamHandle?.close();
   globalStreamHandle = null;

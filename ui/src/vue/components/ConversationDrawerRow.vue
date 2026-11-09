@@ -65,6 +65,14 @@
           title="Interrupted — open to continue"
           aria-hidden="true"
         />
+        <span
+          v-else-if="showNew"
+          class="conversation-new-badge drawer-working-indicator"
+          data-testid="conversation-new-badge"
+          title="New response"
+          aria-hidden="true"
+          >New</span
+        >
         <!-- When it last changed, in a column right-aligned beside the ⋯, whose
              place every row keeps so the times line up. -->
         <CompactTime :timestamp="conversation.updated_at" />
@@ -196,6 +204,14 @@
         class="conversation-preview conversation-snippet"
         :title="stripSnippetMarks(convState.search_snippet)"
       >
+        <span
+          v-if="showNew"
+          class="conversation-new-badge"
+          data-testid="conversation-new-badge"
+          title="New response"
+          aria-hidden="true"
+          >New</span
+        >
         <template v-for="(seg, i) in renderSnippetSegments(convState.search_snippet)" :key="i">
           <mark v-if="seg.mark" class="conversation-snippet-mark">{{ seg.text }}</mark>
           <template v-else>{{ seg.text }}</template>
@@ -545,6 +561,14 @@ function toggleJobs(conversationId: string) {
 const isActive = computed(
   () => props.conversation.conversation_id === ctx.currentConversationId.value,
 );
+const showNew = computed(
+  () =>
+    !isActive.value &&
+    convState.value.unread &&
+    !itemArchived.value &&
+    !convState.value.working &&
+    !(convState.value.turn_interrupted && !props.conversation.parent_conversation_id),
+);
 const conversationSubagents = computed<ConversationWithState[]>(() =>
   isDraft.value ? [] : ctx.subagentsByParent.value[props.conversation.conversation_id] || [],
 );
@@ -593,7 +617,7 @@ const conversationAriaLabel = computed(() => {
       ? "interrupted"
       : "idle";
   return `${slug}, ${status}${
-    isNew.value ? ", unread" : ""
+    isNew.value || showNew.value ? ", unread" : ""
   }, model ${props.conversation.model || "unknown"}`;
 });
 const conversationTags = computed(() => {
@@ -876,3 +900,27 @@ const DeleteButton = defineComponent({
   },
 });
 </script>
+
+<style scoped>
+.conversation-new-badge {
+  flex: none;
+  padding: 0 3px;
+  border-radius: 3px;
+  color: var(--blue-text);
+  background: var(--blue-bg);
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.conversation-preview .conversation-new-badge {
+  display: inline-block;
+  margin-right: 2px;
+  padding: 0 3px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  vertical-align: 1px;
+}
+</style>

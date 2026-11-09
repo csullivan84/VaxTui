@@ -85,6 +85,11 @@ type ConversationState struct {
 // list query's row plus git metadata from the filesystem.
 type ConversationWithState struct {
 	db.ConversationListItem
+	// Shared attention watermark; user-specific read state is added only to
+	// the ordinary REST list response.
+	LastAttentionAt int64  `json:"last_attention_at,omitempty"`
+	ReadAt          *int64 `json:"read_at,omitempty"`
+	Unread          *bool  `json:"unread,omitempty"`
 	Working         bool   `json:"working"`
 	GitRepoRoot     string `json:"git_repo_root,omitempty"`
 	GitWorktreeRoot string `json:"git_worktree_root,omitempty"`
@@ -98,6 +103,10 @@ type ConversationWithState struct {
 
 // StreamResponse represents the response format for conversation streaming
 type StreamResponse struct {
+	ConversationReads *db.ConversationReads                 `json:"conversation_reads,omitempty"`
+	ConversationRead  *generated.ConversationReadMarkersRow `json:"conversation_read,omitempty"`
+	// readUserID is never serialized; it filters private cursor frames.
+	readUserID string
 	// ConversationID identifies which conversation this per-conversation
 	// event belongs to. The unified /api/stream2 delivers events for all
 	// active conversations on a single connection; clients route by this

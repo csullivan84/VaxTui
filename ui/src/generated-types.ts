@@ -82,6 +82,16 @@ export interface ConversationStateForTS {
   model?: string;
 }
 
+export interface ConversationReadMarkersRow {
+  conversation_id: string;
+  read_at: number;
+}
+
+export interface ConversationReads {
+  first_seen_at: number;
+  receipts: ConversationReadMarkersRow[] | null;
+}
+
 export interface NotificationEventForTS {
   type: EventType;
   conversation_id: string;
@@ -104,6 +114,8 @@ export interface StreamResponseForTS {
   messages?: ApiMessageForTS[] | null;
   conversation?: Conversation | null;
   conversation_state?: ConversationStateForTS | null;
+  conversation_read?: ConversationReadMarkersRow | null;
+  conversation_reads?: ConversationReads | null;
   heartbeat?: boolean;
   notification_event?: NotificationEventForTS | null;
   disk_space_status?: DiskSpaceStatus | null;
@@ -147,6 +159,7 @@ export interface ConversationWithStateForTS {
   preview?: string;
   preview_updated_at?: string;
   search_snippet?: string;
+  last_attention_at?: number;
   max_sequence_id: number;
   participants?: ConversationParticipant[] | null;
 }
