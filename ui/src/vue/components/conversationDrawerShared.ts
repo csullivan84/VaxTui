@@ -87,7 +87,6 @@ export interface DrawerCtx {
   selectedTags: Ref<string[]>;
   selectedUsers: Ref<string[]>;
   toggleTagFilter: (tag: string) => void;
-  formatDate: (timestamp: string) => string;
   formatCwdForDisplay: (p: string | null | undefined) => string | null;
   handleModifiedClick: (e: MouseEvent, conversation: Conversation) => boolean;
   handleAuxClick: (e: MouseEvent, conversation: Conversation) => void;

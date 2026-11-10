@@ -1467,10 +1467,6 @@ body {
   min-width: 0;
 }
 
-.conversation-item .conversation-date {
-  flex-shrink: 0;
-}
-
 .conversation-item.active .conversation-meta {
   color: rgba(255, 255, 255, 0.8);
 }
@@ -13861,9 +13857,21 @@ kbd {
   margin-left: auto;
 }
 
+/* The ⋯'s column, kept on rows without one so the times beside it line up. */
 .drawer-actions-top {
+  display: flex;
   align-self: flex-start;
   flex-shrink: 0;
+  min-width: 1.75rem;
+}
+
+.conversation-time {
+  flex-shrink: 0;
+  margin-right: -0.25rem;
+  font-size: var(--font-size-11);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  white-space: nowrap;
 }
 
 .drawer-actions-trigger.btn-icon-sm {
@@ -14014,6 +14022,7 @@ kbd {
   color: var(--text-secondary);
 }
 
+.conversation-item.active .conversation-time,
 .drawer-git-info-active {
   color: rgba(255, 255, 255, 0.7);
 }
@@ -14039,10 +14048,6 @@ kbd {
   font-size: var(--font-size-14);
   padding-left: 0.5rem;
   border-left: 2px solid var(--border-color);
-}
-
-.drawer-subagent-date {
-  font-size: var(--font-size-14);
 }
 
 .drawer-empty-state {

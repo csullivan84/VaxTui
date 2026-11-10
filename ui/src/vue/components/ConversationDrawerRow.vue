@@ -65,31 +65,36 @@
           title="Interrupted — open to continue"
           aria-hidden="true"
         />
-        <div v-if="hasActions" class="conversation-actions drawer-actions-row drawer-actions-top">
-          <Button
-            class="btn-icon-sm drawer-actions-trigger"
-            text
-            severity="secondary"
-            size="small"
-            v-tooltip.top="{ value: ctx.t('actions'), showDelay: 400, hideDelay: 150 }"
-            :aria-label="ctx.t('actions')"
-            aria-haspopup="menu"
-            :aria-expanded="actionsMenuOpen"
-            @click.stop="toggleActionsMenu"
-          >
-            <OverflowDotsIcon class="drawer-actions-trigger-icon" />
-          </Button>
-          <Menu
-            ref="actionsMenuRef"
-            :model="actionsMenuItems"
-            popup
-            :aria-label="ctx.t('actions')"
-            :pt="{
-              root: { class: 'drawer-actions-menu', 'data-testid': 'conversation-actions-menu' },
-            }"
-            @show="actionsMenuOpen = true"
-            @hide="actionsMenuOpen = false"
-          />
+        <!-- When it last changed, in a column right-aligned beside the ⋯, whose
+             place every row keeps so the times line up. -->
+        <CompactTime :timestamp="conversation.updated_at" />
+        <div class="conversation-actions drawer-actions-row drawer-actions-top">
+          <template v-if="hasActions">
+            <Button
+              class="btn-icon-sm drawer-actions-trigger"
+              text
+              severity="secondary"
+              size="small"
+              v-tooltip.top="{ value: ctx.t('actions'), showDelay: 400, hideDelay: 150 }"
+              :aria-label="ctx.t('actions')"
+              aria-haspopup="menu"
+              :aria-expanded="actionsMenuOpen"
+              @click.stop="toggleActionsMenu"
+            >
+              <OverflowDotsIcon class="drawer-actions-trigger-icon" />
+            </Button>
+            <Menu
+              ref="actionsMenuRef"
+              :model="actionsMenuItems"
+              popup
+              :aria-label="ctx.t('actions')"
+              :pt="{
+                root: { class: 'drawer-actions-menu', 'data-testid': 'conversation-actions-menu' },
+              }"
+              @show="actionsMenuOpen = true"
+              @hide="actionsMenuOpen = false"
+            />
+          </template>
         </div>
       </div>
 
@@ -197,7 +202,6 @@
         </template>
       </div>
       <div class="conversation-meta">
-        <span class="conversation-date">{{ ctx.formatDate(conversation.updated_at) }}</span>
         <span
           v-if="conversation.cwd && ctx.groupBy.value !== 'cwd'"
           class="conversation-cwd"
@@ -398,13 +402,11 @@
               class="working-indicator"
               :title="ctx.t('subagentIsWorking')"
             />
+            <CompactTime :timestamp="sub.updated_at" />
+            <div class="drawer-actions-top" />
           </div>
-          <div class="conversation-meta">
-            <span class="conversation-date drawer-subagent-date">{{
-              ctx.formatDate(sub.updated_at)
-            }}</span>
+          <div v-if="sub.running_background_jobs > 0" class="conversation-meta">
             <BackgroundJobsBadge
-              v-if="sub.running_background_jobs > 0"
               :conversation-id="sub.conversation_id"
               :count="sub.running_background_jobs"
               :expanded="expandedJobs.has(sub.conversation_id)"
@@ -442,6 +444,7 @@ import Menu from "primevue/menu";
 import OverflowDotsIcon from "./OverflowDotsIcon.vue";
 import BackgroundJobsBadge from "./BackgroundJobsBadge.vue";
 import BackgroundJobsList from "./BackgroundJobsList.vue";
+import CompactTime from "./CompactTime.vue";
 import type { Conversation, ConversationWithState } from "../../types";
 import { isImeComposing } from "../../utils/imeComposing";
 import { highlightSearchMatches } from "../../utils/searchHighlight";
