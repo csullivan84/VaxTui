@@ -1794,7 +1794,9 @@ const selectedModelInfo = computed(() => models.value.find((m) => m.id === selec
 const maxContextTokens = computed(() => selectedModelInfo.value?.max_context_tokens || 0);
 const compactSendLevel = computed(() => {
   if (!compactSendThresholdsEnabled.value) return "";
-  const level = contextUsageLevel(contextWindowSize.value, maxContextTokens.value);
+  // The opt-in compact-and-send prompt keeps its own thresholds whatever the
+  // nudge setting; only the status-bar count goes plain with nudges on.
+  const level = contextUsageLevel(contextWindowSize.value, maxContextTokens.value, false);
   return level === "warn" ? "" : level;
 });
 
