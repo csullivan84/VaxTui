@@ -55,6 +55,14 @@
           </div>
         </div>
         <span
+          v-if="showNew"
+          class="conversation-new-badge drawer-working-indicator"
+          data-testid="conversation-new-badge"
+          title="Unread replies"
+          aria-hidden="true"
+          >{{ unreadLabel }}</span
+        >
+        <span
           v-if="convState.working"
           class="working-indicator drawer-working-indicator"
           :title="ctx.t('agentIsWorking')"
@@ -65,14 +73,6 @@
           title="Interrupted — open to continue"
           aria-hidden="true"
         />
-        <span
-          v-else-if="showNew"
-          class="conversation-new-badge drawer-working-indicator"
-          data-testid="conversation-new-badge"
-          title="New response"
-          aria-hidden="true"
-          >New</span
-        >
         <!-- When it last changed, in a column right-aligned beside the ⋯, whose
              place every row keeps so the times line up. -->
         <CompactTime :timestamp="conversation.updated_at" />
@@ -208,9 +208,9 @@
           v-if="showNew"
           class="conversation-new-badge"
           data-testid="conversation-new-badge"
-          title="New response"
+          title="Unread replies"
           aria-hidden="true"
-          >New</span
+          >{{ unreadLabel }}</span
         >
         <template v-for="(seg, i) in renderSnippetSegments(convState.search_snippet)" :key="i">
           <mark v-if="seg.mark" class="conversation-snippet-mark">{{ seg.text }}</mark>
@@ -566,9 +566,25 @@ const showNew = computed(
     !isActive.value &&
     convState.value.unread &&
     !itemArchived.value &&
-    !convState.value.working &&
     !(convState.value.turn_interrupted && !props.conversation.parent_conversation_id),
 );
+const unreadLabel = computed(() => {
+  const n = convState.value.unread_count ?? 1;
+  return n >= 10 ? "10+" : String(n);
+});
+// What the row's accessible name says of unread replies; the badge is
+// hidden from screen readers.
+const unreadAriaText = computed(() => {
+  if (showNew.value) {
+    const n = convState.value.unread_count ?? 1;
+    return n >= 10
+      ? ", 10 or more unread replies"
+      : n === 1
+        ? ", 1 unread reply"
+        : `, ${n} unread replies`;
+  }
+  return isNew.value ? ", unread" : "";
+});
 const conversationSubagents = computed<ConversationWithState[]>(() =>
   isDraft.value ? [] : ctx.subagentsByParent.value[props.conversation.conversation_id] || [],
 );
@@ -616,9 +632,7 @@ const conversationAriaLabel = computed(() => {
     : convState.value.turn_interrupted && !props.conversation.parent_conversation_id
       ? "interrupted"
       : "idle";
-  return `${slug}, ${status}${
-    isNew.value || showNew.value ? ", unread" : ""
-  }, model ${props.conversation.model || "unknown"}`;
+  return `${slug}, ${status}${unreadAriaText.value}, model ${props.conversation.model || "unknown"}`;
 });
 const conversationTags = computed(() => {
   perfCount("drawerRow.tags");
@@ -909,7 +923,7 @@ const DeleteButton = defineComponent({
   color: var(--blue-text);
   background: var(--blue-bg);
   font-size: 0.625rem;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.2;
 }
 
@@ -919,7 +933,6 @@ const DeleteButton = defineComponent({
   padding: 0 3px;
   border-radius: 3px;
   font-size: 10px;
-  font-weight: 500;
   line-height: 14px;
   vertical-align: 1px;
 }

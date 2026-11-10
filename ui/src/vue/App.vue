@@ -546,11 +546,18 @@ function unreadTime(c: ConversationWithState) {
     : 0;
 }
 
-// The drawer's rows, each marked unread while its latest reply is newer than
-// this user's read time.
+// The drawer's rows, each marked unread, with its count of unread replies,
+// while its latest reply is newer than this user's read time.
 const drawerConversations = computed(() =>
-  conversations.value.map((c) => (unreadTime(c) ? { ...c, unread: true } : c)),
+  conversations.value.map((c) =>
+    unreadTime(c) ? { ...c, unread: true, unread_count: unreadCount(c) } : c,
+  ),
 );
+// Replies after the read cursor, at least 1 when unread (the server keeps the last 10).
+function unreadCount(c: ConversationWithState) {
+  const since = Math.max(firstSeenAt.value ?? 0, readTimes.get(c.conversation_id) ?? 0);
+  return Math.max(1, (c.recent_reply_times ?? []).filter((t) => t > since).length);
+}
 
 const currentConversationId = ref<string | null>(null);
 // Subagent tool widgets (SubagentTool.vue) join their slug against the live
