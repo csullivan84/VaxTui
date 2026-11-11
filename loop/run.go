@@ -574,8 +574,10 @@ func (l *RunConfig) failTurn(ctx context.Context, errorMessage llm.Message, mess
 func (l *RunConfig) truncationError(ctx context.Context, resp *llm.Response) llm.Message {
 	// Record the truncated message for cost tracking, but mark it as excluded from context.
 	// This preserves billing information without confusing the LLM on future turns.
+	// Not the end of the turn: the error that follows ends it.
 	truncatedMessage := resp.ToMessage()
 	truncatedMessage.ExcludedFromContext = true
+	truncatedMessage.EndOfTurn = false
 
 	l.emitResponse(ctx, truncatedMessage, resp.UsageWithMeta(), "failed to record truncated message")
 
@@ -608,8 +610,10 @@ func (l *RunConfig) refusalError(ctx context.Context, resp *llm.Response) llm.Me
 	// Record the raw refusal for cost tracking, but keep it out of context so it
 	// doesn't poison future turns (an empty/near-empty assistant turn biases the
 	// model toward refusing again, and empty content blocks can wedge replay).
+	// Like a truncated response, not the end of the turn.
 	rawMessage := resp.ToMessage()
 	rawMessage.ExcludedFromContext = true
+	rawMessage.EndOfTurn = false
 
 	l.emitResponse(ctx, rawMessage, resp.UsageWithMeta(), "failed to record refusal message")
 
