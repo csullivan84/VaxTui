@@ -243,7 +243,7 @@ func TestPiDistillCopiesRecentMessagesIntoNewGeneration(t *testing.T) {
 				MediaType: "image/png",
 				Data:      imageData,
 			}},
-		}, llm.Usage{}, nil); err != nil {
+		}, "", llm.Usage{}, nil); err != nil {
 			t.Fatalf("record image message: %v", err)
 		}
 

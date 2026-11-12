@@ -1121,7 +1121,7 @@ func (s *Server) getOrCreateConversationManager(ctx context.Context, conversatio
 			return nil, errConversationDeleting
 		}
 
-		recordMessage := func(ctx context.Context, message llm.Message, usage llm.Usage, otherUsage []llm.PurposedUsage) error {
+		recordMessage := func(ctx context.Context, message llm.Message, messageID string, usage llm.Usage, otherUsage []llm.PurposedUsage) error {
 			var afterInsert func(context.Context, *generated.Queries) error
 			if role == roleSubagent && message.Role == llm.MessageRoleAssistant && message.EndOfTurn &&
 				message.ErrorType == llm.ErrorTypeNone && !message.ExcludedFromContext && messageText(message) != operationCancelledText {
@@ -1137,7 +1137,7 @@ func (s *Server) getOrCreateConversationManager(ctx context.Context, conversatio
 					}
 				}
 			}
-			if err := s.recordMessageWith(ctx, conversationID, message, usage, otherUsage, afterInsert); err != nil {
+			if err := s.recordMessageWith(ctx, conversationID, message, messageID, usage, otherUsage, afterInsert); err != nil {
 				return err
 			}
 			if role == roleSubagent && message.EndOfTurn && message.ErrorType != llm.ErrorTypeNone {
@@ -1305,16 +1305,19 @@ func (s *Server) buildCreateMessageParams(conversationID string, message llm.Mes
 	return params, nil
 }
 
-// recordMessage records a new message to the database and also notifies subscribers
-func (s *Server) recordMessage(ctx context.Context, conversationID string, message llm.Message, usage llm.Usage, otherUsage []llm.PurposedUsage, userData ...interface{}) error {
-	return s.recordMessageWith(ctx, conversationID, message, usage, otherUsage, nil, userData...)
+// recordMessage records a new message to the database and also notifies
+// subscribers. messageID, when set, is the row's id (a model reply keeps the
+// id its stream deltas announced); empty gives a fresh one.
+func (s *Server) recordMessage(ctx context.Context, conversationID string, message llm.Message, messageID string, usage llm.Usage, otherUsage []llm.PurposedUsage, userData ...interface{}) error {
+	return s.recordMessageWith(ctx, conversationID, message, messageID, usage, otherUsage, nil, userData...)
 }
 
-func (s *Server) recordMessageWith(ctx context.Context, conversationID string, message llm.Message, usage llm.Usage, otherUsage []llm.PurposedUsage, afterInsert func(context.Context, *generated.Queries) error, userData ...interface{}) error {
+func (s *Server) recordMessageWith(ctx context.Context, conversationID string, message llm.Message, messageID string, usage llm.Usage, otherUsage []llm.PurposedUsage, afterInsert func(context.Context, *generated.Queries) error, userData ...interface{}) error {
 	params, err := s.buildCreateMessageParams(conversationID, message, usage, otherUsage, userData...)
 	if err != nil {
 		return err
 	}
+	params.MessageID = messageID
 	params.AfterInsert = afterInsert
 	_, err = s.insertMessages(ctx, conversationID, []db.CreateMessageParams{params})
 	if err != nil {

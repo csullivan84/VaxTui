@@ -35,7 +35,7 @@ func TestOnTurnStartPrecedesEveryTurn(t *testing.T) {
 	agent = NewLoop(Config{
 		LLM:         service,
 		OnTurnStart: func() { events <- fmt.Sprint("start ", agent.WillRunTurn()) },
-		RecordMessage: func(_ context.Context, m llm.Message, _ llm.Usage, _ []llm.PurposedUsage) error {
+		RecordMessage: func(_ context.Context, m llm.Message, _ string, _ llm.Usage, _ []llm.PurposedUsage) error {
 			if m.EndOfTurn {
 				events <- fmt.Sprint("end ", agent.WillRunTurn())
 			}
