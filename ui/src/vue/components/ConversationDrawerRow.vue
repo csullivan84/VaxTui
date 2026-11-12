@@ -6,7 +6,7 @@
      the DrawerCtx inject. Mirrors renderConversationItem in the React source. -->
 <template>
   <div
-    :class="`conversation-item ${isActive ? 'active' : ''}${isNew ? ' conversation-item-enter' : ''}${ctx.contextMenuId.value === conversation.conversation_id ? ' context-menu-target' : ''}`"
+    :class="`conversation-item ${isActive ? 'active' : ''}${isNew ? ' conversation-item-enter' : ''}${unread ? ' conversation-item-unread' : ''}${ctx.contextMenuId.value === conversation.conversation_id ? ' context-menu-target' : ''}`"
     :data-conversation-id="conversation.conversation_id"
     role="link"
     tabindex="0"
@@ -568,6 +568,8 @@ const showNew = computed(
     !itemArchived.value &&
     !(convState.value.turn_interrupted && !props.conversation.parent_conversation_id),
 );
+// An unread row's title is bold once its agent stops working.
+const unread = computed(() => showNew.value && !convState.value.working);
 const unreadLabel = computed(() => {
   const n = convState.value.unread_count ?? 1;
   return n >= 10 ? "10+" : String(n);
@@ -916,6 +918,10 @@ const DeleteButton = defineComponent({
 </script>
 
 <style scoped>
+.conversation-item-unread .conversation-title {
+  font-weight: 700;
+}
+
 .conversation-new-badge {
   flex: none;
   padding: 0 3px;
