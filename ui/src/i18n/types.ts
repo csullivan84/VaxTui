@@ -147,6 +147,7 @@ export interface TranslationKeys {
   attachFile: string;
   sendMessage: string;
   suggestionLabel: string;
+  useSuggestion: string;
   useSuggestionTitle: string;
   useSuggestionHint: string;
   suggestionUsed: string;

@@ -147,6 +147,7 @@ export const vi: TranslationKeys = {
   attachFile: "Đính kèm file",
   sendMessage: "Gửi",
   suggestionLabel: "Gợi ý",
+  useSuggestion: "Dùng",
   useSuggestionTitle: "Đưa gợi ý này vào ô soạn để sửa hoặc gửi (Tab)",
   useSuggestionHint: "Nhấn Tab trong ô soạn để dùng.",
   suggestionUsed: "Đã đưa gợi ý vào ô soạn.",

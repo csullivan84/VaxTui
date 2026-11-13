@@ -147,6 +147,7 @@ export const zhTW: TranslationKeys = {
   attachFile: "附加檔案",
   sendMessage: "傳送訊息",
   suggestionLabel: "建議",
+  useSuggestion: "使用",
   useSuggestionTitle: "將此建議放入輸入框以編輯或傳送 (Tab)",
   useSuggestionHint: "在輸入框中按 Tab 使用。",
   suggestionUsed: "已將建議放入輸入框。",

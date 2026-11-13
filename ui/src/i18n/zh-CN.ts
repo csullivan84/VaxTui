@@ -147,6 +147,7 @@ export const zhCN: TranslationKeys = {
   attachFile: "附加文件",
   sendMessage: "发送消息",
   suggestionLabel: "建议",
+  useSuggestion: "使用",
   useSuggestionTitle: "将此建议放入输入框以编辑或发送 (Tab)",
   useSuggestionHint: "在输入框中按 Tab 使用。",
   suggestionUsed: "已将建议放入输入框。",

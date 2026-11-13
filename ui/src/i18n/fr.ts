@@ -149,6 +149,7 @@ export const fr: TranslationKeys = {
   attachFile: "Joindre un fichier",
   sendMessage: "Envoyer le message",
   suggestionLabel: "Suggestion",
+  useSuggestion: "Utiliser",
   useSuggestionTitle:
     "Mettre cette suggestion dans la zone de saisie pour la modifier ou l’envoyer (Tab)",
   useSuggestionHint: "Appuyez sur Tab dans la zone de message pour l’utiliser.",

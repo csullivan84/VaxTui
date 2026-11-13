@@ -96,20 +96,6 @@
         aria-hidden="true"
         @change="handleFileSelect"
       />
-      <button
-        v-if="suggestion"
-        id="next-prompt-suggestion"
-        type="button"
-        class="next-prompt-suggestion"
-        data-testid="next-prompt-suggestion"
-        :title="t('useSuggestionTitle')"
-        :disabled="isDisabled"
-        @mousedown.prevent
-        @click="acceptSuggestion"
-      >
-        <span class="next-prompt-suggestion-label">{{ t("suggestionLabel") }}</span>
-        <span class="next-prompt-suggestion-text">{{ suggestion }} <kbd aria-hidden="true">Tab</kbd></span>
-      </button>
       <div
         v-if="attachments.length > 0 || selectedSkills.length > 0"
         class="message-attachments"
@@ -418,36 +404,69 @@
         <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
           {{ fileAnnouncement }}
         </div>
-        <textarea
-          ref="textareaRef"
-          :value="message"
-          :placeholder="placeholderText"
-          :aria-keyshortcuts="suggestion ? 'Tab' : undefined"
-          :aria-describedby="suggestion ? 'next-prompt-suggestion' : undefined"
-          class="message-textarea"
-          :disabled="isDisabled"
-          :rows="initialRows ?? 1"
-          id="shelley-message-input"
-          aria-label="Message input"
-          data-testid="message-input"
-          :aria-autocomplete="showSkillMenu || showFileMenu ? 'list' : undefined"
-          :aria-controls="showSkillMenu ? skillMenuId : showFileMenu ? fileMenuId : undefined"
-          :aria-activedescendant="
-            showSkillMenu && skillMatches.length
-              ? `${skillMenuId}-${skillSelected}`
-              : showFileMenu && fileMatches.length
-                ? `${fileMenuId}-${fileSelected}`
-                : undefined
-          "
-          @input="onTextareaInput"
-          @select="syncFileSelection"
-          @click="syncFileSelection"
-          @keyup="syncFileSelection"
-          @blur="onTextareaBlur"
-          @keydown="handleKeyDown"
-          @paste="handlePaste"
-          @focus="onTextareaFocus"
-        />
+        <div class="message-textarea-stack">
+          <textarea
+            ref="textareaRef"
+            :value="message"
+            :placeholder="suggestion ? undefined : placeholderText"
+            :aria-keyshortcuts="suggestion ? 'Tab' : undefined"
+            :aria-describedby="suggestion ? 'next-prompt-suggestion' : undefined"
+            class="message-textarea"
+            :disabled="isDisabled"
+            :rows="initialRows ?? 1"
+            id="shelley-message-input"
+            aria-label="Message input"
+            data-testid="message-input"
+            :aria-autocomplete="showSkillMenu || showFileMenu ? 'list' : undefined"
+            :aria-controls="showSkillMenu ? skillMenuId : showFileMenu ? fileMenuId : undefined"
+            :aria-activedescendant="
+              showSkillMenu && skillMatches.length
+                ? `${skillMenuId}-${skillSelected}`
+                : showFileMenu && fileMatches.length
+                  ? `${fileMenuId}-${fileSelected}`
+                  : undefined
+            "
+            @input="onTextareaInput"
+            @select="syncFileSelection"
+            @click="syncFileSelection"
+            @keyup="syncFileSelection"
+            @blur="onTextareaBlur"
+            @keydown="handleKeyDown"
+            @paste="handlePaste"
+            @focus="onTextareaFocus"
+          />
+          <!-- The suggested next message stands in for the placeholder,
+               laid out as the typed text would be, so taking it doesn't
+               shift the box. Taps fall through to the text box; its
+               button (Tab on a keyboard) takes it. Screen readers get it
+               from the text box's description and the button's, not twice
+               as page text. -->
+          <div
+            v-if="suggestion"
+            class="next-prompt-suggestion"
+            data-testid="next-prompt-suggestion"
+          >
+            <span id="next-prompt-suggestion" aria-hidden="true"
+              ><span class="sr-only">{{ t("suggestionLabel") }}: </span>{{ suggestion }}</span
+            >
+            <button
+              type="button"
+              class="next-prompt-suggestion-use"
+              data-testid="next-prompt-suggestion-use"
+              :title="t('useSuggestionTitle')"
+              :aria-label="t('useSuggestionTitle')"
+              aria-describedby="next-prompt-suggestion"
+              :disabled="isDisabled"
+              @mousedown.prevent
+              @click="acceptSuggestion"
+            >
+              <span class="next-prompt-suggestion-key" aria-hidden="true">Tab</span>
+              <span class="next-prompt-suggestion-tap" aria-hidden="true">{{
+                t("useSuggestion")
+              }}</span>
+            </button>
+          </div>
+        </div>
       </div>
       <div class="message-controls-row">
         <div v-if="$slots.status" class="message-controls-status-slot"><slot name="status" /></div>
@@ -682,7 +701,6 @@ import type {
   RecordingPreparation,
 } from "./recordingDestination";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
-import { announceA11y } from "../../services/a11yAnnouncer";
 import { isMac } from "../../utils/menuShortcuts";
 import {
   CONCRETE_THINKING_LEVELS,
@@ -756,8 +774,8 @@ const props = withDefaults(
     cwd?: string;
     /** Child conversations cannot start nested BTW readers. */
     isChildConversation?: boolean;
-    /** Suggested next message, shown above the text box; Tab in the empty
-     * composer or a click on it takes it. */
+    /** Suggested next message, shown in the empty text box; Tab or its
+     * button takes it. */
     nextPromptSuggestion?: string | null;
   }>(),
   {
@@ -885,9 +903,10 @@ watch(isSmallScreen, (small) => {
   hint.value = pickPlaceholderHint(small);
 });
 
-// The suggested next message shows in full just above the text box while
-// the composer could take it: not replaced by a recording, and empty (no
-// text or attachments). Typing hides it; Tab or a click on it takes it.
+// The suggested next message shows in full in the empty text box, in place
+// of the placeholder, while the composer could take it: not replaced by a
+// recording, and empty (no text or attachments). Typing hides it; Tab or its
+// button takes it.
 const suggestion = computed(() =>
   (!recordingActive.value || recordingFloating.value) &&
   message.value === "" &&

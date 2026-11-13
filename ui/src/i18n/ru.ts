@@ -147,6 +147,7 @@ export const ru: TranslationKeys = {
   attachFile: "Прикрепить файл",
   sendMessage: "Отправить сообщение",
   suggestionLabel: "Предложение",
+  useSuggestion: "Вставить",
   useSuggestionTitle: "Вставить это предложение в поле ввода, чтобы изменить или отправить (Tab)",
   useSuggestionHint: "Нажмите Tab в поле ввода, чтобы использовать его.",
   suggestionUsed: "Предложение вставлено в поле ввода.",

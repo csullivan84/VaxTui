@@ -147,6 +147,7 @@ export const upgoer5: TranslationKeys = {
   attachFile: "Add a thing",
   sendMessage: "Send it",
   suggestionLabel: "Maybe say",
+  useSuggestion: "Use",
   useSuggestionTitle: "Put these words in the box to change or send (Tab)",
   useSuggestionHint: "Press Tab in the message box to use them.",
   suggestionUsed: "The words are in the message box now.",
