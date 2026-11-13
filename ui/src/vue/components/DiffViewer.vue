@@ -237,7 +237,7 @@
                 <button
                   v-tooltip.top="'Previous change (,)'"
                   class="diff-viewer-nav-btn"
-                  :disabled="!fileDiff"
+                  :disabled="!fileDiff || binaryPanel"
                   aria-label="Previous change (,)"
                   @click="goToPreviousChange"
                 >
@@ -246,7 +246,7 @@
                 <button
                   v-tooltip.top="'Next change (.)'"
                   class="diff-viewer-nav-btn"
-                  :disabled="!fileDiff"
+                  :disabled="!fileDiff || binaryPanel"
                   aria-label="Next change (.)"
                   @click="goToNextChange"
                 >
@@ -532,7 +532,7 @@
                  not stay mounted with display:none — VO still finds its blank
                  editor block (and Copy grabs nothing). -->
             <section
-              v-if="fileDiff && (readingMode === 'text' || !monacoLoaded)"
+              v-if="fileDiff && !binaryPanel && (readingMode === 'text' || !monacoLoaded)"
               ref="textDiffRef"
               class="diff-viewer-text"
               tabindex="-1"
@@ -553,11 +553,95 @@
                 </li>
               </ol>
             </section>
+            <!-- A binary file: one toggle between the panel and its bytes as text.
+                 One button whose name changes, so focus stays on it. -->
+            <div v-if="fileDiff?.binary" class="diff-viewer-binary-toolbar">
+              <button
+                type="button"
+                class="btn-secondary"
+                :aria-disabled="loading ? 'true' : undefined"
+                @click="toggleBinaryText"
+              >
+                {{ showBinaryAsText ? "Binary view" : "View as text" }}
+              </button>
+            </div>
+            <section
+              v-if="binaryPanel && fileDiff"
+              ref="binaryPanelRef"
+              class="diff-viewer-binary"
+              data-testid="binary-file-panel"
+              tabindex="-1"
+              :aria-label="`Binary file ${fileDiff.path}`"
+            >
+              <div class="diff-viewer-binary-sides">
+                <div
+                  class="diff-viewer-binary-side"
+                  :class="{ 'diff-viewer-binary-side-empty': !fileDiff.oldExists }"
+                  :style="{ flex: binaryBeforeRatio }"
+                >
+                  <div v-if="fileDiff.oldExists" class="diff-viewer-binary-side-content">
+                    <div v-if="fileDiff.oldImage" class="diff-viewer-binary-image">
+                      <img :src="binaryMediaURL('before')" :alt="`Before: ${selectedFile}`" />
+                    </div>
+                    <div v-else-if="fileDiff.oldAudio" class="diff-viewer-binary-audio">
+                      <audio
+                        :src="binaryMediaURL('before')"
+                        :aria-label="`Before: ${selectedFile}`"
+                        controls
+                        preload="metadata"
+                      />
+                    </div>
+                    <template v-else>
+                      <div class="diff-viewer-binary-line">Before: binary file</div>
+                      <a
+                        class="diff-viewer-binary-download"
+                        :href="binaryDownloadURL('before')"
+                        :aria-label="`Download before: ${selectedFile}`"
+                        download
+                        >Download</a
+                      >
+                    </template>
+                  </div>
+                  <span v-else class="sr-only">No file before this change.</span>
+                </div>
+                <div
+                  class="diff-viewer-binary-side"
+                  :class="{ 'diff-viewer-binary-side-empty': !fileDiff.newExists }"
+                  :style="{ flex: 1 - binaryBeforeRatio }"
+                >
+                  <div v-if="fileDiff.newExists" class="diff-viewer-binary-side-content">
+                    <div v-if="fileDiff.newImage" class="diff-viewer-binary-image">
+                      <img :src="binaryMediaURL('after')" :alt="`After: ${selectedFile}`" />
+                    </div>
+                    <div v-else-if="fileDiff.newAudio" class="diff-viewer-binary-audio">
+                      <audio
+                        :src="binaryMediaURL('after')"
+                        :aria-label="`After: ${selectedFile}`"
+                        controls
+                        preload="metadata"
+                      />
+                    </div>
+                    <template v-else>
+                      <div class="diff-viewer-binary-line">After: binary file</div>
+                      <a
+                        class="diff-viewer-binary-download"
+                        :href="binaryDownloadURL('after')"
+                        :aria-label="`Download after: ${selectedFile}`"
+                        download
+                        >Download</a
+                      >
+                    </template>
+                  </div>
+                  <span v-else class="sr-only">File deleted by this change.</span>
+                </div>
+              </div>
+            </section>
             <div
               v-if="readingMode === 'visual' && monacoLoaded"
               ref="editorContainerRef"
               class="diff-viewer-editor"
-              :aria-hidden="!fileDiff ? 'true' : undefined"
+              :aria-hidden="!fileDiff || binaryPanel ? 'true' : undefined"
+              :style="{ display: binaryPanel ? 'none' : undefined }"
             />
             <!-- Floating "add comment" prompt shown next to a selection in comment mode -->
             <button
@@ -600,7 +684,7 @@
         <button
           v-tooltip.top="'Previous change (,)'"
           class="diff-viewer-mobile-nav-btn"
-          :disabled="!fileDiff"
+          :disabled="!fileDiff || binaryPanel"
           aria-label="Previous change (,)"
           @click="goToPreviousChange"
         >
@@ -609,7 +693,7 @@
         <button
           v-tooltip.top="'Next change (.)'"
           class="diff-viewer-mobile-nav-btn"
-          :disabled="!fileDiff"
+          :disabled="!fileDiff || binaryPanel"
           aria-label="Next change (.)"
           @click="goToNextChange"
         >
@@ -814,6 +898,40 @@ let loadDiffsRequestId = 0;
 let loadFilesRequestId = 0;
 let loadFileDiffRequestId = 0;
 const fileDiff = ref<GitFileDiff | null>(null);
+const showBinaryAsText = ref(false);
+const binaryPanel = computed(() => !!fileDiff.value?.binary && !showBinaryAsText.value);
+const binaryBeforeRatio = computed(() =>
+  !fileDiff.value?.oldExists
+    ? EMPTY_SIDE_SPLIT_RATIO
+    : !fileDiff.value?.newExists
+      ? 1 - EMPTY_SIDE_SPLIT_RATIO
+      : 0.5,
+);
+const binaryPanelRef = ref<HTMLElement | null>(null);
+// One toolbar button flips between the panel and the bytes as text, so focus
+// stays on it; the switch is announced like a file selection.
+async function toggleBinaryText() {
+  if (loading.value || !selectedDiff.value || !selectedFile.value) return;
+  const path = selectedFile.value;
+  if (showBinaryAsText.value) showBinaryAsText.value = false;
+  else await loadFileDiff(selectedDiff.value, path, true);
+  if (selectedFile.value !== path || !fileDiff.value?.binary) return;
+  announceA11y(`${path}, ${showBinaryAsText.value ? "binary file as text" : "binary view"}.`);
+}
+function binaryMediaURL(side: "before" | "after"): string {
+  return binaryDownloadURL(side).replace(`&download=${side}`, `&preview=${side}`);
+}
+function binaryDownloadURL(side: "before" | "after"): string {
+  if (!selectedDiff.value || !selectedFile.value) return "";
+  return (
+    api.gitFileDiffURL(
+      selectedDiff.value,
+      selectedFile.value,
+      props.cwd,
+      selectedDiff.value === "working" ? undefined : selectedTo.value,
+    ) + `&download=${side}`
+  );
+}
 const loading = ref(false);
 const error = ref<string | null>(null);
 const monacoLoaded = ref(false);
@@ -1004,7 +1122,7 @@ function lineSpan(first: number, last: number): string {
 }
 
 function monacoEditors(): Array<[Monaco.editor.ICodeEditor, ReviewSide]> {
-  if (!diffEditor) return [];
+  if (!diffEditor || loading.value || binaryPanel.value) return [];
   return [
     [diffEditor.getModifiedEditor(), "new"],
     [diffEditor.getOriginalEditor(), "old"],
@@ -1199,10 +1317,10 @@ watch([mode, selectedFile, selectedDiff, selectedTo], () => {
   commentPrompt.value = null;
   if (diffEditor && selectedFile.value && !isCommitMessageFile(selectedFile.value)) {
     const isWorkingView = selectedDiff.value === "working" || selectedTo.value === "working";
-    const readOnly = mode.value === "comment" || !isWorkingView;
+    const readOnly = !!fileDiff.value?.binary || mode.value === "comment" || !isWorkingView;
     // Only allow drag-and-drop of selected text in edit mode. In comment mode
     // (including editable commit messages) selecting text must not move it.
-    const dragAndDrop = mode.value === "edit";
+    const dragAndDrop = !fileDiff.value?.binary && mode.value === "edit";
     diffEditor.updateOptions({ readOnly, dragAndDrop, splitViewDefaultRatio: splitViewRatioVal });
     diffEditor.getModifiedEditor().updateOptions({ readOnly, dragAndDrop });
   }
@@ -1477,6 +1595,7 @@ function applyFileDiffToEditor() {
     readingMode.value !== "visual" ||
     !monacoLoaded.value ||
     !fileDiff.value ||
+    binaryPanel.value ||
     !diffEditor ||
     !monacoMod
   ) {
@@ -1515,9 +1634,10 @@ function applyFileDiffToEditor() {
   prev?.modified.dispose();
 
   const isWorkingView = selectedDiff.value === "working" || selectedTo.value === "working";
-  const readOnly = isCommitMsg ? !isHeadCommit : modeVal === "comment" || !isWorkingView;
+  const readOnly =
+    !!fd.binary || (isCommitMsg ? !isHeadCommit : modeVal === "comment" || !isWorkingView);
   // Drag-and-drop of text only in edit mode (never on commit messages).
-  const dragAndDrop = !isCommitMsg && modeVal === "edit";
+  const dragAndDrop = !fd.binary && !isCommitMsg && modeVal === "edit";
   // For new/deleted files one side is empty; shrink it so the non-empty
   // side gets most of the width instead of wasting half the screen.
   splitViewRatioVal = 0.5;
@@ -1552,7 +1672,9 @@ function applyFileDiffToEditor() {
   diffUpdateDisposable = diffEditor.onDidUpdateDiff(scrollToFirstChange);
 }
 
-watch([monacoLoaded, fileDiff, readingMode], () => applyFileDiffToEditor(), { flush: "post" });
+watch([monacoLoaded, fileDiff, readingMode, showBinaryAsText], () => applyFileDiffToEditor(), {
+  flush: "post",
+});
 
 // --- Data loaders ---
 async function loadDiffs() {
@@ -1664,7 +1786,7 @@ async function loadFiles(diffId: string) {
   }
 }
 
-async function loadFileDiff(diffId: string, filePath: string) {
+async function loadFileDiff(diffId: string, filePath: string, asText = false) {
   const requestId = ++loadFileDiffRequestId;
   const cwd = props.cwd;
   const toArg = diffId === "working" ? undefined : selectedTo.value;
@@ -1682,8 +1804,9 @@ async function loadFileDiff(diffId: string, filePath: string) {
       }
       return;
     }
-    const diffData = await api.getGitFileDiff(diffId, filePath, cwd, toArg);
+    const diffData = await api.getGitFileDiff(diffId, filePath, cwd, toArg, undefined, asText);
     if (requestId !== loadFileDiffRequestId) return;
+    showBinaryAsText.value = asText;
     fileDiff.value = diffData;
   } catch (err) {
     if (requestId !== loadFileDiffRequestId) return;
@@ -1719,6 +1842,7 @@ function goToPreviousFile(): boolean {
 }
 
 function goToNextChange() {
+  if (binaryPanel.value) return;
   if (!diffEditor) return;
   const changes = diffEditor.getLineChanges();
   if (!changes || changes.length === 0) {
@@ -1748,6 +1872,7 @@ function goToNextChange() {
 }
 
 function goToPreviousChange() {
+  if (binaryPanel.value) return;
   if (!diffEditor) return;
   const changes = diffEditor.getLineChanges();
   if (!changes || changes.length === 0) {
@@ -1780,6 +1905,7 @@ async function saveCurrentFile() {
     !selectedFile.value ||
     isCommitMessageFile(selectedFile.value) ||
     !fileDiff.value ||
+    fileDiff.value.binary ||
     modeVal !== "edit" ||
     !gitRoot.value ||
     !isWorkingView
@@ -1883,7 +2009,7 @@ function handleKeyDown(e: KeyboardEvent) {
   }
   // Route Ctrl/Cmd+F to Monaco's find widget instead of browser find.
   if ((e.ctrlKey || e.metaKey) && e.key === "f") {
-    if (diffEditor) {
+    if (diffEditor && !binaryPanel.value) {
       e.preventDefault();
       e.stopPropagation();
       const modEditor = diffEditor.getModifiedEditor();
@@ -1897,7 +2023,7 @@ function handleKeyDown(e: KeyboardEvent) {
   if (findWidget) return;
   // Intercept PageUp/PageDown to scroll the diff editor.
   if (e.key === "PageUp" || e.key === "PageDown") {
-    if (diffEditor) {
+    if (diffEditor && !binaryPanel.value) {
       e.preventDefault();
       e.stopPropagation();
       const modEditor = diffEditor.getModifiedEditor();
@@ -2108,6 +2234,11 @@ watch([fileDiff, loading, selectedFile], () => {
   if (!fileDiff.value) return;
   pendingFocusPath.value = null;
   nextTick(() => {
+    if (binaryPanel.value) {
+      announceA11y(`${want}, binary file.`);
+      binaryPanelRef.value?.focus();
+      return;
+    }
     const useText = readingMode.value === "text" || !monacoLoaded.value;
     announceA11y(`${want}, ${useText ? "text" : "visual"} diff.`);
     if (useText) textDiffRef.value?.focus();

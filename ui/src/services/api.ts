@@ -846,22 +846,34 @@ class ApiService {
     return response.json();
   }
 
-  // `oldPath` names the left-hand file when the commit renamed it; without it
-  // a renamed file comes back with empty old content.
+  // The file-diff endpoint for one file. `oldPath` names the left-hand file
+  // when the commit renamed it; without it a renamed file comes back with
+  // empty old content.
+  gitFileDiffURL(
+    diffId: string,
+    filePath: string,
+    cwd: string,
+    to?: string,
+    oldPath?: string,
+  ): string {
+    const params = new URLSearchParams({ cwd });
+    if (to) params.set("to", to);
+    if (oldPath) params.set("oldPath", oldPath);
+    // Encode per segment so names containing '#', '?' or '%' survive the URL.
+    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
+    return `${this.baseUrl}/git/file-diff/${diffId}/${encodedPath}?${params}`;
+  }
+
   async getGitFileDiff(
     diffId: string,
     filePath: string,
     cwd: string,
     to?: string,
     oldPath?: string,
+    asText = false,
   ): Promise<GitFileDiff> {
-    const toParam = to ? `&to=${encodeURIComponent(to)}` : "";
-    const oldPathParam = oldPath ? `&oldPath=${encodeURIComponent(oldPath)}` : "";
-    // Encode per segment so names containing '#', '?' or '%' survive the URL.
-    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
-    const response = await fetch(
-      `${this.baseUrl}/git/file-diff/${diffId}/${encodedPath}?cwd=${encodeURIComponent(cwd)}${toParam}${oldPathParam}`,
-    );
+    const url = this.gitFileDiffURL(diffId, filePath, cwd, to, oldPath);
+    const response = await fetch(url + (asText ? "&text=true" : ""));
     if (!response.ok) {
       throw await responseError(response, "Failed to get file diff");
     }
