@@ -260,8 +260,13 @@ func TestExecTerminal_WorkingDirectory(t *testing.T) {
 
 	workspace := t.TempDir()
 	workspaceID := testWorkspaceID(t, h, workspace)
+	// Reached through a symlink, so PWD shows whether the path is kept as given.
+	target := filepath.Join(workspace, "target")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	existing := filepath.Join(workspace, "existing")
-	if err := os.Mkdir(existing, 0o755); err != nil {
+	if err := os.Symlink(target, existing); err != nil {
 		t.Fatal(err)
 	}
 
@@ -294,12 +299,12 @@ func TestExecTerminal_WorkingDirectory(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// pwd -P resolves symlinks (e.g. macOS /var -> /private/var),
 			// so compare it against the resolved path. SHELLEY_CWD is
-			// passed through verbatim.
+			// passed through verbatim, and PWD names it as given too.
 			wantReal, err := filepath.EvalSymlinks(tc.want)
 			if err != nil {
 				t.Fatalf("EvalSymlinks(%q): %v", tc.want, err)
 			}
-			cmd := `echo "pwd=$(pwd -P)"; echo "SHELLEY_CWD=$SHELLEY_CWD"`
+			cmd := `echo "pwd=$(pwd -P)"; echo "SHELLEY_CWD=$SHELLEY_CWD"; echo "PWD=$PWD"`
 			wsURL := url.URL{
 				Scheme:   "ws",
 				Host:     server.Listener.Addr().String(),
@@ -343,7 +348,7 @@ func TestExecTerminal_WorkingDirectory(t *testing.T) {
 			for i, l := range lines {
 				lines[i] = strings.TrimSpace(l)
 			}
-			for _, want := range []string{"pwd=" + wantReal, "SHELLEY_CWD=" + tc.want} {
+			for _, want := range []string{"pwd=" + wantReal, "SHELLEY_CWD=" + tc.want, "PWD=" + tc.want} {
 				if !slices.Contains(lines, want) {
 					t.Errorf("Expected output line %q, got: %q", want, output.String())
 				}

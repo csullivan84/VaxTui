@@ -311,7 +311,7 @@ func (b *BashTool) makeBashCommand(command, wd string, log *os.File, exitPath st
 	cmd.Stderr = log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Strip any inherited SHELLEY_* vars so we control them explicitly below.
-	env := stripShelleyEnv(os.Environ())
+	env := stripShelleyEnv(cmd.Environ())
 	env = append(env, "SKETCH=1")     // signal that this has been run by Sketch, sometimes useful for scripts
 	env = append(env, "EDITOR=false") // interactive editors won't work
 	env = append(env, `GIT_SEQUENCE_EDITOR=echo "To do an interactive rebase, run it in a tmux session." && exit 1`)
