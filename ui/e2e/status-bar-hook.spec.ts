@@ -211,7 +211,9 @@ test("status items preserve colors, native actions, links, and mobile scrolling"
       const picker = page.locator(".model-picker-panel");
       await expect(picker).toBeVisible();
       await expect(picker.locator(".p-select-option")).not.toHaveCount(0);
-      await picker.getByRole("button", { name: "Close", exact: true }).click();
+      // The fork's picker panel has no Close button; Escape from its search closes it.
+      await picker.locator("input").first().focus();
+      await page.keyboard.press("Escape");
       await expect(picker).toBeHidden();
       await expect(model).toHaveCSS("color", "rgb(0, 0, 0)");
 

@@ -109,6 +109,9 @@
             :stream-status="streamStatus"
             :resource-statuses="Object.values(resourceStatuses)"
             :on-resource-status="applyResourceStatus"
+            :hook-health="hookHealth"
+            :on-hook-health="applyHookHealth"
+            :on-troubleshoot-hook="troubleshootHook"
             :reconnect-nonce="reconnectNonce"
             :on-open-drawer="() => (drawerOpen = true)"
             :on-new-conversation="startNewConversation"
@@ -398,9 +401,11 @@ import {
   type ConversationListPatchEvent,
   type ResourceKind,
   type ResourceStatus,
+  type HookHealthStatus,
   type ChatRequest,
 } from "../types";
 import { api, ApiError, type OnboardingStatus, type Workspace } from "../services/api";
+import { hookDiagnosticPrompt } from "../utils/hookHealth";
 import {
   absorbUnreachable,
   serverReachable,
@@ -421,7 +426,11 @@ import { initializeA11yTrace } from "../services/a11yTrace";
 import { initialDrawerCollapsed, saveDrawerCollapsedPreference } from "../utils/drawerStartup";
 import { perfCount } from "../utils/perf";
 import { useI18n } from "./composables/i18n";
-import { ConversationsListKey, CurrentConversationIdKey } from "./composables/subagentLive";
+import {
+  ConversationsListKey,
+  CurrentConversationIdKey,
+  navigateToConversationSlug,
+} from "./composables/subagentLive";
 import { WorkspaceContextKey } from "./composables/workspaceContext";
 import { UiUpdatedKey } from "./composables/uiUpdated";
 import { provideOpenFileEditor } from "./composables/fileEditor";
@@ -681,6 +690,11 @@ function applyResourceStatus(status: ResourceStatus) {
   const current = resourceStatuses.value[status.kind];
   if (current && status.revision < current.revision) return;
   resourceStatuses.value = { ...resourceStatuses.value, [status.kind]: status };
+}
+const hookHealth = ref<HookHealthStatus | null>(null);
+function applyHookHealth(status: HookHealthStatus) {
+  if (hookHealth.value && status.revision < hookHealth.value.revision) return;
+  hookHealth.value = status;
 }
 const reconnectNonce = ref(0);
 const showActiveTrigger = ref(0);
@@ -1106,6 +1120,13 @@ function selectConversation(conversation: Conversation) {
   drawerOpen.value = false;
 }
 
+// Opens a new draft holding a diagnosis request for the failing hook; nothing
+// is sent until the user sends it.
+async function troubleshootHook(status: HookHealthStatus) {
+  const draft = await api.createDraft({ draft: hookDiagnosticPrompt(status) });
+  navigateToConversationSlug(encodeURIComponent(draft.conversation_id));
+}
+
 function toggleDrawerCollapsed() {
   drawerCollapsed.value = !drawerCollapsed.value;
   saveDrawerCollapsedPreference(drawerCollapsed.value, localStorage);
@@ -1527,6 +1548,8 @@ onMounted(() => {
     },
     onResourceSnapshot: replaceResourceStatuses,
     onResourceStatus: applyResourceStatus,
+    onHookHealthSnapshot: (status) => (hookHealth.value = status),
+    onHookHealth: applyHookHealth,
     onStaleBuild: () => (uiUpdated.value = true),
     onReconnect: () => {
       readMarks.reconnected();

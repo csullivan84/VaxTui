@@ -6,6 +6,7 @@ import {
   ConversationWithState,
   ResourceKind,
   ResourceStatus,
+  HookHealthStatus,
   StreamResponse,
   ChatRequest,
   BtwReaderDescriptor,
@@ -1248,6 +1249,21 @@ class ApiService {
 
   async dismissResourceNotice(kind: ResourceKind, episodeId: number): Promise<ResourceStatus> {
     const response = await fetch(`/api/resources/${kind}/dismiss`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Shelley-Request": "1",
+      },
+      body: JSON.stringify({ episode_id: episodeId }),
+    });
+    if (!response.ok) {
+      throw new Error(await responseDetail(response));
+    }
+    return response.json();
+  }
+
+  async dismissHookHealth(episodeId: number): Promise<HookHealthStatus> {
+    const response = await fetch(`/api/hooks/end-of-turn/dismiss`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

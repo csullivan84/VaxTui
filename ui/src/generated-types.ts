@@ -71,6 +71,16 @@ export interface ResourceStatus {
   stall_percent: number;
 }
 
+export interface HookHealthStatus {
+  episode_id: number;
+  revision: number;
+  active: boolean;
+  dismissed: boolean;
+  failures: number;
+  last_failure_at?: string;
+  conversation_id?: string;
+}
+
 export interface ApiMessageForTS {
   message_id: string;
   conversation_id: string;
@@ -130,6 +140,7 @@ export interface StreamResponseForTS {
   heartbeat?: boolean;
   notification_event?: NotificationEventForTS | null;
   resource_status?: ResourceStatus | null;
+  hook_health?: HookHealthStatus | null;
   max_sequence_id?: number;
 }
 

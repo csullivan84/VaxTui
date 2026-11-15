@@ -374,6 +374,13 @@
       :status="status"
       @dismiss="dismissResourceNotice"
     />
+    <HookHealthNotice
+      v-if="hookHealth?.active && !hookHealth.dismissed"
+      :status="hookHealth"
+      :busy="hookHealthBusy"
+      @dismiss="dismissHookHealth"
+      @troubleshoot="troubleshootHook"
+    />
 
     <StatusHookRow :status="hookStatus" :stale="hookStatusStale" @action="handleStatusHookAction">
       <template #open_models="{ item }">
@@ -600,6 +607,7 @@ import {
   type Usage,
   type LLMContent,
   type ResourceStatus,
+  type HookHealthStatus,
   isDistillStatusMessage,
   distillStatus,
   parseQueuedMessages,
@@ -745,6 +753,7 @@ import ChatStatusContent from "./ChatStatusContent.vue";
 import StatusAnnouncer from "./StatusAnnouncer.vue";
 import KeyboardHelpDialog from "./KeyboardHelpDialog.vue";
 import StatusHookRow from "./StatusHookRow.vue";
+import ModelPicker from "./ModelPicker.vue";
 import type { StatusBarItem } from "../../services/api";
 import MarkdownContent from "./MarkdownContent.vue";
 import InlineText from "./InlineText.vue";
@@ -752,6 +761,7 @@ import ThinkingContent from "./tools/ThinkingContent.vue";
 import ResourceNotice from "./ResourceNotice.vue";
 import { resourceNoticeTitle } from "./resourceNoticeCopy";
 import { announceNotice } from "../../services/noticeAnnouncer";
+import HookHealthNotice from "./HookHealthNotice.vue";
 
 // Props mirror ChatInterfaceProps in the React source. Callbacks that
 // ChatInterface awaits or simply invokes are passed as function props
@@ -764,6 +774,9 @@ const props = withDefaults(
     reconnectNonce?: number;
     resourceStatuses?: ResourceStatus[];
     onResourceStatus?: (status: ResourceStatus) => void;
+    hookHealth?: HookHealthStatus | null;
+    onHookHealth?: (status: HookHealthStatus) => void;
+    onTroubleshootHook?: (status: HookHealthStatus) => Promise<void>;
     onOpenDrawer: () => void;
     onNewConversation: () => void;
     onSelectConversation?: (conversation: Conversation) => void;
@@ -1057,6 +1070,28 @@ async function dismissResourceNotice(status: ResourceStatus) {
     props.onResourceStatus?.(await api.dismissResourceNotice(status.kind, status.episode_id));
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
+  }
+}
+const hookHealthBusy = ref(false);
+async function dismissHookHealth(status: HookHealthStatus) {
+  hookHealthBusy.value = true;
+  try {
+    props.onHookHealth?.(await api.dismissHookHealth(status.episode_id));
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    hookHealthBusy.value = false;
+  }
+}
+
+async function troubleshootHook(status: HookHealthStatus) {
+  hookHealthBusy.value = true;
+  try {
+    await props.onTroubleshootHook?.(status);
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    hookHealthBusy.value = false;
   }
 }
 const models = ref<Model[]>(window.__SHELLEY_INIT__?.models || []);
