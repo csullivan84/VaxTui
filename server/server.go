@@ -1701,7 +1701,7 @@ func (s *Server) publishConversationState(state ConversationState) {
 		}
 		s.refreshDiskSpace(context.Background())
 		if !suppressNotify {
-			s.notifDispatcher.Dispatch(context.Background(), event)
+			go s.notifDispatcher.Dispatch(context.Background(), event)
 			for _, hook := range hooks {
 				go s.sendEndOfTurnHook(context.Background(), hook, event)
 			}

@@ -1,8 +1,6 @@
 package server
 
 import (
-	"context"
-	"sync"
 	"testing"
 
 	"shelley.exe.dev/claudetool"
@@ -11,26 +9,38 @@ import (
 	"shelley.exe.dev/server/notifications"
 )
 
-// recordingChannel is a notifications.Channel that records every event it
-// receives, so tests can assert whether an end-of-turn notification fired.
-type recordingChannel struct {
-	mu     sync.Mutex
+// turnEndRecorder records the end-of-turn notification events the server
+// publishes. Channels are dispatched asynchronously, so tests observe the
+// events instead.
+type turnEndRecorder struct {
+	t      *testing.T
+	server *Server
+	next   func() (StreamResponse, bool)
 	events []notifications.Event
 }
 
-func (c *recordingChannel) Name() string { return "recording" }
-
-func (c *recordingChannel) Send(ctx context.Context, event notifications.Event) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.events = append(c.events, event)
-	return nil
+func recordTurnEnds(t *testing.T, server *Server) *turnEndRecorder {
+	t.Helper()
+	return &turnEndRecorder{t: t, server: server, next: server.streamPub.Subscribe(t.Context(), -1)}
 }
 
-func (c *recordingChannel) count() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.events)
+func (r *turnEndRecorder) count() int {
+	r.t.Helper()
+	// Drain through a marker to include all events already published.
+	marker := &ConversationState{}
+	r.server.streamPub.Broadcast(StreamResponse{ConversationState: marker})
+	for {
+		response, ok := r.next()
+		if !ok {
+			r.t.Fatal("turn-end stream closed")
+		}
+		if response.ConversationState == marker {
+			return len(r.events)
+		}
+		if response.NotificationEvent != nil {
+			r.events = append(r.events, *response.NotificationEvent)
+		}
+	}
 }
 
 func TestPublishConversationStateHonorsDisableNotifications(t *testing.T) {
@@ -48,8 +58,7 @@ func TestPublishConversationStateHonorsDisableNotifications(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			server, database, _ := newTestServer(t)
-			ch := &recordingChannel{}
-			server.RegisterNotificationChannel(ch)
+			ch := recordTurnEnds(t, server)
 
 			conversation, err := database.CreateConversation(t.Context(), nil, true, nil, nil, tc.opts)
 			if err != nil {
@@ -114,8 +123,7 @@ func TestPublishConversationStateWaitsForDelegatedWork(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			server, database, _ := newTestServer(t)
-			ch := &recordingChannel{}
-			server.RegisterNotificationChannel(ch)
+			ch := recordTurnEnds(t, server)
 
 			conversation, err := database.CreateConversation(t.Context(), nil, true, nil, nil, db.ConversationOptions{})
 			if err != nil {

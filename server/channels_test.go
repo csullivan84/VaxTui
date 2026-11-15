@@ -1154,8 +1154,7 @@ func TestChannelFirstMessageConfiguresConversation(t *testing.T) {
 	if opts := db.ParseConversationOptions(conv.ConversationOptions); opts.SystemPrompt != "You are texting." {
 		t.Fatalf("options = %+v", opts)
 	}
-	notified := &recordingChannel{}
-	server.RegisterNotificationChannel(notified)
+	notified := recordTurnEnds(t, server)
 	server.publishConversationState(ConversationState{ConversationID: conv.ConversationID, Model: "predictable"})
 	if notified.count() != 0 {
 		t.Fatal("channel conversation notified")
@@ -1309,8 +1308,7 @@ func TestWebChatFirstReply(t *testing.T) {
 	if _, r := c.lastMessageUserResult(); r.ToolError || r.ToolResult[0].Text != "Sent." {
 		t.Fatalf("result = %+v", r)
 	}
-	notified := &recordingChannel{}
-	server.RegisterNotificationChannel(notified)
+	notified := recordTurnEnds(t, server)
 	server.publishConversationState(ConversationState{ConversationID: conv.ConversationID, Model: "predictable"})
 	if notified.count() != 0 {
 		t.Fatal("web chat notified")
