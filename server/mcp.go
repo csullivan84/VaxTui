@@ -134,17 +134,33 @@ func writeMCPJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// mcpError writes err, from talking to an MCP server.
-func mcpError(w http.ResponseWriter, err error) {
+// mcpError writes err, from talking to an MCP server srv.
+func mcpError(w http.ResponseWriter, r *http.Request, srv mcp.Server, err error) {
 	var lr *mcp.LoginRequiredError
 	switch {
 	case errors.As(err, &lr):
-		http.Error(w, lr.Error(), http.StatusUnauthorized)
+		integrations, lookupErr := mcpIntegrations(r.Context())
+		if lookupErr != nil {
+			http.Error(w, fmt.Sprintf("discovering MCP integrations: %v", lookupErr), http.StatusBadGateway)
+			return
+		}
+		http.Error(w, mcpLoginRequiredMessage(lr, srv, integrations), http.StatusUnauthorized)
 	case errors.Is(err, mcp.ErrTimeout):
 		http.Error(w, err.Error(), http.StatusGatewayTimeout)
 	default:
 		http.Error(w, err.Error(), http.StatusBadGateway)
 	}
+}
+
+// mcpLoginRequiredMessage says how to authenticate srv, as Markdown: an
+// exe.dev integration that reaches it is managed there, else Shelley signs in.
+func mcpLoginRequiredMessage(lr *mcp.LoginRequiredError, srv mcp.Server, integrations []mcpServerJSON) string {
+	for _, ig := range integrations {
+		if mcp.SameLoginScope(srv.URL, ig.URL) {
+			return fmt.Sprintf("MCP integration %q needs authentication. [Manage integrations](https://exe.dev/integrations), then retry.", ig.Integration)
+		}
+	}
+	return fmt.Sprintf("MCP server %q needs authentication. [Sign in](%s), then retry.", lr.Server, lr.URL)
 }
 
 // getMCPServer returns the named server, or an error wrapping
@@ -390,7 +406,7 @@ func (s *Server) handleListMCPTools(w http.ResponseWriter, r *http.Request) {
 	}
 	tools, err := s.mcp.ListTools(r.Context(), srv, mcpScope(r))
 	if err != nil {
-		mcpError(w, err)
+		mcpError(w, r, srv, err)
 		return
 	}
 	writeMCPJSON(w, tools)
@@ -416,7 +432,7 @@ func (s *Server) handleCallMCPTool(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.mcp.CallTool(r.Context(), srv, mcpScope(r), req.Tool, req.Arguments, time.Duration(req.TimeoutMS)*time.Millisecond)
 	if err != nil {
-		mcpError(w, err)
+		mcpError(w, r, srv, err)
 		return
 	}
 	writeMCPJSON(w, res)

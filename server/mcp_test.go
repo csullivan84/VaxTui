@@ -185,6 +185,49 @@ func TestMCPIntegrations(t *testing.T) {
 	}
 }
 
+func TestMCPAuthenticationActions(t *testing.T) {
+	env, err := exeenv.New("https", "example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	integrations := []mcpServerJSON{{
+		Server:      mcp.Server{Name: "managed", URL: env.IntegrationURL("managed", false) + "/mcp"},
+		Integration: "managed",
+	}}
+	lr := &mcp.LoginRequiredError{Server: "registered", URL: "/mcp/login/registered"}
+	for _, tc := range []struct{ name, url, want string }{
+		{
+			name: "direct", url: "https://direct.example.test/mcp",
+			want: "MCP server \"registered\" needs authentication. [Sign in](/mcp/login/registered), then retry.",
+		},
+		{
+			name: "integration", url: "https://managed.int.example.test/mcp",
+			want: "MCP integration \"managed\" needs authentication. [Manage integrations](https://exe.dev/integrations), then retry.",
+		},
+		{
+			name: "registered integration alias", url: "https://MANAGED.int.example.test:443/mcp?tools=search",
+			want: "MCP integration \"managed\" needs authentication. [Manage integrations](https://exe.dev/integrations), then retry.",
+		},
+		{
+			name: "lookalike origin", url: "https://managed.int.example.test.evil.test/mcp",
+			want: "MCP server \"registered\" needs authentication. [Sign in](/mcp/login/registered), then retry.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mcpLoginRequiredMessage(lr, mcp.Server{Name: "registered", URL: tc.url}, integrations); got != tc.want {
+				t.Fatalf("message %q, want %q", got, tc.want)
+			}
+		})
+	}
+	// Off exe.dev there are no integrations: the handler answers with the sign-in link.
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/api/mcp/servers/registered/tools", nil)
+	mcpError(w, r, mcp.Server{Name: "registered", URL: "https://direct.example.test/mcp"}, fmt.Errorf("wrapped: %w", lr))
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "[Sign in](/mcp/login/registered)") {
+		t.Fatalf("response: %d %q", w.Code, w.Body.String())
+	}
+}
+
 func TestMCPToolsAndCalls(t *testing.T) {
 	e := newMCPEnv(t, "")
 	f := mcptest.NewServer(t)
