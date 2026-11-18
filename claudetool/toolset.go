@@ -90,6 +90,12 @@ type ToolSetConfig struct {
 	BackgroundJobs BackgroundJobs
 	// BashBackgroundAfter overrides DefaultBashBackgroundAfter when nonzero.
 	BashBackgroundAfter time.Duration
+	// UserWaiting, if set, reports whether a user message waits for the
+	// running turn's next model request; see BashTool.UserWaiting.
+	UserWaiting func() (bool, <-chan struct{})
+	// BashUserWaitingBackgroundAfter overrides
+	// DefaultBashUserWaitingBackgroundAfter when nonzero.
+	BashUserWaitingBackgroundAfter time.Duration
 	// DBPath is the Shelley database, named in the subagent tool's description.
 	DBPath string
 	// ParentConversationID is the ID of the parent conversation (for subagent tool).
@@ -206,13 +212,15 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 	env.ConversationID = cfg.ConversationID
 
 	bashTool := &BashTool{
-		WorkingDir:       wd,
-		LLMProvider:      cfg.LLMProvider,
-		ModelID:          cfg.ModelID,
-		EnableJITInstall: cfg.EnableJITInstall,
-		Env:              env,
-		Jobs:             cfg.BackgroundJobs,
-		BackgroundAfter:  cfg.BashBackgroundAfter,
+		WorkingDir:                 wd,
+		LLMProvider:                cfg.LLMProvider,
+		ModelID:                    cfg.ModelID,
+		EnableJITInstall:           cfg.EnableJITInstall,
+		Env:                        env,
+		Jobs:                       cfg.BackgroundJobs,
+		BackgroundAfter:            cfg.BashBackgroundAfter,
+		UserWaiting:                cfg.UserWaiting,
+		UserWaitingBackgroundAfter: cfg.BashUserWaitingBackgroundAfter,
 	}
 	if cfg.BashResourceNotes {
 		bashTool.resourceNotes = newResourceNotes()

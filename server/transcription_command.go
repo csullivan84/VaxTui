@@ -492,6 +492,7 @@ func (s *Server) finalizeQueuedTranscription(parentID string, queued db.QueuedMe
 		s.logger.Error("Failed to resume parent queue after transcription", "parent", parentID, "queued_id", ready.ID, "error", err)
 		return
 	}
+	manager.refreshUserWaiting(context.Background())
 	manager.drainQueueIfIdle(s)
 }
 
