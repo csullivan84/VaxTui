@@ -592,9 +592,10 @@ test.describe("conversation drawer startup and app bar", () => {
 
     await searchToggle.click();
     await expect(queryEditor(page)).toHaveCount(0);
-    await expect(searchToggle).toHaveClass(/search-toggle-active/);
+    await expect(searchToggle).not.toHaveClass(/search-toggle-active/);
+    await expect(page.locator('[data-conversation-id="other"]')).toBeVisible();
     await searchToggle.click();
-    await expectQuery(editor, "user:me@example.com ");
+    await expectQuery(editor, "");
 
     await clearConversationQuery(editor);
     await expect(page.locator('[data-conversation-id="other"]')).toBeVisible();

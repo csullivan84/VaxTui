@@ -56,6 +56,7 @@
       <div class="drawer-header-actions">
         <!-- Search toggle button -->
         <Button
+          ref="searchToggleRef"
           :class="`btn-icon${searchToolbarActive ? ' search-toggle-active' : ''}`"
           text
           severity="secondary"
@@ -667,6 +668,7 @@ const archivedConversations = ref<ConversationWithParticipants[]>([]);
 const loadingArchived = ref(false);
 const searchQuery = ref("");
 const searchOpen = ref(false);
+const searchToggleRef = ref<{ $el?: HTMLElement } | null>(null);
 const searchTooltip = computed(() => ({
   value: t("searchConversations"),
   disabled: window.matchMedia("(hover: none), (pointer: coarse)").matches,
@@ -1266,12 +1268,19 @@ function toggleGroup(groupKey: string) {
 
 function toggleSearch() {
   if (searchOpen.value) {
-    queryEditorRef.value?.finishStructuredEdit();
-    searchOpen.value = false;
+    closeSearch();
   } else {
     searchOpen.value = true;
     void nextTick(() => queryEditorRef.value?.focusEnd());
   }
+}
+
+// Closing search drops every filter with it, so a closed box never leaves the
+// list silently filtered.
+function closeSearch() {
+  queryEditorRef.value?.finishStructuredEdit();
+  searchQuery.value = "";
+  searchOpen.value = false;
 }
 
 function clearSearchText() {
@@ -1352,7 +1361,9 @@ function onSearchKeyDown(e: KeyboardEvent) {
     ) {
       clearSearchText();
     } else {
-      searchOpen.value = false;
+      closeSearch();
+      // Escape removed the field under focus; return to the search toggle.
+      void nextTick(() => searchToggleRef.value?.$el?.focus());
     }
   }
 }
