@@ -1761,6 +1761,14 @@ function revealHighlight(line: number) {
 }
 
 // --- Data loaders ---
+
+// The commit to ask the server to list even when it is off the walk from
+// HEAD. "working" (as in ?diff=working) names the working changes, which
+// every listing has.
+function listedCommit(initialCommit: string | undefined): string | undefined {
+  return initialCommit === "working" ? undefined : initialCommit;
+}
+
 async function loadDiffs() {
   const requestId = ++loadDiffsRequestId;
   const cwd = props.cwd;
@@ -1768,7 +1776,7 @@ async function loadDiffs() {
   try {
     loading.value = true;
     error.value = null;
-    const response = await api.getGitDiffs(cwd, initialCommit, false);
+    const response = await api.getGitDiffs(cwd, listedCommit(initialCommit), false);
     if (requestId !== loadDiffsRequestId) return;
     diffs.value = response.diffs;
     gitRoot.value = response.gitRoot;
@@ -1798,7 +1806,7 @@ async function loadCommitStats() {
     return;
   commitStatsRequestId = requestId;
   try {
-    const response = await api.getGitDiffs(props.cwd, props.initialCommit);
+    const response = await api.getGitDiffs(props.cwd, listedCommit(props.initialCommit));
     if (requestId !== loadDiffsRequestId) return;
     const byId = new Map(response.diffs.map((diff) => [diff.id, diff]));
     diffs.value = diffs.value.map((diff) => {
