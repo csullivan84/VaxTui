@@ -57,6 +57,11 @@
         <pre class="tool-code">{{ input.media }}</pre>
       </div>
 
+      <div v-if="input.color_scheme" class="tool-section">
+        <div class="tool-label">Color scheme:</div>
+        <pre class="tool-code">{{ input.color_scheme }}</pre>
+      </div>
+
       <div v-if="isComplete && output" class="tool-section">
         <div class="tool-label">
           Output{{ hasError ? " (Error)" : "" }}:
@@ -88,6 +93,7 @@ interface EmulateInput {
   device_scale_factor?: number;
   enabled?: boolean;
   media?: string;
+  color_scheme?: string;
 }
 
 const props = defineProps<{
@@ -124,6 +130,7 @@ const summary = computed(() => {
   if (device.value) summaryParts.push(device.value);
   if (i.width && i.height) summaryParts.push(`${i.width}×${i.height}`);
   if (i.media) summaryParts.push(i.media);
+  if (i.color_scheme) summaryParts.push(i.color_scheme);
   if (i.enabled !== undefined) summaryParts.push(i.enabled ? "on" : "off");
   return summaryParts.filter(Boolean).join(" ") || "emulate";
 });
@@ -143,6 +150,7 @@ const collapsedPlainText = computed(() => {
     parts.push(`Dimensions:\n${i.width} × ${i.height}`);
   }
   if (i.media) parts.push(`Media:\n${i.media}`);
+  if (i.color_scheme) parts.push(`Color scheme:\n${i.color_scheme}`);
   if (isComplete.value && output.value) {
     parts.push(`Output${props.hasError ? " (Error)" : ""}:\n${output.value}`);
   }

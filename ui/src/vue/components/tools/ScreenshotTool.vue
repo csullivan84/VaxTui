@@ -1,6 +1,7 @@
 <!-- Vue port of components/ScreenshotTool.tsx. Default expanded.
      Preserves: .screenshot-tool, .screenshot-tool-header, .screenshot-tool-summary,
-     .screenshot-tool-emoji 📷, .screenshot-tool-filename, .screenshot-tool-toggle,
+     .screenshot-tool-emoji 📷, .screenshot-tool-filename, .screenshot-tool-scheme,
+     .screenshot-tool-toggle,
      .screenshot-tool-details, .screenshot-tool-section, .screenshot-tool-label,
      .screenshot-tool-time, .screenshot-tool-image-container, .tool-image-responsive,
      .screenshot-tool-error, .screenshot-tool-success, .screenshot-tool-error-message,
@@ -25,6 +26,12 @@
           >📷</span
         >
         <span class="screenshot-tool-filename" :title="filename">{{ filename }}</span>
+        <span
+          v-if="colorScheme"
+          class="screenshot-tool-scheme"
+          :title="`prefers-color-scheme: ${colorScheme}`"
+          >{{ colorScheme }}</span
+        >
         <ToolStatusIcon v-if="isComplete && hasError" state="error" class="screenshot-tool-error" />
         <ToolStatusIcon v-if="isComplete && !hasError" state="ok" class="screenshot-tool-success" />
       </div>
@@ -127,6 +134,9 @@ const filename = computed(
     "screenshot",
 );
 
+// The prefers-color-scheme the page was captured with, if one was set.
+const colorScheme = computed(() => getStringField(props.display, "color_scheme"));
+
 // Construct image URL from the tool result's image content.
 // The server replaces inline base64 data with a URL to /api/message/{id}/image/...
 const imageContent = computed(() =>
@@ -151,16 +161,21 @@ const imageHeight = computed(() => imageContent.value?.DisplayHeight);
 
 const isComplete = computed(() => !props.isRunning && props.toolResult !== undefined);
 const errorText = computed(() => props.toolResult?.[0]?.Text || "Screenshot capture failed");
-const outputLabel = computed(() => `Screenshot result for ${filename.value}`);
+// The header's aria-label replaces its text, so it names the scheme too.
+const schemeSuffix = computed(() =>
+  colorScheme.value ? `, ${colorScheme.value} color scheme` : "",
+);
+const outputLabel = computed(() => `Screenshot result for ${filename.value}${schemeSuffix.value}`);
 const toggleLabel = computed(
   () =>
     (isExpanded.value
-      ? `Collapse screenshot result for ${filename.value}`
-      : `Expand screenshot result for ${filename.value}`) +
+      ? `Collapse screenshot result for ${filename.value}${schemeSuffix.value}`
+      : `Expand screenshot result for ${filename.value}${schemeSuffix.value}`) +
     toolOutcomeSuffix(isComplete.value, props.hasError),
 );
 const collapsedPlainText = computed(() => {
   const parts = [`Filename:\n${filename.value}`];
+  if (colorScheme.value) parts.push(`Color scheme:\n${colorScheme.value}`);
   if (isComplete.value && props.hasError) parts.push(`Error:\n${errorText.value}`);
   if (isComplete.value && !props.hasError && imageUrl.value) {
     parts.push(`Link:\nOpen screenshot: ${imageUrl.value}`);
