@@ -44,6 +44,10 @@ func TestIsToolEnabled(t *testing.T) {
 		{"apply_patch uses patch off", "apply_patch", map[string]string{"patch": "off"}, false, false},
 		{"apply_patch uses patch on", "apply_patch", map[string]string{"patch": "on"}, true, true},
 		{"apply_patch follows disable all", "apply_patch", nil, true, false},
+		{"read_code default off", "read_code", nil, false, false},
+		{"read_code opt in", "read_code", map[string]string{"read_code": "on"}, false, true},
+		{"read_code opt in trumps disable-all", "read_code", map[string]string{"read_code": "on"}, true, true},
+		{"read_code explicit off", "read_code", map[string]string{"read_code": "off"}, false, false},
 		{"unknown tool permissive", "new_experimental_tool", nil, false, true},
 		{"unknown tool under disable-all is off", "new_experimental_tool", nil, true, false},
 	}
@@ -52,6 +56,30 @@ func TestIsToolEnabled(t *testing.T) {
 			got := IsToolEnabled(tc.tool, tc.overrides, tc.disableAll)
 			if got != tc.wantEnabled {
 				t.Fatalf("IsToolEnabled(%q) = %v, want %v", tc.tool, got, tc.wantEnabled)
+			}
+		})
+	}
+}
+
+func TestNewToolSetReadCodeOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		overrides map[string]string
+		want      bool
+	}{
+		{name: "default"},
+		{name: "enabled", overrides: map[string]string{"read_code": "on"}, want: true},
+		{name: "disabled", overrides: map[string]string{"read_code": "off"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := NewToolSet(t.Context(), ToolSetConfig{ToolOverrides: tc.overrides})
+			defer ts.Cleanup()
+			found := false
+			for _, tool := range ts.Tools() {
+				found = found || tool.Name == readCodeName
+			}
+			if found != tc.want {
+				t.Fatalf("read_code present = %v, want %v", found, tc.want)
 			}
 		})
 	}

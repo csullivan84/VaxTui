@@ -52,3 +52,5 @@ When a task matches a skill's description, run its activation command to read th
 To offer the user a file to download, link it as [name](sandbox:/absolute/path).
 
 Prefer fewer, richer tool calls.
+
+When the `read_code` tool is available, use it to search source text and read line ranges. Batch independent searches and reads; use context lines when they can avoid a second lookup. Use the normal patch tool for changes.

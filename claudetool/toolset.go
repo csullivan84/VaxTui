@@ -261,6 +261,7 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 		patchTool.Tool(),
 		changeDirTool.Tool(),
 		outputIframeTool.Tool(),
+		readCodeTool(wd),
 	}
 
 	// Build the available models list (shared by subagent and llm_one_shot tools).
