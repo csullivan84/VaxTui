@@ -237,7 +237,7 @@
                 <button
                   v-tooltip.top="'Previous change (,)'"
                   class="diff-viewer-nav-btn"
-                  :disabled="!fileDiff || binaryPanel"
+                  :disabled="!fileDiff || editorBlocked"
                   aria-label="Previous change (,)"
                   @click="goToPreviousChange"
                 >
@@ -246,7 +246,7 @@
                 <button
                   v-tooltip.top="'Next change (.)'"
                   class="diff-viewer-nav-btn"
-                  :disabled="!fileDiff || binaryPanel"
+                  :disabled="!fileDiff || editorBlocked"
                   aria-label="Next change (.)"
                   @click="goToNextChange"
                 >
@@ -539,9 +539,27 @@
                 Click a line to comment, or select text and click Comment.
               </p>
             </div>
+            <section
+              v-if="fileDiff?.tooLarge"
+              ref="largePanelRef"
+              class="diff-viewer-empty diff-viewer-large"
+              data-testid="large-file-panel"
+              tabindex="-1"
+              :aria-label="`Too large to display: ${fileDiff.path}`"
+            >
+              <h2>Too large to display</h2>
+              <p>{{ selectedFile }}</p>
+              <p>{{ fileDiff.limitReason }} This file has not been loaded.</p>
+              <p>
+                Before: {{ formatFileSize(fileDiff.oldBytes) }} ·
+                After: {{ formatFileSize(fileDiff.newBytes) }}
+              </p>
+              <p><a :href="binaryDownloadURL('patch')" download>Download patch</a></p>
+              <p class="diff-viewer-hint">Choose another file to continue reviewing.</p>
+            </section>
             <!-- A binary file: one toggle between the panel and its bytes as text.
                  One button whose name changes, so focus stays on it. -->
-            <div v-if="fileDiff?.binary" class="diff-viewer-binary-toolbar">
+            <div v-if="fileDiff?.binary && !fileDiff.tooLarge" class="diff-viewer-binary-toolbar">
               <button
                 type="button"
                 class="btn-secondary"
@@ -555,7 +573,7 @@
                  not stay mounted with display:none — VO still finds its blank
                  editor block (and Copy grabs nothing). -->
             <section
-              v-if="fileDiff && !binaryPanel && (readingMode === 'text' || !monacoLoaded)"
+              v-if="fileDiff && !editorBlocked && (readingMode === 'text' || !monacoLoaded)"
               ref="textDiffRef"
               class="diff-viewer-text"
               tabindex="-1"
@@ -654,8 +672,8 @@
               v-if="readingMode === 'visual' && monacoLoaded"
               ref="editorContainerRef"
               class="diff-viewer-editor"
-              :aria-hidden="!fileDiff || binaryPanel ? 'true' : undefined"
-              :style="{ display: binaryPanel ? 'none' : undefined }"
+              :aria-hidden="!fileDiff || editorBlocked ? 'true' : undefined"
+              :style="{ display: editorBlocked ? 'none' : undefined }"
             />
             <!-- Floating "add comment" prompt shown next to a selection in comment mode -->
             <button
@@ -698,7 +716,7 @@
         <button
           v-tooltip.top="'Previous change (,)'"
           class="diff-viewer-mobile-nav-btn"
-          :disabled="!fileDiff || binaryPanel"
+          :disabled="!fileDiff || editorBlocked"
           aria-label="Previous change (,)"
           @click="goToPreviousChange"
         >
@@ -707,7 +725,7 @@
         <button
           v-tooltip.top="'Next change (.)'"
           class="diff-viewer-mobile-nav-btn"
-          :disabled="!fileDiff || binaryPanel"
+          :disabled="!fileDiff || editorBlocked"
           aria-label="Next change (.)"
           @click="goToNextChange"
         >
@@ -937,7 +955,14 @@ let loadFilesRequestId = 0;
 let loadFileDiffRequestId = 0;
 const fileDiff = ref<GitFileDiff | null>(null);
 const showBinaryAsText = ref(false);
-const binaryPanel = computed(() => !!fileDiff.value?.binary && !showBinaryAsText.value);
+const binaryPanel = computed(
+  () => !fileDiff.value?.tooLarge && !!fileDiff.value?.binary && !showBinaryAsText.value,
+);
+const editorBlocked = computed(() => !!fileDiff.value?.tooLarge || binaryPanel.value);
+function formatFileSize(bytes = 0): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })} KiB`;
+}
 const binaryBeforeRatio = computed(() =>
   !fileDiff.value?.oldExists
     ? EMPTY_SIDE_SPLIT_RATIO
@@ -946,6 +971,7 @@ const binaryBeforeRatio = computed(() =>
       : 0.5,
 );
 const binaryPanelRef = ref<HTMLElement | null>(null);
+const largePanelRef = ref<HTMLElement | null>(null);
 // One toolbar button flips between the panel and the bytes as text, so focus
 // stays on it; the switch is announced like a file selection.
 async function toggleBinaryText() {
@@ -959,7 +985,7 @@ async function toggleBinaryText() {
 function binaryMediaURL(side: "before" | "after"): string {
   return binaryDownloadURL(side).replace(`&download=${side}`, `&preview=${side}`);
 }
-function binaryDownloadURL(side: "before" | "after"): string {
+function binaryDownloadURL(side: "before" | "after" | "patch"): string {
   if (!selectedDiff.value || !selectedFile.value) return "";
   return (
     api.gitFileDiffURL(
@@ -1167,7 +1193,7 @@ function lineSpan(first: number, last: number): string {
 }
 
 function monacoEditors(): Array<[Monaco.editor.ICodeEditor, ReviewSide]> {
-  if (!diffEditor || loading.value || binaryPanel.value) return [];
+  if (!diffEditor || loading.value || editorBlocked.value) return [];
   return [
     [diffEditor.getModifiedEditor(), "new"],
     [diffEditor.getOriginalEditor(), "old"],
@@ -1522,6 +1548,7 @@ function createEditor() {
     minimap: { enabled: false },
     scrollBeyondLastLine: true,
     wordWrap: "on",
+    maxComputationTime: 1000,
     glyphMargin: !initMobile,
     lineDecorationsWidth: initMobile
       ? MOBILE_LINE_DECORATIONS_WIDTH
@@ -1645,14 +1672,31 @@ function applyFileDiffToEditor() {
     readingMode.value !== "visual" ||
     !monacoLoaded.value ||
     !fileDiff.value ||
-    binaryPanel.value ||
     !diffEditor ||
     !monacoMod
   ) {
     return;
   }
+  if (editorBlocked.value) {
+    highlightsCleanup?.();
+    highlightsCleanup = null;
+    commentPrompt.value = null;
+    diffUpdateDisposable?.dispose();
+    diffUpdateDisposable = null;
+    const previous = diffEditor.getModel();
+    diffEditor.setModel(null);
+    previous?.original.dispose();
+    previous?.modified.dispose();
+    return;
+  }
   const monaco = monacoMod;
   const fd = fileDiff.value;
+  diffEditor.updateOptions({
+    wordWrap:
+      (fd.oldBytes ?? fd.oldContent.length) + (fd.newBytes ?? fd.newContent.length) > 512 * 1024
+        ? "off"
+        : "on",
+  });
 
   const isCommitMsg = isCommitMessageFile(fd.path);
   const commitHash = isCommitMsg ? commitHashFromPath(fd.path) : null;
@@ -1951,7 +1995,7 @@ function goToPreviousFile(): boolean {
 }
 
 function goToNextChange() {
-  if (binaryPanel.value) return;
+  if (editorBlocked.value) return;
   if (!diffEditor) return;
   const changes = diffEditor.getLineChanges();
   if (!changes || changes.length === 0) {
@@ -1981,7 +2025,7 @@ function goToNextChange() {
 }
 
 function goToPreviousChange() {
-  if (binaryPanel.value) return;
+  if (editorBlocked.value) return;
   if (!diffEditor) return;
   const changes = diffEditor.getLineChanges();
   if (!changes || changes.length === 0) {
@@ -2118,7 +2162,7 @@ function handleKeyDown(e: KeyboardEvent) {
   }
   // Route Ctrl/Cmd+F to Monaco's find widget instead of browser find.
   if ((e.ctrlKey || e.metaKey) && e.key === "f") {
-    if (diffEditor && !binaryPanel.value) {
+    if (diffEditor && !editorBlocked.value) {
       e.preventDefault();
       e.stopPropagation();
       const modEditor = diffEditor.getModifiedEditor();
@@ -2132,7 +2176,7 @@ function handleKeyDown(e: KeyboardEvent) {
   if (findWidget) return;
   // Intercept PageUp/PageDown to scroll the diff editor.
   if (e.key === "PageUp" || e.key === "PageDown") {
-    if (diffEditor && !binaryPanel.value) {
+    if (diffEditor && !editorBlocked.value) {
       e.preventDefault();
       e.stopPropagation();
       const modEditor = diffEditor.getModifiedEditor();
@@ -2348,6 +2392,11 @@ watch([fileDiff, loading, selectedFile], () => {
   if (!fileDiff.value) return;
   pendingFocusPath.value = null;
   nextTick(() => {
+    if (fileDiff.value?.tooLarge) {
+      announceA11y(`${want}, too large to display.`);
+      largePanelRef.value?.focus();
+      return;
+    }
     if (binaryPanel.value) {
       announceA11y(`${want}, binary file.`);
       binaryPanelRef.value?.focus();

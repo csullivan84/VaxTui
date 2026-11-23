@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"mime"
 	"net/http"
 	"os"
@@ -65,16 +64,20 @@ func resolveCommit(ctx context.Context, gitRoot, hash string) (string, error) {
 
 // GitFileDiff represents the content of a file diff
 type GitFileDiff struct {
-	Path       string `json:"path"`
-	OldContent string `json:"oldContent"`
-	NewContent string `json:"newContent"`
-	Binary     bool   `json:"binary"`
-	OldExists  bool   `json:"oldExists"`
-	NewExists  bool   `json:"newExists"`
-	OldImage   bool   `json:"oldImage"`
-	NewImage   bool   `json:"newImage"`
-	OldAudio   bool   `json:"oldAudio"`
-	NewAudio   bool   `json:"newAudio"`
+	Path        string `json:"path"`
+	OldContent  string `json:"oldContent"`
+	NewContent  string `json:"newContent"`
+	Binary      bool   `json:"binary"`
+	OldExists   bool   `json:"oldExists"`
+	NewExists   bool   `json:"newExists"`
+	OldImage    bool   `json:"oldImage"`
+	NewImage    bool   `json:"newImage"`
+	OldAudio    bool   `json:"oldAudio"`
+	NewAudio    bool   `json:"newAudio"`
+	TooLarge    bool   `json:"tooLarge"`
+	OldBytes    int64  `json:"oldBytes"`
+	NewBytes    int64  `json:"newBytes"`
+	LimitReason string `json:"limitReason"`
 }
 
 // emptyTreeHash is the well-known hash for git's empty tree object.
@@ -883,55 +886,46 @@ func (s *Server) handleGitFileDiff(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	var oldContent string
-	var oldExists bool
+	revs := []string{baseRef}
+	if headRef != "" {
+		revs = append(revs, headRef)
+	}
+	var oldSide gitDiffSide
 	if baseRef != emptyTreeHash {
-		oldCmd := exec.Command("git", "show", baseRef+":"+oldPath)
-		oldCmd.Dir = gitRoot
-		oldOutput, err := oldCmd.Output()
-		oldExists = err == nil
-		if err != nil && oldPath == filePath {
+		oldSide, err = gitDiffBlob(gitRoot, baseRef, oldPath)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if !oldSide.exists && oldPath == filePath {
 			// A file the diff renamed has its left side under the old path.
-			args := []string{"diff", "--name-status", "-z", baseRef}
-			if headRef != "" {
-				args = append(args, headRef)
-			}
-			statusCmd := exec.Command("git", args...)
-			statusCmd.Dir = gitRoot
-			status, statusErr := statusCmd.Output()
+			status, statusErr := gitIn(gitRoot, append([]string{"diff", "--name-status", "-z"}, revs...)...).Output()
 			if statusErr != nil {
 				http.Error(w, "failed to get diff files", http.StatusInternalServerError)
 				return
 			}
 			for _, e := range parseNameStatusZ(string(status)) {
 				if e.path == filePath && e.from != "" {
-					oldCmd = exec.Command("git", "show", baseRef+":"+e.from)
-					oldCmd.Dir = gitRoot
-					oldOutput, err = oldCmd.Output()
-					oldExists = err == nil
+					oldPath = e.from
+					oldSide, err = gitDiffBlob(gitRoot, baseRef, oldPath)
+					if err != nil {
+						http.Error(w, err.Error(), http.StatusInternalServerError)
+						return
+					}
 				}
 			}
 		}
-		oldContent = string(oldOutput)
 	}
 
-	var newContent string
-	var newExists bool
+	var newSide gitDiffSide
 	if headRef == "" {
-		fullPath := filepath.Join(gitRoot, cleanPath)
-		if file, err := os.Open(fullPath); err == nil {
-			defer file.Close()
-			if fileData, err := io.ReadAll(file); err == nil {
-				newExists = true
-				newContent = string(fileData)
-			}
-		}
+		newSide, err = gitDiffWorkingFile(gitRoot, cleanPath)
 	} else {
-		newCmd := exec.Command("git", "show", headRef+":"+filePath)
-		newCmd.Dir = gitRoot
-		newOutput, err := newCmd.Output()
-		newExists = err == nil
-		newContent = string(newOutput)
+		newSide, err = gitDiffBlob(gitRoot, headRef, cleanPath)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 
 	side := r.URL.Query().Get("download")
@@ -939,6 +933,46 @@ func (s *Server) handleGitFileDiff(w http.ResponseWriter, r *http.Request) {
 	if preview != "" {
 		side = preview
 	}
+	if side == "patch" && preview == "" {
+		serveGitPatch(w, r, gitRoot, revs, cleanPath, oldPath, oldSide, newSide)
+		return
+	}
+	if side != "" && side != "before" && side != "after" {
+		http.Error(w, "invalid download side", http.StatusBadRequest)
+		return
+	}
+	if (side == "before" && !oldSide.exists) || (side == "after" && !newSide.exists) {
+		http.Error(w, "file not found", http.StatusNotFound)
+		return
+	}
+	limitReason := ""
+	if oldSide.size+newSide.size > gitDiffMaxBytes {
+		limitReason = "Combined file size exceeds 2 MiB."
+	}
+	readLimit := int64(gitDiffMaxBytes + 1)
+	if side != "" {
+		readLimit = -1
+	} else if limitReason != "" {
+		// Keep media detection available without loading the whole file.
+		readLimit = 512
+	}
+	var oldData, newData []byte
+	if side != "after" {
+		oldData, err = readGitDiffSide(gitRoot, oldSide, readLimit)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	if side != "before" {
+		newData, err = readGitDiffSide(gitRoot, newSide, readLimit)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+	}
+	oldContent, newContent := string(oldData), string(newData)
+	oldExists, newExists := oldSide.exists, newSide.exists
 	if side != "" {
 		var content string
 		var exists bool
@@ -977,20 +1011,30 @@ func (s *Server) handleGitFileDiff(w http.ResponseWriter, r *http.Request) {
 	oldAudio := oldBinary && strings.HasPrefix(http.DetectContentType([]byte(oldContent)), "audio/")
 	newAudio := newBinary && strings.HasPrefix(http.DetectContentType([]byte(newContent)), "audio/")
 	binary := oldBinary || newBinary
-	if binary && r.URL.Query().Get("text") != "true" {
+	if limitReason == "" {
+		oldSide.size, newSide.size = int64(len(oldData)), int64(len(newData))
+		if len(oldData)+len(newData) > gitDiffMaxBytes || !binary || r.URL.Query().Get("text") == "true" {
+			limitReason = gitDiffLimitReason(oldData, newData)
+		}
+	}
+	if limitReason != "" || (binary && r.URL.Query().Get("text") != "true") {
 		oldContent, newContent = "", ""
 	}
 	fileDiff := GitFileDiff{
-		Binary:     binary,
-		OldAudio:   oldAudio,
-		NewAudio:   newAudio,
-		OldImage:   oldImage,
-		NewImage:   newImage,
-		OldExists:  oldExists,
-		NewExists:  newExists,
-		Path:       filePath,
-		OldContent: oldContent,
-		NewContent: newContent,
+		Binary:      binary,
+		OldAudio:    oldAudio,
+		NewAudio:    newAudio,
+		OldImage:    oldImage,
+		NewImage:    newImage,
+		OldExists:   oldExists,
+		NewExists:   newExists,
+		Path:        filePath,
+		OldContent:  oldContent,
+		NewContent:  newContent,
+		TooLarge:    limitReason != "",
+		OldBytes:    oldSide.size,
+		NewBytes:    newSide.size,
+		LimitReason: limitReason,
 	}
 
 	writeJSON(w, http.StatusOK, fileDiff)
