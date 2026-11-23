@@ -188,8 +188,12 @@ class ApiService {
     return response.json();
   }
 
+  // The integrations requests bypass the HTTP cache: the browser holds a GET
+  // behind a pending one for the same URL, for up to 20s, so a panel
+  // reopened while reflection is slow to answer would wait out the old
+  // request rather than ask again.
   async getIntegrations(): Promise<IntegrationsResponse> {
-    const response = await fetch(`${this.baseUrl}/integrations`);
+    const response = await fetch(`${this.baseUrl}/integrations`, { cache: "no-store" });
     if (!response.ok) {
       throw await responseError(response, "Failed to load integrations");
     }
@@ -198,7 +202,7 @@ class ApiService {
 
   async getIntegrationDetails(name: string, team: boolean): Promise<AttachedIntegration> {
     const params = new URLSearchParams({ details: name, team: String(team) });
-    const response = await fetch(`${this.baseUrl}/integrations?${params}`);
+    const response = await fetch(`${this.baseUrl}/integrations?${params}`, { cache: "no-store" });
     if (!response.ok) {
       throw await responseError(response, "Failed to load integration details");
     }
