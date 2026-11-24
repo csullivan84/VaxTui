@@ -54,6 +54,11 @@ func Capabilities() []string {
 		// "conversation-tail": GET /api/conversation/<id> pages from the
 		// newest end with ?tail=N and ?before_sequence_id=S&tail=N.
 		"conversation-tail",
+		// "composer-text": PUT /api/conversation/<id>/draft saves the
+		// composer's unsent text for started conversations too, versioned
+		// by draft_updated_at, and a chat send names the version it
+		// consumed in draft_updated_at.
+		"composer-text",
 	}
 }
 

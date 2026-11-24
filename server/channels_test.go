@@ -672,7 +672,7 @@ func TestChannelQueuesDrainWithoutTheUI(t *testing.T) {
 		}
 		if _, err := database.AppendQueuedMessage(t.Context(), conv.ConversationID, db.QueuedMessage{
 			ID: id, Llm: llmJSON, CreatedAt: time.Now().UTC(), Model: "predictable", ExternalMessageID: id,
-		}); err != nil {
+		}, db.SentDraft{}); err != nil {
 			t.Fatal(err)
 		}
 		return conv.ConversationID

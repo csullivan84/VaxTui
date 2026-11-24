@@ -25,6 +25,7 @@ export interface Conversation {
   external_endpoint: string | null;
   next_prompt_suggestion: string;
   next_prompt_suggestion_seq: number;
+  draft_updated_at: string | null;
   next_prompt_quick_replies: string;
 }
 
@@ -165,6 +166,7 @@ export interface ConversationWithStateForTS {
   tags: string;
   is_draft: boolean;
   draft: string;
+  draft_updated_at: string | null;
   queued_messages: string;
   turn_interrupted: boolean;
   external_conversation_id: string | null;
