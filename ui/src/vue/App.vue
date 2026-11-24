@@ -396,6 +396,7 @@ import { perfCount } from "../utils/perf";
 import { useI18n } from "./composables/i18n";
 import { ConversationsListKey, CurrentConversationIdKey } from "./composables/subagentLive";
 import { WorkspaceContextKey } from "./composables/workspaceContext";
+import { UiUpdatedKey } from "./composables/uiUpdated";
 import { provideOpenFileEditor } from "./composables/fileEditor";
 import { useFeatureFlag } from "./composables/featureFlags";
 import { useMobileDrawerSwipe } from "./composables/mobileDrawerSwipe";
@@ -518,6 +519,7 @@ function updatePageTitle(conversation: Conversation | undefined) {
 const banner = window.__SHELLEY_INIT__?.banner;
 // The server runs a newer UI build; the page reloads once hidden.
 const uiUpdated = ref(false);
+provide(UiUpdatedKey, uiUpdated);
 const reloadPage = () => window.location.reload();
 
 // ---- state ----
