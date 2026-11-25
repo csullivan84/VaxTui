@@ -797,16 +797,23 @@ const minAnthropicThinkingBudget = 1024
 // max_tokens with the final answer, so leave 1024 tokens for that answer.
 func applyAnthropicThinking(req *request, model string, level llm.ThinkingLevel, maxTokens int, supportsBinding bool) {
 	adaptive := useAdaptiveThinking(model)
+	toggle := false
 	if adaptive {
 		caps, found := modelsdev.LookupReasoningCapabilities("", model)
 		if found && len(caps.Levels) > 0 {
 			level = llm.ClampThinkingLevel(level, caps.Levels)
+			toggle = slices.Contains(caps.Levels, llm.ThinkingLevelOff)
 		} else if level == llm.ThinkingLevelMinimal {
 			// Historical fallback for adaptive models without exact metadata.
 			level = llm.ThinkingLevelLow
 		}
 	}
 	if level == llm.ThinkingLevelOff || level == llm.ThinkingLevelDefault {
+		if level == llm.ThinkingLevelOff && toggle {
+			// Toggle models (e.g. Haiku 5.5) think when the parameter is
+			// omitted. Other adaptive models reject "disabled" with a 400.
+			req.Thinking = &thinking{Type: "disabled"}
+		}
 		return
 	}
 	if adaptive {
