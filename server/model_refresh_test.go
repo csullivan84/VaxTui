@@ -279,6 +279,47 @@ func TestHandleModelsAssignsTiers(t *testing.T) {
 	}
 }
 
+// With a Gemini key, the picker should lead with Gemini 4 and move 3.x to
+// the secondary group.
+func TestHandleModelsHighlightsGemini4(t *testing.T) {
+	built := modelsources.Build(models.All(), []modelsources.Source{modelsources.Env("", "", "gemini-key", "")}, &http.Client{}, nil)
+	mgr, err := models.NewManager(&models.Config{Models: built, Logger: slog.Default()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{llmManager: mgr, logger: slog.Default()}
+
+	rec := httptest.NewRecorder()
+	s.handleModels(rec, httptest.NewRequest(http.MethodGet, "/api/models", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %q", rec.Code, rec.Body.String())
+	}
+	var got []ModelInfo
+	if err := json.NewDecoder(rec.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]ModelInfo{}
+	for _, m := range got {
+		listed[m.ID] = m
+	}
+	for id, tier := range map[string]int{
+		"gemini-4-neon":     models.Tier1,
+		"gemini-4-hydrogen": models.Tier1,
+		"gemini-4-carbon":   models.Tier1,
+		"gemini-3.8-flash":  models.Tier2,
+		"gemini-3.1-pro":    models.Tier2,
+	} {
+		m, ok := listed[id]
+		if !ok {
+			t.Errorf("%s missing from %+v", id, got)
+			continue
+		}
+		if m.Tier != tier {
+			t.Errorf("%s tier = %d, want %d", id, m.Tier, tier)
+		}
+	}
+}
+
 func TestAssignModelTiersKeepsCustomModelsProminent(t *testing.T) {
 	modelList := []ModelInfo{
 		{ID: "gpt-5.6-sol", Source: "llm.int.exe.xyz", Ready: true},
