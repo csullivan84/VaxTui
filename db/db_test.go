@@ -2,13 +2,16 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"shelley.exe.dev/db/generated"
+	"shelley.exe.dev/llm"
 )
 
 // setupTestDB creates a test database with schema migrated
@@ -799,5 +802,32 @@ func TestBackgroundJobsExitedMigration(t *testing.T) {
 	}
 	if len(running) != 1 || running[0].JobID != "pending" {
 		t.Fatalf("running jobs = %+v, want only pending", running)
+	}
+}
+
+// oldSchemaConversation and oldSchemaMessage write rows to a database
+// migrated only partway, where the current queries, which name every column
+// of the current schema, can't run.
+func oldSchemaConversation(t *testing.T, database *DB, id string, opts ConversationOptions) *generated.Conversation {
+	t.Helper()
+	optsJSON, err := json.Marshal(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.pool.Exec(t.Context(), `INSERT INTO conversations(conversation_id, user_initiated, conversation_options) VALUES(?, 1, ?)`, id, string(optsJSON)); err != nil {
+		t.Fatal(err)
+	}
+	return &generated.Conversation{ConversationID: id}
+}
+
+func oldSchemaMessage(t *testing.T, database *DB, conversationID string, sequenceID int64, kind MessageType, message llm.Message) {
+	t.Helper()
+	data, err := json.Marshal(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.pool.Exec(t.Context(), `INSERT INTO messages(message_id, conversation_id, sequence_id, type, llm_data) VALUES(?, ?, ?, ?, ?)`,
+		uuid.New().String(), conversationID, sequenceID, string(kind), string(data)); err != nil {
+		t.Fatal(err)
 	}
 }
