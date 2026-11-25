@@ -340,10 +340,9 @@ watch(isDesktop, (desktop) => {
 });
 
 // --- File load (when opened / path / loadUrl change) ---
-let currentLoadCancel: (() => void) | null = null;
 watch(
   () => [props.isOpen, props.path, props.loadUrl] as const,
-  (_current, previous) => {
+  (_current, previous, onCleanup) => {
     if (!props.isOpen) return;
     // Hosts may reuse this modal for another path. Flush the old buffer to its
     // original resolved path before replacing Monaco; retaining that editor
@@ -359,6 +358,9 @@ watch(
       content.value = null;
     }
     let cancelled = false;
+    onCleanup(() => {
+      cancelled = true;
+    });
     loadStatus.value = "loading";
     // Assume the prop path until (or unless) the load response reports the
     // real one; see resolvedPath.
@@ -395,10 +397,6 @@ watch(
         if (!cancelled) loadStatus.value = "error";
       }
     })();
-    // store cancel on a ref-keyed closure via the watcher's cleanup
-    currentLoadCancel = () => {
-      cancelled = true;
-    };
   },
   { immediate: true },
 );
@@ -621,7 +619,6 @@ watch(
         clearTimeout(statusTimeout);
         statusTimeout = null;
       }
-      currentLoadCancel?.();
       disposeEditor();
       content.value = null;
       previewText.value = "";
