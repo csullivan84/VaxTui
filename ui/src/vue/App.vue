@@ -77,6 +77,7 @@
         @archived="handleConversationArchived"
         @unarchived="handleConversationUnarchived"
         @renamed="handleConversationRenamed"
+        :mark-unread="markUnread"
         @open-herds="navigateHerd(null)"
       />
 
@@ -113,6 +114,8 @@
             :on-new-conversation="startNewConversation"
             :on-select-conversation="selectConversation"
             :on-archive-conversation="archiveFromChat"
+            :on-mark-unread="markShownUnread"
+            :on-message-sent="handleMessageSent"
             :current-conversation="currentConversation"
             :on-conversation-update="updateConversation"
             :on-first-message="handleFirstMessage"
@@ -379,7 +382,6 @@ import {
   type ConversationWithState,
   type ConversationListPatchEvent,
   type DiskSpaceStatus,
-  type ConversationRead,
   type ChatRequest,
 } from "../types";
 import { api, ApiError, type OnboardingStatus, type Workspace } from "../services/api";
@@ -389,6 +391,8 @@ import {
   serverUnreachable,
   unreachableSince,
 } from "../services/serverReachability";
+import { announceA11y } from "../services/a11yAnnouncer";
+import { ReadMarks } from "../utils/readMarks";
 import { btwStore } from "../services/btwStore";
 import { messageStore } from "../services/messageStore";
 import {
@@ -531,32 +535,30 @@ const reloadPage = () => window.location.reload();
 
 // ---- state ----
 const conversations = shallowRef<ConversationWithState[]>([]);
-const firstSeenAt = ref<number | null>(null);
-const readTimes = reactive(new Map<string, number>());
-
-function observeRead({ conversation_id: id, read_at }: ConversationRead) {
-  if (read_at > (readTimes.get(id) ?? 0)) readTimes.set(id, read_at);
-}
-
-function unreadTime(c: ConversationWithState) {
-  const time = c.last_attention_at ?? 0;
-  return firstSeenAt.value !== null &&
-    time > Math.max(firstSeenAt.value, readTimes.get(c.conversation_id) ?? 0)
-    ? time
-    : 0;
-}
+const readMarks = reactive(new ReadMarks());
 
 // The drawer's rows, each marked unread, with its count of unread replies,
-// while its latest reply is newer than this user's read time.
+// while its latest reply or the user's unread mark is newer than this user's
+// read time.
 const drawerConversations = computed(() =>
   conversations.value.map((c) =>
-    unreadTime(c) ? { ...c, unread: true, unread_count: unreadCount(c) } : c,
+    readMarks.unreadTime(c)
+      ? {
+          ...c,
+          unread: true,
+          unread_at: readMarks.unreadMark(c.conversation_id),
+          unread_count: unreadCount(c),
+        }
+      : c,
   ),
 );
-// Replies after the read cursor, at least 1 when unread (the server keeps the last 10).
+// Replies after the read cursor (the server keeps the last 10): at least 1
+// when a reply is unread, and 0 for a conversation marked unread with none
+// since.
 function unreadCount(c: ConversationWithState) {
-  const since = Math.max(firstSeenAt.value ?? 0, readTimes.get(c.conversation_id) ?? 0);
-  return Math.max(1, (c.recent_reply_times ?? []).filter((t) => t > since).length);
+  const since = Math.max(readMarks.firstSeenAt ?? 0, readMarks.reads.get(c.conversation_id) ?? 0);
+  const replies = (c.recent_reply_times ?? []).filter((t) => t > since).length;
+  return (c.last_attention_at ?? 0) > since ? Math.max(1, replies) : replies;
 }
 
 const currentConversationId = ref<string | null>(null);
@@ -720,22 +722,50 @@ const currentConversation = computed<ConversationWithState | undefined>(() => {
 // latest reply time is acknowledged, which clears it on the user's devices.
 const openUnreadTime = computed(() => {
   const c = currentConversation.value;
-  return c ? unreadTime(c) : 0;
+  return c ? readMarks.ackTime(c) : 0;
 });
-const pendingReads = new Set<number>();
+const pendingReads = new Set<string>();
 
 async function acknowledgeOpenConversation() {
   const time = openUnreadTime.value;
   const id = currentConversationId.value;
-  if (!id || !time || pendingReads.has(time) || document.hidden || !document.hasFocus()) return;
-  pendingReads.add(time);
+  const key = `${id} ${time}`;
+  if (!id || !time || pendingReads.has(key) || document.hidden || !document.hasFocus()) return;
+  pendingReads.add(key);
   try {
-    observeRead(await api.acknowledgeConversationRead(id, time));
+    readMarks.read(await api.acknowledgeConversationRead(id, time));
   } finally {
-    pendingReads.delete(time);
+    pendingReads.delete(key);
   }
 }
-watch(openUnreadTime, acknowledgeOpenConversation);
+// Two conversations can be unread through the same time.
+watch([currentConversationId, openUnreadTime], acknowledgeOpenConversation);
+// Showing another conversation (or none) ends the hold of a mark set while
+// the shown one was open; opening that one again reads it.
+watch(currentConversationId, () => readMarks.release());
+
+async function markUnread(id: string) {
+  if (readMarks.marking.has(id)) return;
+  readMarks.marking.add(id);
+  try {
+    readMarks.mark(await api.markConversationUnread(id), currentConversationId.value);
+    announceA11y(t("markedUnread"));
+  } finally {
+    readMarks.marking.delete(id);
+  }
+}
+// The shown conversation's "Mark as unread", while it is read.
+const markShownUnread = computed(() => {
+  const c = currentConversation.value;
+  return c && !c.is_draft && !c.archived && !readMarks.unreadTime(c)
+    ? () => markUnread(c.conversation_id)
+    : undefined;
+});
+
+// Writing in a conversation reads it, as opening it does.
+function handleMessageSent(conversationId: string) {
+  if (conversationId === readMarks.held) readMarks.release();
+}
 
 // Ordinary terminals belong to the active workspace. Herd membership
 // supersedes workspace placement until the terminal is detached from the herd.
@@ -1418,11 +1448,9 @@ onMounted(() => {
   globalStreamHandle = connectGlobalStream({
     getHash: () => conversationListHash,
     onListPatch: handleConversationListPatch,
-    onConversationReads: (snapshot) => {
-      firstSeenAt.value = snapshot.first_seen_at;
-      snapshot.receipts?.forEach(observeRead);
-    },
-    onConversationRead: observeRead,
+    onConversationReads: (reads) => readMarks.snapshot(reads, currentConversationId.value),
+    onConversationRead: (read) => readMarks.read(read),
+    onConversationUnread: (mark) => readMarks.mark(mark, currentConversationId.value),
     onNotificationEvent: handleNotificationEvent,
     onStatusChange: (status) => {
       streamStatus.value = status;
@@ -1432,6 +1460,7 @@ onMounted(() => {
     onDiskSpaceStatus: applyDiskSpaceStatus,
     onStaleBuild: () => (uiUpdated.value = true),
     onReconnect: () => {
+      readMarks.reconnected();
       reconnectNonce.value++;
     },
   });

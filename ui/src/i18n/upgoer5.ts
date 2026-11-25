@@ -100,6 +100,8 @@ export const upgoer5: TranslationKeys = {
   viewArchived: "See Put Away",
   rename: "Give New Name",
   editTags: "Change Word Stickers",
+  markUnread: "Mark as Not Read",
+  markedUnread: "Marked as not read.",
   addTagPlaceholder: "Add a Word Sticker…",
   removeTag: "Take off Word Sticker",
   addTag: "Add",

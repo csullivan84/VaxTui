@@ -47,6 +47,10 @@ func Capabilities() []string {
 		// conversation when POSTed to /api/conversation/<id>/chat.
 		// See POST /api/conversations/draft, PUT /api/conversation/<id>/draft.
 		"drafts",
+		// "mark-unread": POST /api/conversation/<id>/unread marks a
+		// conversation unread for the user until a read receipt reaches
+		// its unread_at. See "Unread" in API.md.
+		"mark-unread",
 	}
 }
 

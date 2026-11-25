@@ -86,6 +86,7 @@
           :can-archive="
             !!(conversationId && onArchiveConversation && !currentConversation?.archived)
           "
+          :can-mark-unread="!!onMarkUnread"
           :can-export="!!(conversationId && messages.length > 0)"
           :has-update="hasUpdate"
           :message-user="messageUserEnabled"
@@ -96,6 +97,7 @@
           @open-terminal="openInAppTerminal"
           @open-external-link="openExternalLink"
           @archive="archiveFromMenu"
+          @mark-unread="markUnreadFromMenu"
           @export="openExport"
           @edit-agents-md="showAgentsMdEditor = true"
           @edit-file="props.onOpenFileFinder?.()"
@@ -760,8 +762,12 @@ const props = withDefaults(
     onNewConversation: () => void;
     onSelectConversation?: (conversation: Conversation) => void;
     onArchiveConversation?: (conversationId: string) => Promise<void>;
+    /** Marks the conversation unread; absent when it can't be (it is unread). */
+    onMarkUnread?: () => Promise<void>;
     currentConversation?: Conversation;
     onConversationUpdate?: (conversation: Conversation) => void;
+    /** A message the user wrote here reached the server (sent or queued). */
+    onMessageSent?: (conversationId: string) => void;
     onFirstMessage?: (
       message: string,
       model: string,
@@ -3176,6 +3182,7 @@ async function queueMessageTo(
       },
       pending.controller.signal,
     );
+    props.onMessageSent?.(conversationId);
     announceA11y("Message queued.");
   } catch (err) {
     if (pending.controller.signal.aborted) return;
@@ -3445,6 +3452,14 @@ const ownSends = new Set<string>();
 // postSubmittedDraft runs the chat POST for a composer's text with its mirror
 // entry flagged pending, then clears the accepted text, or unflags it if the
 // POST fails.
+async function markUnreadFromMenu() {
+  try {
+    await props.onMarkUnread?.();
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : "Failed to mark conversation as unread";
+  }
+}
+
 async function postSubmittedDraft<T>(
   conversationId: string,
   text: string,
@@ -3462,6 +3477,7 @@ async function postSubmittedDraft<T>(
     ownSends.delete(conversationId);
   }
   clearSubmittedDraft(conversationId, text);
+  props.onMessageSent?.(conversationId);
   return result;
 }
 

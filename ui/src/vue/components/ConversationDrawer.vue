@@ -561,6 +561,7 @@ const props = defineProps<{
   currentConversationId: string | null;
   viewedConversation?: Conversation | null;
   showActiveTrigger?: number;
+  markUnread: (id: string) => Promise<void>;
 }>();
 
 const emit = defineEmits<{
@@ -969,6 +970,15 @@ function toggleSubagents(e: MouseEvent, conversationId: string) {
   expandedSubagents.value = next;
 }
 
+async function markConversationUnread(id: string) {
+  try {
+    rowError.value = "";
+    await props.markUnread(id);
+  } catch (err) {
+    rowError.value = errorMessage(err);
+  }
+}
+
 async function loadArchivedConversations() {
   loadingArchived.value = true;
   try {
@@ -1113,6 +1123,16 @@ async function handleRemoveTag(conversation: Conversation, tag: string) {
 // --- Row actions ---
 function conversationActions(conversation: Conversation): MenuItem[] {
   const id = conversation.conversation_id;
+  // Search results lack the unread overlay, so ask the list.
+  const markUnread: MenuItem[] = unreadConversationIds.value.has(id)
+    ? []
+    : [
+        {
+          label: t("markUnread"),
+          icon: "pi pi-envelope",
+          command: () => void markConversationUnread(id),
+        },
+      ];
   return [
     {
       label: t("archive"),
@@ -1129,8 +1149,12 @@ function conversationActions(conversation: Conversation): MenuItem[] {
       icon: "pi pi-tag",
       command: ({ originalEvent }) => handleOpenTagEditor(originalEvent as MouseEvent, id),
     },
+    ...markUnread,
   ];
 }
+const unreadConversationIds = computed(
+  () => new Set(props.conversations.filter((c) => c.unread).map((c) => c.conversation_id)),
+);
 // One right-click menu serves every row; opening it on another row moves it.
 const contextMenuRef = ref<InstanceType<typeof ContextMenu> | null>(null);
 const contextMenuId = ref<string | null>(null);

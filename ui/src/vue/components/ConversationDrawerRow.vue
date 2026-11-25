@@ -58,7 +58,7 @@
           v-if="showNew"
           class="conversation-new-badge drawer-working-indicator"
           data-testid="conversation-new-badge"
-          title="Unread replies"
+          :title="unreadTitle"
           aria-hidden="true"
           >{{ unreadLabel }}</span
         >
@@ -208,7 +208,7 @@
           v-if="showNew"
           class="conversation-new-badge"
           data-testid="conversation-new-badge"
-          title="Unread replies"
+          :title="unreadTitle"
           aria-hidden="true"
           >{{ unreadLabel }}</span
         >
@@ -561,29 +561,35 @@ function toggleJobs(conversationId: string) {
 const isActive = computed(
   () => props.conversation.conversation_id === ctx.currentConversationId.value,
 );
+// The open row shows unread only while the user's "Mark as unread" holds it.
 const showNew = computed(
   () =>
-    !isActive.value &&
+    (!isActive.value || !!convState.value.unread_at) &&
     convState.value.unread &&
     !itemArchived.value &&
     !(convState.value.turn_interrupted && !props.conversation.parent_conversation_id),
 );
 // An unread row's title is bold once its agent stops working.
 const unread = computed(() => showNew.value && !convState.value.working);
+// Unread replies, or 0 for a conversation marked unread with none since.
+const unreadCount = computed(() => convState.value.unread_count ?? 1);
 const unreadLabel = computed(() => {
-  const n = convState.value.unread_count ?? 1;
-  return n >= 10 ? "10+" : String(n);
+  const n = unreadCount.value;
+  return n >= 10 ? "10+" : n > 0 ? String(n) : "New";
 });
+const unreadTitle = computed(() => (unreadCount.value > 0 ? "Unread replies" : "Marked unread"));
 // What the row's accessible name says of unread replies; the badge is
 // hidden from screen readers.
 const unreadAriaText = computed(() => {
   if (showNew.value) {
-    const n = convState.value.unread_count ?? 1;
+    const n = unreadCount.value;
     return n >= 10
       ? ", 10 or more unread replies"
       : n === 1
         ? ", 1 unread reply"
-        : `, ${n} unread replies`;
+        : n > 1
+          ? `, ${n} unread replies`
+          : ", marked unread";
   }
   return isNew.value ? ", unread" : "";
 });

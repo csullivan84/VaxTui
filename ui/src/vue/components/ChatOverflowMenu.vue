@@ -168,9 +168,18 @@
         {{ link.title }}
       </button>
 
-      <template v-if="canArchive">
+      <template v-if="canMarkUnread || canArchive">
         <div class="overflow-menu-divider" />
-        <button class="overflow-menu-item" @click="onArchive">
+        <button
+          v-if="canMarkUnread"
+          class="overflow-menu-item"
+          data-testid="mark-unread"
+          @click="onMarkUnread"
+        >
+          <i class="pi pi-envelope chat-menu-icon" aria-hidden="true" />
+          {{ t("markUnread") }}
+        </button>
+        <button v-if="canArchive" class="overflow-menu-item" @click="onArchive">
           <i class="pi pi-inbox chat-menu-icon" aria-hidden="true" />
           {{ t("archiveConversation") }}
           <span class="overflow-menu-shortcut"
@@ -421,6 +430,7 @@ const props = defineProps<{
   cwd: string;
   links: Link[];
   canArchive: boolean;
+  canMarkUnread: boolean;
   canExport: boolean;
   hasUpdate: boolean;
   // The conversation has the message_user tool: offer the brief (chat only)
@@ -436,6 +446,7 @@ const emit = defineEmits<{
   (e: "open-terminal"): void;
   (e: "open-external-link", url: string): void;
   (e: "archive"): void;
+  (e: "mark-unread"): void;
   (e: "export"): void;
   (e: "edit-agents-md"): void;
   (e: "edit-file"): void;
@@ -482,6 +493,7 @@ const onDiffs = () => (emit("open-diffs"), hide());
 const onGitGraph = () => (emit("open-git-graph"), hide());
 const onTerminal = () => (emit("open-terminal"), hide());
 const onArchive = () => (emit("archive"), hide());
+const onMarkUnread = () => (emit("mark-unread"), hide());
 const onExport = () => (emit("export"), hide());
 const onEditAgentsMd = () => (emit("edit-agents-md"), hide());
 const onEditFile = () => (emit("edit-file"), hide());

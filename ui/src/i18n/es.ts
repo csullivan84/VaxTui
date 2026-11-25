@@ -101,6 +101,8 @@ export const es: TranslationKeys = {
   viewArchived: "Ver archivadas",
   rename: "Renombrar",
   editTags: "Editar etiquetas",
+  markUnread: "Marcar como no leído",
+  markedUnread: "Marcado como no leído.",
   addTagPlaceholder: "Añadir etiqueta…",
   removeTag: "Quitar etiqueta",
   addTag: "Añadir",

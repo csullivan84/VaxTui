@@ -1,6 +1,7 @@
 import {
   Conversation,
   ConversationRead,
+  ConversationUnreadMark,
   ConversationWithParticipants,
   ConversationWithState,
   DiskSpaceStatus,
@@ -192,6 +193,16 @@ class ApiService {
     });
     if (!response.ok) {
       throw await responseError(response, "Failed to mark conversation as read");
+    }
+    return response.json();
+  }
+
+  async markConversationUnread(conversationId: string): Promise<ConversationUnreadMark> {
+    const response = await fetch(`${this.baseUrl}/conversation/${conversationId}/unread`, {
+      method: "POST",
+    });
+    if (!response.ok) {
+      throw await responseError(response, "Failed to mark conversation as unread");
     }
     return response.json();
   }

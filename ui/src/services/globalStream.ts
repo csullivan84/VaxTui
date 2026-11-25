@@ -18,6 +18,7 @@
 import type {
   ConversationListPatchEvent,
   ConversationRead,
+  ConversationUnreadMark,
   DiskSpaceStatus,
   NotificationEvent,
   StreamResponse,
@@ -69,6 +70,7 @@ export interface GlobalStreamOptions {
   onListPatch: (event: ConversationListPatchEvent) => void;
   onConversationReads?: (reads: NonNullable<StreamResponse["conversation_reads"]>) => void;
   onConversationRead?: (read: ConversationRead) => void;
+  onConversationUnread?: (mark: ConversationUnreadMark) => void;
   onNotificationEvent?: (event: NotificationEvent) => void;
   onStatusChange?: (status: StreamStatus) => void;
   /**
@@ -119,6 +121,7 @@ export function connectGlobalStream({
   onListPatch,
   onConversationReads,
   onConversationRead,
+  onConversationUnread,
   onNotificationEvent,
   onStatusChange,
   onReconnect,
@@ -231,6 +234,7 @@ export function connectGlobalStream({
   const handleEvent = (data: StreamResponse) => {
     if (data.conversation_reads) onConversationReads?.(data.conversation_reads);
     if (data.conversation_read) onConversationRead?.(data.conversation_read);
+    if (data.conversation_unread) onConversationUnread?.(data.conversation_unread);
     if (data.ui_build && staleBuild(data.ui_build)) {
       // The server runs a newer UI than this page (it was upgraded or
       // restarted since), whose API may have changed underneath. Offer a
