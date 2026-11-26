@@ -191,6 +191,15 @@ func (s *Server) handleListModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, apiModels)
 }
 
+func validateCustomModelProvider(w http.ResponseWriter, provider string) bool {
+	switch provider {
+	case "anthropic", "openai", "openai-responses", "gemini", "gemini-interactions":
+		return true
+	}
+	http.Error(w, "provider_type must be 'anthropic', 'openai', 'openai-responses', 'gemini', or 'gemini-interactions'", http.StatusBadRequest)
+	return false
+}
+
 func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
 	var req CreateModelRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -204,9 +213,7 @@ func (s *Server) handleCreateModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate provider type
-	if req.ProviderType != "anthropic" && req.ProviderType != "openai" && req.ProviderType != "openai-responses" && req.ProviderType != "gemini" {
-		http.Error(w, "provider_type must be 'anthropic', 'openai', 'openai-responses', or 'gemini'", http.StatusBadRequest)
+	if !validateCustomModelProvider(w, req.ProviderType) {
 		return
 	}
 
@@ -290,6 +297,10 @@ func (s *Server) handleUpdateModel(w http.ResponseWriter, r *http.Request, model
 	var req UpdateModelRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, fmt.Sprintf("Invalid request body: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	if !validateCustomModelProvider(w, req.ProviderType) {
 		return
 	}
 
@@ -532,6 +543,14 @@ func (s *Server) handleTestModel(w http.ResponseWriter, r *http.Request) {
 		}
 	case "gemini":
 		service = &gem.Service{
+			APIKey:          req.APIKey,
+			URL:             req.Endpoint,
+			Model:           req.ModelName,
+			MaxTokens:       int(maxTokens),
+			ReasoningEffort: reasoningEffort,
+		}
+	case "gemini-interactions":
+		service = &gem.InteractionsService{
 			APIKey:          req.APIKey,
 			URL:             req.Endpoint,
 			Model:           req.ModelName,
