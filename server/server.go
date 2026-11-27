@@ -1109,6 +1109,7 @@ func (s *Server) getOrCreateConversationManager(ctx context.Context, conversatio
 		}
 		manager := NewConversationManager(conversationID, s.db, s.logger, config, s.integrationSkills, recordMessage, recordTurnStart, onStateChange, s.streamPub)
 		manager.role = role
+		manager.server = s
 		manager.queueUserMessage = func(ctx context.Context, model string, message llm.Message, inject bool) error {
 			return manager.queueMessageLocked(ctx, s, model, message, inject)
 		}
