@@ -17,6 +17,7 @@
       <div class="tool-summary">
         <span class="tool-emoji" :class="{ running: isRunning }" aria-hidden="true">🌐</span>
         <span class="tool-command" :title="externalUrl">{{ displayUrl }}</span>
+        <span v-if="expression" class="text-secondary text-xs">+ expression</span>
         <ToolStatusIcon v-if="isComplete && hasError" state="error" class="tool-error" />
         <ToolStatusIcon v-if="isComplete && !hasError" state="ok" class="tool-success" />
       </div>
@@ -46,12 +47,17 @@
         </div>
       </div>
 
-      <div v-if="isComplete && output" class="tool-section">
+      <div v-if="expression" class="tool-section">
+        <div class="tool-label">Expression:</div>
+        <pre class="tool-code">{{ expression }}</pre>
+      </div>
+
+      <div v-if="isComplete && (expression || output)" class="tool-section">
         <div class="tool-label">
-          Output{{ hasError ? " (Error)" : "" }}:
+          {{ resultLabel }}{{ hasError ? " (Error)" : "" }}:
           <span v-if="executionTime" class="tool-time">{{ executionTime }}</span>
         </div>
-        <pre :class="`tool-code ${hasError ? 'error' : ''}`">{{ output }}</pre>
+        <pre :class="`tool-code ${hasError ? 'error' : ''}`">{{ resultText }}</pre>
       </div>
     </ToolAccessibleBody>
   </div>
@@ -98,6 +104,19 @@ const output = computed(() =>
     : "",
 );
 
+const expression = computed(() => {
+  const ti = props.toolInput;
+  return typeof ti === "object" &&
+    ti !== null &&
+    typeof (ti as { expression?: unknown }).expression === "string"
+    ? (ti as { expression: string }).expression
+    : "";
+});
+const resultLabel = computed(() => (expression.value ? "Result" : "Output"));
+const resultText = computed(() =>
+  expression.value ? output.value || "(no result)" : output.value,
+);
+
 const externalUrl = computed(() => rewriteLocalhostLink(url.value, localhostLinkOptionsFromInit()));
 
 const displayUrl = computed(() => {
@@ -117,8 +136,9 @@ const toggleLabel = computed(
 );
 const collapsedPlainText = computed(() => {
   const parts = [`URL:\n${url.value || "(no url)"}`];
-  if (isComplete.value && output.value) {
-    parts.push(`Output${props.hasError ? " (Error)" : ""}:\n${output.value}`);
+  if (expression.value) parts.push(`Expression:\n${expression.value}`);
+  if (isComplete.value && (expression.value || output.value)) {
+    parts.push(`${resultLabel.value}${props.hasError ? " (Error)" : ""}:\n${resultText.value}`);
   }
   return parts.join("\n\n");
 });
