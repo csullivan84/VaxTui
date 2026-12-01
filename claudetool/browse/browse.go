@@ -1294,9 +1294,10 @@ func (b *BrowseTools) browserRun(ctx context.Context, timeout, failMsg string, a
 	actionCtx, cancel := browserActionContext(ctx, browserCtx, timeout)
 	defer cancel()
 	if err := chromedp.Run(actionCtx, actions...); err != nil {
-		if toolErr := ctx.Err(); toolErr != nil {
+		// Normalize only errors that lost the cause; a wrapped one says where it stopped.
+		if toolErr := ctx.Err(); toolErr != nil && !errors.Is(err, toolErr) {
 			err = toolErr
-		} else if actionErr := actionCtx.Err(); actionErr != nil {
+		} else if actionErr := actionCtx.Err(); actionErr != nil && !errors.Is(err, actionErr) {
 			err = actionErr
 		}
 		if failMsg != "" {
