@@ -229,7 +229,8 @@
           data-testid="conversation-view-toggle"
           :aria-label="conversationViewLabel"
           :aria-pressed="conversationViewMode !== 'all'"
-          :title="conversationViewLabel"
+          :aria-keyshortcuts="menuShortcutAriaKeys('brevity')"
+          :title="`${conversationViewLabel} (${menuShortcutLabel('brevity')})`"
           @click="toggleConversationView"
         >
           <span class="overflow-quick-label">{{ t("brevity") }}</span>
@@ -404,7 +405,7 @@ import { useI18n } from "../composables/i18n";
 import { useScreenReaderMode } from "../composables/screenReaderMode";
 import { announceA11y } from "../../services/a11yAnnouncer";
 import { useConversationView } from "../composables/conversationView";
-import { menuShortcutLabel } from "../../utils/menuShortcuts";
+import { menuShortcutAriaKeys, menuShortcutLabel } from "../../utils/menuShortcuts";
 import { tildifyPath } from "../../utils/tildify";
 import { type ThemeMode, getStoredTheme, setStoredTheme, applyTheme } from "../../services/theme";
 import {
@@ -444,17 +445,14 @@ const emit = defineEmits<{
 
 const { t, locale, setLocale } = useI18n();
 const { screenReaderMode, setScreenReaderMode } = useScreenReaderMode();
-const { conversationViewMode, setConversationViewMode } = useConversationView(
-  toRef(props, "messageUser"),
-);
 // One toggle between everything and the reduced view this conversation offers:
-// the chat only with message_user, end-of-turn messages otherwise.
-const reducedConversationViewMode = computed(() =>
-  props.messageUser ? ("brief" as const) : ("end-of-turn" as const),
-);
-const nextConversationViewMode = computed(() =>
-  conversationViewMode.value === "all" ? reducedConversationViewMode.value : "all",
-);
+// the chat only with message_user, end-of-turn messages otherwise. Shared with
+// the shortcut and the command palette.
+const {
+  conversationViewMode,
+  nextViewMode: nextConversationViewMode,
+  toggleConversationViewMode: toggleConversationView,
+} = useConversationView(toRef(props, "messageUser"));
 function conversationViewName(mode: "all" | "end-of-turn" | "brief"): string {
   if (mode === "all") return t("seeAllMessages");
   return mode === "brief" ? t("seeChatOnly") : t("seeEndOfTurnMessagesOnly");
@@ -463,9 +461,6 @@ const conversationViewLabel = computed(
   () =>
     `${conversationViewName(conversationViewMode.value)} → ${conversationViewName(nextConversationViewMode.value)}`,
 );
-function toggleConversationView() {
-  setConversationViewMode(nextConversationViewMode.value);
-}
 
 const triggerRef = ref<{ $el: HTMLButtonElement } | null>(null);
 const popoverRef = ref<InstanceType<typeof Popover> | null>(null);

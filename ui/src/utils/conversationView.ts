@@ -74,6 +74,16 @@ export function isVisibleConversationMessage(
 
 export const MESSAGE_USER_TOOL = "message_user";
 
+/** Does this conversation turn on the message_user tool? Its view has its own
+ * setting (all / brief) and defaults to brief. */
+export function usesMessageUserTool(conversationOptions: string | undefined): boolean {
+  try {
+    return JSON.parse(conversationOptions || "{}")?.tool_overrides?.[MESSAGE_USER_TOOL] === "on";
+  } catch {
+    return false;
+  }
+}
+
 /** Input of a message_user call, as the model sent it. */
 export interface MessageUserInput {
   text?: string;

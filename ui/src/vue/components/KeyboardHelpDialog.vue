@@ -122,6 +122,10 @@ const shortcuts = [
   },
   { keys: "Control or Command+P", action: "Open a file for editing" },
   { keys: "Control or Command+Shift+X", action: "Archive the current conversation" },
+  {
+    keys: "Control or Command+Shift+Y",
+    action: "Toggle Brevity: all messages or this conversation's shorter view",
+  },
   { keys: "Control or Command+Shift+M", action: "Record audio" },
   { keys: "Control or Command+Alt+Shift+M", action: "Record screen and audio" },
   { keys: "Control or Command+Arrow Down", action: "Move to the end of the transcript" },

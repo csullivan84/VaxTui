@@ -149,6 +149,8 @@ import { api } from "../../services/api";
 import { messageStore } from "../../services/messageStore";
 import { useMarkdownMode } from "../composables/markdownMode";
 import { useScreenReaderMode } from "../composables/screenReaderMode";
+import { CONVERSATION_VIEW_LABELS, useConversationView } from "../composables/conversationView";
+import { usesMessageUserTool } from "../../utils/conversationView";
 import { useI18n } from "../composables/i18n";
 import { announceA11y } from "../../services/a11yAnnouncer";
 import { tildifyPath } from "../../utils/tildify";
@@ -209,6 +211,12 @@ const emit = defineEmits<{
 
 const { markdownMode, setMarkdownMode } = useMarkdownMode();
 const { screenReaderMode, setScreenReaderMode } = useScreenReaderMode();
+// Brevity (the conversation view toggle). Shares its state with the overflow
+// menu's Brevity control, ChatInterface's renderer, and the shortcut.
+const messageUserEnabled = computed(() =>
+  usesMessageUserTool(props.currentConversation?.conversation_options),
+);
+const { nextViewMode, toggleConversationViewMode } = useConversationView(messageUserEnabled);
 const { t, locale, setLocale } = useI18n();
 
 const query = ref("");
@@ -242,6 +250,9 @@ const ICON_BELL = `${SVG_OPEN}<path stroke-linecap="round" stroke-linejoin="roun
 const ICON_SMILE = `${SVG_OPEN}<circle cx="12" cy="12" r="9" stroke-width="2" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.5 14a4 4 0 007 0M9 9.5h.01M15 9.5h.01" /></svg>`;
 const ICON_FLAG = `${SVG_OPEN}<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 21V5a2 2 0 012-2h11l-2 4 2 4H5v10" /></svg>`;
 const ICON_MARKDOWN = `${SVG_OPEN}<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h8m-8 6h16" /></svg>`;
+// The overflow menu's Brevity icon (a list), redrawn for the palette's 16px box:
+// the menu version's hairline strokes and 1.4r dots vanish at this size.
+const ICON_BREVITY = `${SVG_OPEN}<path stroke-linecap="round" stroke-width="2" d="M9 6h11M9 12h11M9 18h11" /><circle cx="4.5" cy="6" r="1.9" fill="currentColor" stroke="none" /><circle cx="4.5" cy="12" r="1.9" fill="currentColor" stroke="none" /><circle cx="4.5" cy="18" r="1.9" fill="currentColor" stroke="none" /></svg>`;
 const ICON_ARCHIVE = `${SVG_OPEN}<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4" /></svg>`;
 const ICON_FOLDER = `${SVG_OPEN}<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" /></svg>`;
 const ICON_HOME = `${SVG_OPEN}<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7m-14 0v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" /></svg>`;
@@ -590,6 +601,34 @@ const actionItems = computed<CommandItem[]>(() => {
       emit("close");
     },
     keywords: ["feature", "flag", "flags", "experiment", "toggle", "override"],
+  });
+
+  // Brevity: the menu's conversation-view toggle. The title names the action;
+  // the subtitle names the view it switches to, in the menu's own words.
+  items.push({
+    id: "toggle-brevity",
+    type: "action",
+    title: "Toggle Brevity",
+    subtitle: t(CONVERSATION_VIEW_LABELS[nextViewMode.value]),
+    shortcut: menuShortcutLabel("brevity"),
+    icon: ICON_BREVITY,
+    action: () => {
+      const next = nextViewMode.value;
+      toggleConversationViewMode();
+      announceA11y(`Brevity: ${t(CONVERSATION_VIEW_LABELS[next])}.`);
+      emit("close");
+    },
+    keywords: [
+      "brevity",
+      "brief",
+      "view",
+      "chat only",
+      "end of turn",
+      "all messages",
+      "toggle",
+      "filter",
+      "hide tool calls",
+    ],
   });
 
   const mdLabels: Record<

@@ -2,6 +2,7 @@
 // Conversations with the message_user tool keep a separate setting: their
 // choices are "all" and "brief" (the chat only), and they default to brief.
 import { computed, ref, type Ref } from "vue";
+import type { TranslationKeys } from "../../i18n/types";
 import {
   getConversationViewMode,
   getMessageUserViewMode,
@@ -11,25 +12,43 @@ import {
   type MessageUserViewMode,
 } from "../../services/settings";
 
+/** Each view's name, as the menu, the palette and announcements say it. */
+export const CONVERSATION_VIEW_LABELS: Record<ConversationViewMode, keyof TranslationKeys> = {
+  all: "seeAllMessages",
+  brief: "seeChatOnly",
+  "end-of-turn": "seeEndOfTurnMessagesOnly",
+};
+
 const mode = ref(getConversationViewMode());
 const messageUserMode = ref<MessageUserViewMode>(getMessageUserViewMode());
 
 /** messageUser: whether the open conversation has the message_user tool. */
 export function useConversationView(messageUser: Ref<boolean>) {
+  const conversationViewMode = computed<ConversationViewMode>(() =>
+    messageUser.value ? messageUserMode.value : mode.value,
+  );
+  // What the Brevity toggle switches to: this conversation's trimmed-down view
+  // when everything is showing, "all" otherwise.
+  const nextViewMode = computed<ConversationViewMode>(() =>
+    conversationViewMode.value !== "all" ? "all" : messageUser.value ? "brief" : "end-of-turn",
+  );
+  function setConversationViewMode(next: ConversationViewMode) {
+    if (messageUser.value) {
+      if (next === "end-of-turn") return;
+      persistMessageUser(next);
+      messageUserMode.value = next;
+    } else {
+      if (next === "brief") return;
+      persist(next);
+      mode.value = next;
+    }
+  }
   return {
-    conversationViewMode: computed<ConversationViewMode>(() =>
-      messageUser.value ? messageUserMode.value : mode.value,
-    ),
-    setConversationViewMode(next: ConversationViewMode) {
-      if (messageUser.value) {
-        if (next === "end-of-turn") return;
-        persistMessageUser(next);
-        messageUserMode.value = next;
-      } else {
-        if (next === "brief") return;
-        persist(next);
-        mode.value = next;
-      }
+    conversationViewMode,
+    nextViewMode,
+    setConversationViewMode,
+    toggleConversationViewMode() {
+      setConversationViewMode(nextViewMode.value);
     },
   };
 }

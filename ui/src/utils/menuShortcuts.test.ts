@@ -2,6 +2,7 @@ import {
   MENU_COMBOS,
   CHAT_INTERFACE_ACTIONS,
   menuShortcutLabel,
+  menuShortcutAriaKeys,
   comboMatches,
   matchChatInterfaceAction,
   platformIsMac,
@@ -32,6 +33,7 @@ const ids: MenuActionId[] = [
   "editAgentsMd",
   "editFile",
   "checkVersion",
+  "brevity",
   "recordAudio",
   "recordScreen",
 ];
@@ -60,6 +62,15 @@ assert(menuShortcutLabel("recordScreen", true) === "⌘⌥⇧M", "macOS screen r
 
 assert(menuShortcutLabel("recordAudio", false) === "Ctrl+Shift+M", "audio recording label");
 assert(menuShortcutLabel("recordScreen", false) === "Ctrl+Alt+Shift+M", "screen recording label");
+assert(menuShortcutLabel("brevity", false) === "Ctrl+Shift+Y", "brevity label");
+assert(menuShortcutLabel("brevity", true) === "⌘⇧Y", "macOS brevity label");
+assert(menuShortcutAriaKeys("brevity", false) === "Control+Shift+Y", "brevity aria-keyshortcuts");
+assert(menuShortcutAriaKeys("brevity", true) === "Meta+Shift+Y", "macOS brevity aria-keyshortcuts");
+assert(menuShortcutAriaKeys("terminal", true) === "Control+`", "terminal aria-keyshortcuts");
+assert(
+  menuShortcutAriaKeys("recordScreen", false) === "Control+Alt+Shift+M",
+  "screen recording aria-keyshortcuts",
+);
 
 // Helper to fabricate a keydown-like event.
 function ev(part: Partial<KeyboardEvent>): KeyboardEvent {
@@ -162,6 +173,26 @@ assert(
   "matches terminal",
 );
 assert(
+  matchChatInterfaceAction(ev({ code: "KeyY", ctrlKey: true, shiftKey: true }), false) ===
+    "brevity",
+  "matches brevity",
+);
+assert(
+  matchChatInterfaceAction(ev({ code: "KeyY", metaKey: true, shiftKey: true }), true) === "brevity",
+  "matches brevity with Command on macOS",
+);
+assert(
+  matchChatInterfaceAction(
+    ev({ code: "KeyY", ctrlKey: true, altKey: true, shiftKey: true }),
+    true,
+  ) === null,
+  "Control+Option is never brevity (VoiceOver's modifier)",
+);
+assert(
+  matchChatInterfaceAction(ev({ code: "KeyY", ctrlKey: true }), false) === null,
+  "brevity needs shift",
+);
+assert(
   matchChatInterfaceAction(ev({ code: "KeyK", ctrlKey: true }), false) === null,
   "palette is NOT ChatInterface-owned",
 );
@@ -181,7 +212,8 @@ assert(
 // CHAT_INTERFACE_ACTIONS excludes palette + editFile.
 assert(!CHAT_INTERFACE_ACTIONS.includes("commandPalette"), "list excludes commandPalette");
 assert(!CHAT_INTERFACE_ACTIONS.includes("editFile"), "list excludes editFile");
-assert(CHAT_INTERFACE_ACTIONS.length === 7, "seven ChatInterface-owned actions");
+assert(CHAT_INTERFACE_ACTIONS.includes("brevity"), "list includes brevity");
+assert(CHAT_INTERFACE_ACTIONS.length === 8, "eight ChatInterface-owned actions");
 
 if (failed > 0) {
   console.error(`\n${failed} assertion(s) failed, ${passed} passed`);
