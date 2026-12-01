@@ -1094,7 +1094,22 @@ func (s *Server) getOrCreateConversationManager(ctx context.Context, conversatio
 		}
 
 		recordMessage := func(ctx context.Context, message llm.Message, usage llm.Usage, otherUsage []llm.PurposedUsage) error {
-			return s.recordMessage(ctx, conversationID, message, usage, otherUsage)
+			var afterInsert func(context.Context, *generated.Queries) error
+			if role == roleSubagent && message.Role == llm.MessageRoleAssistant && message.EndOfTurn &&
+				message.ErrorType == llm.ErrorTypeNone && !message.ExcludedFromContext && messageText(message) != operationCancelledText {
+				busy, err := s.hasActiveDelegatedWork(ctx, conversationID)
+				if err != nil {
+					s.logger.Error("Failed to check delegated work", "conversationID", conversationID, "error", err)
+				} else if !busy {
+					afterInsert = func(ctx context.Context, q *generated.Queries) error {
+						if err := s.queueUnreportedTurnNudge(ctx, q, conversationID); err != nil {
+							s.logger.Error("Failed to queue subagent nudge", "conversationID", conversationID, "error", err)
+						}
+						return nil
+					}
+				}
+			}
+			return s.recordMessageWith(ctx, conversationID, message, usage, otherUsage, afterInsert)
 		}
 		recordTurnStart := func(ctx context.Context, message llm.Message, usage llm.Usage, otherUsage []llm.PurposedUsage) (*generated.Message, error) {
 			return s.recordTurnStartMessage(ctx, conversationID, message, usage, otherUsage)
@@ -1124,9 +1139,6 @@ func (s *Server) getOrCreateConversationManager(ctx context.Context, conversatio
 		manager.keepRecentTokens = s.keepRecentTokens()
 		switch role {
 		case roleSubagent:
-			manager.rewriteFinalReply = func(ctx context.Context, reply llm.Message) (llm.Message, bool) {
-				return s.reportUnreportedReply(ctx, manager, reply)
-			}
 		case roleBtwReader:
 			manager.decorateService = func(service llm.Service) (llm.Service, error) {
 				return newBtwService(context.Background(), s.logger, s.db, btwIdentity.ParentConversationID, btwIdentity.ParentPointer, btwReaderParentHistoryLimit, service)
@@ -1259,11 +1271,17 @@ func (s *Server) buildCreateMessageParams(conversationID string, message llm.Mes
 	return params, nil
 }
 
+// recordMessage records a new message to the database and also notifies subscribers
 func (s *Server) recordMessage(ctx context.Context, conversationID string, message llm.Message, usage llm.Usage, otherUsage []llm.PurposedUsage, userData ...interface{}) error {
+	return s.recordMessageWith(ctx, conversationID, message, usage, otherUsage, nil, userData...)
+}
+
+func (s *Server) recordMessageWith(ctx context.Context, conversationID string, message llm.Message, usage llm.Usage, otherUsage []llm.PurposedUsage, afterInsert func(context.Context, *generated.Queries) error, userData ...interface{}) error {
 	params, err := s.buildCreateMessageParams(conversationID, message, usage, otherUsage, userData...)
 	if err != nil {
 		return err
 	}
+	params.AfterInsert = afterInsert
 	_, err = s.insertMessages(ctx, conversationID, []db.CreateMessageParams{params})
 	if err != nil {
 		return err
@@ -1872,7 +1890,7 @@ func (s *Server) StartWithListeners(tcpListener net.Listener, socketPath string)
 	// records durable interruption bits and clears them, while an
 	// upgrade-with-restart hands back the conversations that were mid-turn so we
 	// can resume them once the server is up.
-	resumeTurns, err := s.db.ConsumeResumeAfterUpgrade(context.Background())
+	resumeTurns, err := s.db.ConsumeResumeAfterUpgrade(context.Background(), s.recoverInterruptedSubagents)
 	if db.IsDiskFull(err) {
 		// Serve anyway, or the user only sees the proxy's bare 502 instead of
 		// the full disk. The next start retries; until then, conversations

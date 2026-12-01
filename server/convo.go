@@ -185,9 +185,6 @@ type ConversationManager struct {
 	// onTurnStartRejected restarts queue draining after a failed turn-start
 	// write rolls the manager back to idle.
 	onTurnStartRejected func()
-	// rewriteFinalReply, if set, may turn a turn-ending reply into tool calls;
-	// see loop.Config.RewriteFinalReply.
-	rewriteFinalReply func(context.Context, llm.Message) (llm.Message, bool)
 	// recordDrainedQueued records a queued item's messages and removes the item
 	// from the queue in one transaction.
 	recordDrainedQueued func(ctx context.Context, qm db.QueuedMessage, messages []llm.Message) (int64, error)
@@ -1507,7 +1504,7 @@ func (cm *ConversationManager) takeInjectable(ctx context.Context, generation ui
 		cm.logger.Error("Failed to read queued messages for injection", "error", err)
 		queued = nil
 	}
-	queued, err = cm.filterBackgroundCheckIns(ctx, queued)
+	queued, err = cm.filterAutomaticWakeups(ctx, queued)
 	if err != nil {
 		return inj, err
 	}
@@ -1707,9 +1704,9 @@ func (cm *ConversationManager) drainPendingMessagesOwned() {
 			cm.logger.Error("Failed to read queued messages", "error", err)
 			return
 		}
-		queued, err = cm.filterBackgroundCheckIns(ctx, queued)
+		queued, err = cm.filterAutomaticWakeups(ctx, queued)
 		if err != nil {
-			cm.logger.Error("Failed to filter background check-ins", "error", err)
+			cm.logger.Error("Failed to filter automatic wakeups", "error", err)
 			return
 		}
 		// A transcription that is not ready yet blocks everything behind it,
@@ -2430,10 +2427,6 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 	if role == roleSubagent || role == roleWorker {
 		promptCacheKey = subagentPromptCacheKey(system, modelID)
 	}
-	var rewriteFinalReply func(context.Context, llm.Message) (llm.Message, bool)
-	if slices.ContainsFunc(toolSet.Tools(), func(t *llm.Tool) bool { return t.Name == messageParentTool.Name }) {
-		rewriteFinalReply = cm.rewriteFinalReply
-	}
 	loopInstance := loop.NewLoop(loop.Config{
 		LLM:            service,
 		ModelID:        modelID,
@@ -2464,7 +2457,6 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 		InjectMessages: func(ctx context.Context) (loop.Injection, error) {
 			return cm.takeInjectable(ctx, generation, nudger)
 		},
-		RewriteFinalReply: rewriteFinalReply,
 	})
 
 	cm.mu.Lock()
@@ -2661,6 +2653,9 @@ func (cm *ConversationManager) SendQueuedNow(ctx context.Context, queuedID strin
 	return nil
 }
 
+// operationCancelledText ends a turn the user cancelled.
+const operationCancelledText = "[Operation cancelled]"
+
 // cancelConversation cancels the active loop and synchronously ends its turn.
 // When clearQueued is false, queued_messages survive the interruption so the
 // caller (SendQueuedNow, ApplySettings, StartNewGeneration) can feed them
@@ -2759,7 +2754,7 @@ func (cm *ConversationManager) cancelConversation(ctx context.Context, clearQueu
 
 	endTurnMessage := llm.Message{
 		Role:      llm.MessageRoleAssistant,
-		Content:   []llm.Content{{Type: llm.ContentTypeText, Text: "[Operation cancelled]"}},
+		Content:   []llm.Content{{Type: llm.ContentTypeText, Text: operationCancelledText}},
 		EndOfTurn: true,
 	}
 	if err := cm.recordMessage(persistCtx, endTurnMessage, llm.Usage{}, nil); err != nil {

@@ -1446,9 +1446,11 @@ func upgradeResumable(conversation generated.Conversation) bool {
 //
 // The interrupted/working updates share this transaction, so a crash can
 // neither lose the interruption nor expose an interrupted conversation as
-// still working. The upgrade flag delete is likewise one-shot: once it commits,
+// still working. On ordinary restarts recoverSubagents can enqueue parent
+// notices in that same transaction, after all stale flags are cleared.
+// The upgrade flag delete is likewise one-shot: once it commits,
 // a crash mid-resume leaves the next boot on the ordinary interruption path.
-func (db *DB) ConsumeResumeAfterUpgrade(ctx context.Context) ([]UpgradeResume, error) {
+func (db *DB) ConsumeResumeAfterUpgrade(ctx context.Context, recoverSubagents func(context.Context, *generated.Queries, []string) error) ([]UpgradeResume, error) {
 	var resumes []UpgradeResume
 	err := db.pool.Tx(ctx, func(ctx context.Context, tx *Tx) error {
 		q := generated.New(tx.Conn())
@@ -1515,6 +1517,7 @@ func (db *DB) ConsumeResumeAfterUpgrade(ctx context.Context) ([]UpgradeResume, e
 			return nil
 		}
 
+		var interruptedSubagents []string
 		for _, conversationID := range workingIDs {
 			conversation, err := q.GetConversation(ctx, conversationID)
 			if err != nil {
@@ -1524,6 +1527,9 @@ func (db *DB) ConsumeResumeAfterUpgrade(ctx context.Context) ([]UpgradeResume, e
 			// interrupted in the BTW UI. Their parent owns their lifecycle.
 			// Clear a hidden upgrade-resume claim a crashed process left.
 			if conversation.ParentConversationID != nil {
+				if upgradeResumable(conversation) {
+					interruptedSubagents = append(interruptedSubagents, conversationID)
+				}
 				if err := q.SetConversationTurnInterrupted(ctx, generated.SetConversationTurnInterruptedParams{
 					TurnInterrupted: false,
 					ConversationID:  conversationID,
@@ -1551,7 +1557,13 @@ func (db *DB) ConsumeResumeAfterUpgrade(ctx context.Context) ([]UpgradeResume, e
 				return err
 			}
 		}
-		return q.ResetAllAgentWorking(ctx)
+		if err := q.ResetAllAgentWorking(ctx); err != nil {
+			return err
+		}
+		if recoverSubagents != nil && len(interruptedSubagents) != 0 {
+			return recoverSubagents(ctx, q, interruptedSubagents)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -1638,6 +1650,8 @@ const (
 
 // CreateMessageParams contains parameters for creating a message
 type CreateMessageParams struct {
+	// AfterInsert can persist related state in the same transaction.
+	AfterInsert    func(context.Context, *generated.Queries) error
 	ConversationID string
 	Type           MessageType
 	LLMData        interface{} // Will be JSON marshalled
@@ -1845,6 +1859,9 @@ func insertMessageTx(ctx context.Context, q *generated.Queries, params CreateMes
 		if err := q.UpdateConversationTimestamp(ctx, params.ConversationID); err != nil {
 			return generated.Message{}, err
 		}
+	}
+	if params.AfterInsert != nil {
+		return message, params.AfterInsert(ctx, q)
 	}
 	return message, nil
 }
