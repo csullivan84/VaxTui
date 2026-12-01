@@ -114,7 +114,7 @@ func TestTranscriptionParentMessageMarksDictation(t *testing.T) {
 		want    string
 	}{
 		{"look at this", nil, "look at this\n\nSpoken words.\n\n(dictated)"},
-		{"", []string{"Screen recording: [x]", screenRecordingGuidance}, "Spoken words.\n\nScreen recording: [x]\n\n" + screenRecordingGuidance},
+		{"", []string{"Screen recording: [x]"}, "Spoken words.\n\nScreen recording: [x]"},
 	}
 	for _, tt := range tests {
 		got := transcriptionParentMessage(tt.context, "Spoken words.", tt.details...).Content[0].Text

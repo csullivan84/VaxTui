@@ -43,7 +43,12 @@ func TestSubagentUsageWithMigratedSchemaAndUnrelatedMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 1 || rows[0].LlmCalls != 2 || rows[0].InputTokens != 20 || rows[0].OutputTokens != 4 {
-		t.Fatalf("descendant totals include wrong rows: %#v", rows)
+	if len(rows) != 2 {
+		t.Fatalf("got %d descendant calls, want 2: %#v", len(rows), rows)
+	}
+	for _, r := range rows {
+		if r.InputTokens != 10 || r.OutputTokens != 2 {
+			t.Fatalf("descendant call has wrong usage: %#v", r)
+		}
 	}
 }
