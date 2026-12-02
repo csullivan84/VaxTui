@@ -299,8 +299,9 @@ func TestSubagentReplyAfterFinalReportStaysPut(t *testing.T) {
 	}
 }
 
-// Failed model turns stay put; the nudge is for normal turn endings.
-func TestSubagentErrorStaysPut(t *testing.T) {
+// A failed turn (request error, truncation, refusal) reaches the waiting
+// parent as an error report; it is not retried or nudged.
+func TestSubagentErrorReachesParent(t *testing.T) {
 	for _, tc := range []struct {
 		prompt    string
 		errorType llm.ErrorType
@@ -329,8 +330,13 @@ func TestSubagentErrorStaysPut(t *testing.T) {
 			if errorRow.ErrorType != tc.errorType {
 				t.Fatalf("child error row = %+v, want %s", errorRow, tc.errorType)
 			}
-			if text := messageText(errorRow); !strings.Contains(text, tc.want) {
-				t.Fatalf("child error %q does not say %q", text, tc.want)
+			report := "Ended with an error: " + strings.TrimSpace(messageText(errorRow))
+			if !strings.Contains(report, tc.want) {
+				t.Fatalf("report %q does not say %q", report, tc.want)
+			}
+			releaseAndWaitIdle(t, server, parent.ConversationID, held.waitCall(t, subagentMessage(child, report)))
+			if got := subagentTexts(t, database, parent.ConversationID); !slices.Equal(got, []string{report}) {
+				t.Fatalf("parent heard %q, want only the error", got)
 			}
 			if queue, err := database.GetQueuedMessages(ctx, child.ConversationID); err != nil || len(queue) != 0 {
 				t.Fatalf("failed turn queued a retry: %v, %v", queue, err)

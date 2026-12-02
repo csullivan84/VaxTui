@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"shelley.exe.dev/claudetool"
 	"shelley.exe.dev/db"
@@ -240,6 +241,56 @@ func (s *Server) queueUnreportedTurnNudge(ctx context.Context, q *generated.Quer
 	return queueSubagentNotice(ctx, q, target, interruptedSubagentUserData{
 		ChildID: id, Nudge: true, Text: nudgeSubagentText,
 	})
+}
+
+// reportFailedTurn tells the parent when a delegated subagent's turn ends in
+// an error (a failed request, truncation or refusal) while the parent still
+// waits for its report and nothing queued or running will wake the subagent
+// again. The parent delegated and ended its turn, so otherwise it never hears.
+func (s *Server) reportFailedTurn(ctx context.Context, id string, reply llm.Message) {
+	text := strings.TrimSpace(messageText(reply))
+	if text == "" || text == operationCancelledText {
+		return
+	}
+	busy, err := s.hasActiveDelegatedWork(ctx, id)
+	if err != nil || busy {
+		if err != nil {
+			s.logger.Error("Failed to check delegated work", "conversationID", id, "error", err)
+		}
+		return
+	}
+	var child *generated.Conversation
+	err = s.db.Queries(ctx, func(q *generated.Queries) error {
+		conv, err := q.GetConversation(ctx, id)
+		if err != nil || !isDelegatedSubagent(conv) {
+			return err
+		}
+		if allowed, err := s.subagentWakeAllowed(ctx, q, conv); err != nil || !allowed {
+			return err
+		}
+		if pending, err := db.ParseQueuedMessagesStrict(conv.QueuedMessages); err != nil || len(pending) != 0 {
+			return err
+		}
+		if jobs, err := q.CountUnfinishedBackgroundJobs(ctx, id); err != nil || jobs != 0 {
+			return err
+		}
+		msgs, err := q.ListMessages(ctx, id)
+		if err != nil || !owesReport(msgs) {
+			return err
+		}
+		child = &conv
+		return nil
+	})
+	if err != nil {
+		s.logger.Error("Failed to check a failed subagent turn", "conversationID", id, "error", err)
+		return
+	}
+	if child == nil {
+		return
+	}
+	if err := s.messageParent(ctx, *child, "Ended with an error: "+text); err != nil {
+		s.logger.Error("Failed to report a failed subagent turn", "conversationID", id, "error", err)
+	}
 }
 
 // fromParent reports whether a user row is the parent's: a delegated prompt

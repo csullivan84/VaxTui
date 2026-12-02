@@ -1133,7 +1133,13 @@ func (s *Server) getOrCreateConversationManager(ctx context.Context, conversatio
 					}
 				}
 			}
-			return s.recordMessageWith(ctx, conversationID, message, usage, otherUsage, afterInsert)
+			if err := s.recordMessageWith(ctx, conversationID, message, usage, otherUsage, afterInsert); err != nil {
+				return err
+			}
+			if role == roleSubagent && message.EndOfTurn && message.ErrorType != llm.ErrorTypeNone {
+				s.reportFailedTurn(context.WithoutCancel(ctx), conversationID, message)
+			}
+			return nil
 		}
 		recordTurnStart := func(ctx context.Context, message llm.Message, usage llm.Usage, otherUsage []llm.PurposedUsage) (*generated.Message, error) {
 			return s.recordTurnStartMessage(ctx, conversationID, message, usage, otherUsage)
