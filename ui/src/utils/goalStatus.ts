@@ -56,6 +56,12 @@ function goalStatusLabel(goal: Goal): string {
 export function goalAnnouncement(prev: Goal | null, next: Goal | null): string | null {
   if (!prev || !next) return null;
   const sameGoal = prev.generation === next.generation;
+  // /goal resume keeps the objective and starts a new generation; /goal
+  // <objective> starts a new goal.
+  if (next.status === "active" && prev.status === "paused") {
+    return prev.objective === next.objective ? "Goal resumed." : "Goal set.";
+  }
+  if (next.status === "active" && !sameGoal) return "Goal set.";
   if (prev.status === next.status) {
     if (sameGoal && next.status === "active" && !prev.waiting && next.waiting) {
       return `Goal waiting on ${next.waiting}.`;
@@ -64,7 +70,7 @@ export function goalAnnouncement(prev: Goal | null, next: Goal | null): string |
   }
   if (next.status === "done") return "Goal accepted: the reviewer confirmed it is met.";
   if (next.status === "paused") return `Goal paused: ${next.reason}.`;
-  if (prev.status === "active" && next.status === "off") return "Goal stopped.";
+  if (next.status === "off") return "Goal stopped.";
   if (prev.status === "active" && next.status === "checking") {
     return next.verify
       ? "Checking the work: the verify command, then a reviewer."
@@ -73,6 +79,5 @@ export function goalAnnouncement(prev: Goal | null, next: Goal | null): string |
   if (sameGoal && prev.status === "checking" && next.status === "active") {
     return "Goal not accepted yet. The agent keeps working.";
   }
-  if (sameGoal && prev.status === "paused" && next.status === "active") return "Goal resumed.";
   return null;
 }

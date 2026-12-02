@@ -60,14 +60,34 @@ assert.equal(
   "Checking the work: a reviewer.",
 );
 assert.equal(goalAnnouncement(goal({}), goal({ status: "off" })), "Goal stopped.");
+// Stopping a paused goal, or one being checked, is spoken too.
+assert.equal(
+  goalAnnouncement(goal({ status: "paused", reason: "x" }), goal({ status: "off", generation: 2 })),
+  "Goal stopped.",
+);
+assert.equal(
+  goalAnnouncement(goal({ status: "checking" }), goal({ status: "off", generation: 2 })),
+  "Goal stopped.",
+);
 assert.equal(
   goalAnnouncement(goal({ status: "paused", reason: "x" }), goal({ turns: 3 })),
   "Goal resumed.",
 );
+// /goal resume starts a new generation of the same objective.
 assert.equal(
   goalAnnouncement(goal({ status: "paused", reason: "x" }), goal({ generation: 2 })),
-  null,
+  "Goal resumed.",
 );
+// A new objective is a new goal, whatever came before.
+assert.equal(
+  goalAnnouncement(
+    goal({ status: "paused", reason: "x" }),
+    goal({ objective: "ship it", generation: 2 }),
+  ),
+  "Goal set.",
+);
+assert.equal(goalAnnouncement(goal({ status: "done" }), goal({ generation: 2 })), "Goal set.");
+assert.equal(goalAnnouncement(goal({ status: "off" }), goal({ generation: 2 })), "Goal set.");
 assert.equal(goalAnnouncement(null, goal({ status: "paused", reason: "x" })), null);
 // A wait that starts is announced once, for the same goal.
 assert.equal(
@@ -78,8 +98,11 @@ assert.equal(
   goalAnnouncement(goal({ waiting: "subagent a" }), goal({ waiting: "subagent b" })),
   null,
 );
-assert.equal(goalAnnouncement(goal({}), goal({ generation: 2, waiting: "subagent a" })), null);
+assert.equal(
+  goalAnnouncement(goal({}), goal({ generation: 2, waiting: "subagent a" })),
+  "Goal set.",
+);
 // A new goal replacing a checking one is not a rejection.
-assert.equal(goalAnnouncement(goal({ status: "checking" }), goal({ generation: 2 })), null);
+assert.equal(goalAnnouncement(goal({ status: "checking" }), goal({ generation: 2 })), "Goal set.");
 
 console.log("goalStatus tests passed");
