@@ -293,6 +293,7 @@
               <QueuedGhostMessage
                 v-else
                 :queued="qm"
+                :data-queued-id="qm.id"
                 :on-send-now="
                   conversationId && qm.id === queuedGhosts[0]?.id && !isDistilling
                     ? sendQueuedMessageNow
@@ -3197,11 +3198,24 @@ async function queueMessageTo(
 
 const sendingQueuedNow = ref<string | null>(null);
 
+// A queue action removes the message whose clock had focus, so focus would fall
+// to the page. Move it to the next queued message that stays, else to the
+// message box.
+async function focusAfterQueueAction(removedIds: string[]) {
+  await nextTick();
+  const stays = Array.from(document.querySelectorAll<HTMLElement>("[data-queued-id]")).find(
+    (el) => !removedIds.includes(el.dataset.queuedId ?? ""),
+  );
+  const target = stays?.querySelector<HTMLElement>(".queued-clock");
+  (target ?? document.getElementById("shelley-message-input"))?.focus();
+}
+
 async function sendQueuedMessageNow(queuedId: string) {
   if (!props.conversationId || sendingQueuedNow.value) return;
   sendingQueuedNow.value = queuedId;
   try {
     await api.sendQueuedMessageNow(props.conversationId, queuedId);
+    await focusAfterQueueAction([queuedId]);
   } catch (err) {
     console.error("Failed to send queued message now:", err);
     error.value = err instanceof Error ? err.message : "Failed to send queued message now";
@@ -3212,11 +3226,14 @@ async function sendQueuedMessageNow(queuedId: string) {
 
 async function cancelQueuedMessages() {
   if (!props.conversationId) return;
+  const removedIds = queuedGhosts.value.map(({ id }) => id);
   try {
     await api.cancelQueuedMessages(props.conversationId);
     announceA11y("Queued messages cancelled.");
+    await focusAfterQueueAction(removedIds);
   } catch (err) {
     console.error("Failed to cancel queued messages:", err);
+    error.value = err instanceof Error ? err.message : "Failed to cancel queued messages";
   }
 }
 
@@ -3228,8 +3245,12 @@ async function cancelQueuedMessage(queuedId: string) {
     await api.cancelQueuedMessage(props.conversationId, queuedId);
     announceA11y("Queued message cancelled.");
     if (!draftText && text) seedComposer(text);
+    // The cancelled text is back in the message box.
+    await nextTick();
+    document.getElementById("shelley-message-input")?.focus();
   } catch (err) {
     console.error("Failed to cancel queued message:", err);
+    error.value = err instanceof Error ? err.message : "Failed to cancel queued message";
   }
 }
 

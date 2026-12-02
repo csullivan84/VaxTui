@@ -41,6 +41,7 @@
         class="queued-clock"
         :data-testid="queued.inject ? 'injected-badge' : 'queued-badge'"
         :aria-label="`Queued: ${status}`"
+        :title="`Queued: ${status}`"
         :aria-expanded="menuOpen"
         :aria-controls="menuOpen ? menuId : undefined"
         @click="menuOpen = !menuOpen"
