@@ -445,6 +445,7 @@ func writeGitTourNotFound(w http.ResponseWriter) {
 type nameStatusEntry struct {
 	code string
 	path string
+	from string // a rename's or copy's source path
 }
 
 // parseNameStatusZ parses the NUL-separated output of
@@ -474,9 +475,9 @@ func parseNameStatusZ(s string) []nameStatusEntry {
 			if i+1 >= len(tokens) {
 				break
 			}
-			dst := tokens[i+1]
+			src, dst := tokens[i], tokens[i+1]
 			i += 2
-			entries = append(entries, nameStatusEntry{code: code, path: dst})
+			entries = append(entries, nameStatusEntry{code: code, path: dst, from: src})
 			continue
 		}
 		path := tokens[i]
@@ -715,16 +716,6 @@ func (s *Server) handleGitFileDiff(w http.ResponseWriter, r *http.Request) {
 		baseRef = parentRef(gitRoot, diffID)
 	}
 
-	var oldContent string
-	if baseRef == emptyTreeHash {
-		oldContent = ""
-	} else {
-		oldCmd := exec.Command("git", "show", baseRef+":"+oldPath)
-		oldCmd.Dir = gitRoot
-		oldOutput, _ := oldCmd.Output()
-		oldContent = string(oldOutput)
-	}
-
 	// Right side: working tree by default; if `to` is set, show that ref instead.
 	//   ""/"working": working tree (allows in-place edits)
 	//   "self":      the selected commit
@@ -744,6 +735,35 @@ func (s *Server) handleGitFileDiff(w http.ResponseWriter, r *http.Request) {
 			}
 			headRef = toRef
 		}
+	}
+
+	var oldContent string
+	if baseRef != emptyTreeHash {
+		oldCmd := exec.Command("git", "show", baseRef+":"+oldPath)
+		oldCmd.Dir = gitRoot
+		oldOutput, err := oldCmd.Output()
+		if err != nil && oldPath == filePath {
+			// A file the diff renamed has its left side under the old path.
+			args := []string{"diff", "--name-status", "-z", baseRef}
+			if headRef != "" {
+				args = append(args, headRef)
+			}
+			statusCmd := exec.Command("git", args...)
+			statusCmd.Dir = gitRoot
+			status, statusErr := statusCmd.Output()
+			if statusErr != nil {
+				http.Error(w, "failed to get diff files", http.StatusInternalServerError)
+				return
+			}
+			for _, e := range parseNameStatusZ(string(status)) {
+				if e.path == filePath && e.from != "" {
+					oldCmd = exec.Command("git", "show", baseRef+":"+e.from)
+					oldCmd.Dir = gitRoot
+					oldOutput, _ = oldCmd.Output()
+				}
+			}
+		}
+		oldContent = string(oldOutput)
 	}
 
 	var newContent string
