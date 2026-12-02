@@ -271,6 +271,16 @@ func (e *colorSchemeEnv) wantMatches(t *testing.T, query string, want bool) {
 	}
 }
 
+// needLightDefault skips a test that expects the browser's own color scheme
+// to be light. Headless Chrome follows the system appearance, so on a Mac in
+// dark mode it is dark.
+func (e *colorSchemeEnv) needLightDefault(t *testing.T) {
+	t.Helper()
+	if e.eval(t, `matchMedia("(prefers-color-scheme: dark)").matches`) == "true" {
+		t.Skip("the browser's own color scheme is dark (the system is in dark mode); this test needs a light default")
+	}
+}
+
 // fail runs a tool call that must fail with an error containing want.
 func (e *colorSchemeEnv) fail(t *testing.T, input, want string) {
 	t.Helper()
@@ -322,6 +332,7 @@ func (e *colorSchemeEnv) screenshot(t *testing.T, scheme string, body, square [3
 // Not parallel: shares browser process via NewBrowseTools.
 func TestEmulateColorScheme(t *testing.T) {
 	e := newColorSchemeEnv(t)
+	e.needLightDefault(t)
 	// Same server, different origin: emulation must survive cross-origin navigation.
 	otherOrigin := strings.Replace(e.url, "127.0.0.1", "localhost", 1)
 	dark := "(prefers-color-scheme: dark)"
@@ -432,6 +443,7 @@ func TestEmulateColorSchemeUnsent(t *testing.T) {
 // and one whose change listener never returns.
 func TestEmulateColorSchemeStuckPage(t *testing.T) {
 	e := newColorSchemeEnv(t)
+	e.needLightDefault(t)
 	e.run(t, fmt.Sprintf(`{"action":"navigate","url":%q}`, e.url+"?fade=5000"))
 	e.fail(t, `{"action":"emulate_color_scheme","color_scheme":"dark","timeout":"300ms"}`, "color_scheme is now dark, but the page did not show it in time")
 	e.run(t, fmt.Sprintf(`{"action":"navigate","url":%q,"timeout":"1s"}`, e.url))
@@ -449,6 +461,7 @@ func TestEmulateColorSchemeStuckPage(t *testing.T) {
 // change the scheme it reports.
 func TestEmulateColorSchemeHostilePage(t *testing.T) {
 	e := newColorSchemeEnv(t)
+	e.needLightDefault(t)
 	e.run(t, fmt.Sprintf(`{"action":"navigate","url":%q}`, e.url+"?hostile"))
 	if out := e.run(t, `{"action":"emulate_color_scheme","color_scheme":"dark"}`); !strings.Contains(out, "prefers-color-scheme: dark") {
 		t.Errorf("emulate_color_scheme dark output %q does not report dark", out)
