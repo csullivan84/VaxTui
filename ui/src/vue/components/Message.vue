@@ -328,6 +328,7 @@ import { perfCount } from "../../utils/perf";
 import {
   messageSource,
   mcpNoticeSource,
+  subagentRestartLabel,
   subagentRestartSource,
 } from "../../utils/messageSource";
 import ConversationMessageCard from "./ConversationMessageCard.vue";
@@ -709,7 +710,8 @@ const messageClasses = computed(() => {
 const messageLandmarkLabel = computed(() => {
   if (jobNotice.value) return "Background job notice";
   if (conversationSender.value) return "Conversation message";
-  if (interruptedChild.value) return "Shelley notice";
+  if (interruptedChild.value) return subagentRestartLabel(interruptedChild.value);
+  if (mcpNotice.value) return "MCP server notice";
   if (isUser.value && !isDistilledUser.value) return "User message";
   if (isTool.value) return "Tool message";
   return "Assistant message";

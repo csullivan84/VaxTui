@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { messageSource, parseLegacyBackgroundJobNotice } from "./messageSource";
+import {
+  messageSource,
+  parseLegacyBackgroundJobNotice,
+  subagentRestartLabel,
+} from "./messageSource";
 
 for (const relationship of ["subagent", "parent"] as const) {
   const data = {
@@ -169,3 +173,16 @@ assert.equal(
   tail,
 );
 assert.equal(parseLegacyBackgroundJobNotice("unrecognized notice\nfoo", "1a2b3c4d"), null);
+
+assert.equal(
+  subagentRestartLabel({ resuming: true, nudge: false }),
+  "Shelley notice: subagent resumed after a restart",
+);
+assert.equal(
+  subagentRestartLabel({ resuming: false, nudge: true }),
+  "Shelley notice: report reminder",
+);
+assert.equal(
+  subagentRestartLabel({ resuming: false, nudge: false }),
+  "Shelley notice: subagent stopped by a restart",
+);

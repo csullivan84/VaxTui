@@ -102,7 +102,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { type QueuedMessage, queuedMessageText } from "../../types";
-import { messageSource, subagentRestartSource } from "../../utils/messageSource";
+import {
+  messageSource,
+  subagentRestartLabel,
+  subagentRestartSource,
+} from "../../utils/messageSource";
 import BackgroundJobNoticeCard from "./BackgroundJobNoticeCard.vue";
 import SubagentRestartNotice from "./SubagentRestartNotice.vue";
 import ConversationMessageAuthor from "./ConversationMessageAuthor.vue";
@@ -148,7 +152,7 @@ const landmarkLabel = computed(
       jobNotice.value
         ? "Queued background job notice"
         : interruptedChild.value
-          ? "Queued Shelley notice"
+          ? `Queued ${subagentRestartLabel(interruptedChild.value)}`
           : source.value
             ? "Queued conversation message"
             : "Queued user message"

@@ -95,6 +95,14 @@ export function subagentRestartSource(userData: unknown) {
     : null;
 }
 
+// subagentRestartLabel names a Shelley notice about a subagent for screen
+// readers: its landmark and heading say which notice it is.
+export function subagentRestartLabel(source: { resuming: boolean; nudge: boolean }): string {
+  if (source.resuming) return "Shelley notice: subagent resumed after a restart";
+  if (source.nudge) return "Shelley notice: report reminder";
+  return "Shelley notice: subagent stopped by a restart";
+}
+
 // mcpNoticeSource identifies a notice that the registered MCP servers changed
 // while the agent was working. It is separate from messageSource so the
 // MessageSource union (and its consumers) stay unchanged.

@@ -1,8 +1,11 @@
 <template>
   <div class="restart-notice" data-testid="subagent-restart-notice">
-    <strong>Shelley notice</strong>
+    <!-- The landmark and heading around the card name it for screen readers. -->
+    <strong aria-hidden="true">Shelley notice</strong>
     <div v-if="resuming">Shelley restarted during this turn. Continuing from saved results.</div>
-    <div v-else-if="nudge">You still owe your parent a final report. Continue the delegated task.</div>
+    <div v-else-if="nudge">
+      You still owe your parent a final report. Continue the delegated task.
+    </div>
     <div v-else>
       {{ "Shelley restarted before " }}
       <ConversationSourceLink
