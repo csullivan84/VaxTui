@@ -465,6 +465,34 @@ export function isOutputLimitNote(message: Message): boolean {
   }
 }
 
+// A goal notice (see server/goal.go): Shelley's message to the agent about the
+// conversation's /goal. kind is start, continue, rejected, resume or off; text
+// is the line the user sees; sent is what the agent read. null if the message
+// isn't one.
+export interface GoalNotice {
+  kind: string;
+  text: string;
+  sent: string;
+}
+
+export function goalNotice(message: Message): GoalNotice | null {
+  if (!message.user_data || !message.llm_data) return null;
+  try {
+    const userData =
+      typeof message.user_data === "string" ? JSON.parse(message.user_data) : message.user_data;
+    if (!userData?.goal_notice) return null;
+    const llmData =
+      typeof message.llm_data === "string" ? JSON.parse(message.llm_data) : message.llm_data;
+    return {
+      kind: String(userData.goal_notice),
+      text: String(userData.text ?? ""),
+      sent: llmData?.Content?.[0]?.Text ?? "",
+    };
+  } catch {
+    return null;
+  }
+}
+
 // Helper to check if a message was copied verbatim into the current generation
 // by a compaction (distill_method=compact). The UI collapses these behind a
 // single "messages carried forward" band so the re-played tail isn't

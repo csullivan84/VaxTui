@@ -21,6 +21,9 @@
   <!-- The note sent after a reply hit the output limit; same treatment. -->
   <OutputLimitNoteMessage v-else-if="isOutputLimit" />
 
+  <!-- A notice about the conversation's /goal; same treatment. -->
+  <GoalNoticeMessage v-else-if="goalNoticeData" :notice="goalNoticeData" />
+
   <!-- system: render nothing. -->
   <template v-else-if="message.type === 'system'" />
 
@@ -292,6 +295,7 @@ import {
   cwdChange,
   contextNudge,
   isOutputLimitNote,
+  goalNotice,
   isDistillStatusMessage,
 } from "../../types";
 import { type MarkdownMode } from "../../services/settings";
@@ -311,6 +315,7 @@ import DistillStatusMessage from "./DistillStatusMessage.vue";
 import CwdChangeMessage from "./CwdChangeMessage.vue";
 import ContextNudgeMessage from "./ContextNudgeMessage.vue";
 import OutputLimitNoteMessage from "./OutputLimitNoteMessage.vue";
+import GoalNoticeMessage from "./GoalNoticeMessage.vue";
 import ErrorRetryButton from "./ErrorRetryButton.vue";
 import RefusalContinueButton from "./RefusalContinueButton.vue";
 import { RefusalContinueKey } from "./refusalContinue";
@@ -372,6 +377,7 @@ const isDistill = computed(() => isDistillStatusMessage(props.message));
 const isCwdChange = computed(() => cwdChange(props.message) !== null);
 const isContextNudge = computed(() => contextNudge(props.message) !== null);
 const isOutputLimit = computed(() => isOutputLimitNote(props.message));
+const goalNoticeData = computed(() => goalNotice(props.message));
 
 // ---- Action bar state (show on hover or tap) ----
 // One action bar per content entity, keyed by entity key ("main" for the

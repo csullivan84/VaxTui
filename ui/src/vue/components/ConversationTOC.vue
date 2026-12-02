@@ -154,6 +154,7 @@ import Popover from "primevue/popover";
 import {
   contextNudge,
   isOutputLimitNote,
+  goalNotice,
   isCompactionCarried,
   type Message,
   type LLMContent,
@@ -413,6 +414,8 @@ function buildEntries(
       continue;
     }
     if (contextNudge(m) || isOutputLimitNote(m)) continue;
+    const goal = goalNotice(m);
+    if (goal?.kind === "continue") continue;
 
     const llm = llmData(m);
     const content = (llm?.Content || []) as LLMContent[];
@@ -427,7 +430,7 @@ function buildEntries(
         id: fragmentForMessage(m.message_id),
         kind: "user",
         category: messageTOCCategory(m),
-        label: backgroundJobLabel(m, content) ?? text,
+        label: goal?.text || (backgroundJobLabel(m, content) ?? text),
         messageId: m.message_id,
         sourceMessageId: m.message_id,
         thumbnails: messageThumbnails,

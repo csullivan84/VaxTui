@@ -154,6 +154,7 @@ import KeywordSearchTool from "./tools/KeywordSearchTool.vue";
 import ChangeDirTool from "./tools/ChangeDirTool.vue";
 import CompactInPlaceTool from "./tools/CompactInPlaceTool.vue";
 import MessageParentTool from "./tools/MessageParentTool.vue";
+import GoalDoneTool from "./tools/GoalDoneTool.vue";
 import MessageUserTool from "./tools/MessageUserTool.vue";
 import SubagentTool from "./tools/SubagentTool.vue";
 import LLMOneShotTool from "./tools/LLMOneShotTool.vue";
@@ -219,6 +220,7 @@ const TOOL_COMPONENTS: Record<string, any> = {
   compact_in_place: CompactInPlaceTool,
   subagent: SubagentTool,
   message_parent: MessageParentTool,
+  goal_done: GoalDoneTool,
   message_user: MessageUserTool,
   output_iframe: OutputIframeTool,
   llm_one_shot: LLMOneShotTool,

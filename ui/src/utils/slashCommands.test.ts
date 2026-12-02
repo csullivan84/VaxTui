@@ -16,6 +16,11 @@ assert(
 );
 assert(!commands(true).includes(SLASH_COMMANDS.BTW.command), "child conversations omit /btw");
 assert(!commands(true).includes(SLASH_COMMANDS.TOUR.command), "child conversations omit /tour");
+assert(
+  commands(false).includes(SLASH_COMMANDS.GOAL.command),
+  "top-level conversations offer /goal",
+);
+assert(!commands(true).includes(SLASH_COMMANDS.GOAL.command), "child conversations omit /goal");
 assert(commands(true).includes(SLASH_COMMANDS.FORK.command), "child conversations retain commands");
 
 assert(

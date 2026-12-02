@@ -20,6 +20,12 @@ export const SLASH_COMMANDS = {
     description: "builds a guided commit tour",
     takesArgs: true,
   },
+  GOAL: {
+    command: "/goal",
+    description:
+      "keeps working toward an objective until a reviewer accepts it (/goal off, /goal resume)",
+    takesArgs: true,
+  },
   TRANSCRIPTION: {
     command: "/transcription",
     description: "transcribes an uploaded recording",
@@ -77,6 +83,8 @@ export function slashCommandsForConversation(isChildConversation: boolean): Slas
   return Object.values(SLASH_COMMANDS).filter(
     (item) =>
       !isChildConversation ||
-      (item.command !== SLASH_COMMANDS.BTW.command && item.command !== SLASH_COMMANDS.TOUR.command),
+      (item.command !== SLASH_COMMANDS.BTW.command &&
+        item.command !== SLASH_COMMANDS.TOUR.command &&
+        item.command !== SLASH_COMMANDS.GOAL.command),
   );
 }

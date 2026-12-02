@@ -5189,6 +5189,16 @@ select:disabled {
   min-width: 0;
 }
 
+/* The goal line can carry a long objective: keep the bar on one line. The
+   clipped text is still read in full by a screen reader. */
+.status-goal {
+  min-width: 0;
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* "Ready on <hostname>" is a readout like the cwd/tokens/model group on the
    other end of the bar, not prose — same mono type, so the bar reads as one
    thing. The other .status-message variants (error, disconnected, no-models)

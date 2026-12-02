@@ -616,6 +616,7 @@ import {
 } from "./autoCompaction";
 import { api, ApiError } from "../../services/api";
 import { announceA11y } from "../../services/a11yAnnouncer";
+import { conversationGoal, goalAnnouncement } from "../../utils/goalStatus";
 import { btwStore } from "../../services/btwStore";
 import { messageStore } from "../../services/messageStore";
 import { plainTextCache } from "../../services/plainTextCache";
@@ -3492,6 +3493,18 @@ function clearSubmittedDraft(conversationId: string, text: string) {
   }
 }
 
+// Say when the conversation's goal is accepted, not accepted or paused (see
+// goalAnnouncement). The status bar's goal line shows it too, but renders
+// twice, so the announcement lives here. A conversation switch is no change.
+watch(
+  () => [props.conversationId, conversationGoal(props.currentConversation)] as const,
+  ([id, goal], [prevId, prevGoal]) => {
+    if (id !== prevId) return;
+    const text = goalAnnouncement(prevGoal, goal);
+    if (text) announceA11y(text);
+  },
+);
+
 async function sendMessage(message: string, skills: string[] = []) {
   if (!message.trim() || sending.value) return;
   const trimmedMessage = message.trim();
@@ -3781,7 +3794,10 @@ async function sendMessage(message: string, skills: string[] = []) {
       );
       // A queued message starts no turn (e.g. it waits behind a failed
       // recording), so drop the optimistic indicator for the server's state.
-      if (accepted.status === "queued") syncTransientFromStore(id);
+      // Nor does a /goal command that only changes the goal (off, status).
+      if (accepted.status === "queued" || accepted.status === "goal-command") {
+        syncTransientFromStore(id);
+      }
     }
   } catch (err) {
     console.error("Failed to send message:", err);
