@@ -99,7 +99,7 @@ func TestExeScrollCloseOnExitPolicyPersists(t *testing.T) {
 			if attached.CloseOnExit != closeOnExit {
 				t.Fatalf("reattach changed policy to %t, want %t", attached.CloseOnExit, closeOnExit)
 			}
-			if dto := newTerminalDTO(attached); dto.CloseOnExit != closeOnExit {
+			if dto := makeTerminalDTO(attached, terminalOwner{}); dto.CloseOnExit != closeOnExit {
 				t.Fatalf("DTO policy = %t, want %t", dto.CloseOnExit, closeOnExit)
 			}
 		})
