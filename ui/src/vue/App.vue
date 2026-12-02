@@ -517,7 +517,7 @@ function updatePageTitle(conversation: Conversation | undefined) {
 }
 
 const banner = window.__SHELLEY_INIT__?.banner;
-// The server runs a newer UI build; the page reloads once hidden.
+// The server runs a newer UI build; the update bar offers a reload.
 const uiUpdated = ref(false);
 provide(UiUpdatedKey, uiUpdated);
 const reloadPage = () => window.location.reload();
