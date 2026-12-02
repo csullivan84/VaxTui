@@ -528,6 +528,18 @@
                 Click a line to comment, or select text and click Comment.
               </p>
             </div>
+            <!-- A binary file: one toggle between the panel and its bytes as text.
+                 One button whose name changes, so focus stays on it. -->
+            <div v-if="fileDiff?.binary" class="diff-viewer-binary-toolbar">
+              <button
+                type="button"
+                class="btn-secondary"
+                :aria-disabled="loading ? 'true' : undefined"
+                @click="toggleBinaryText"
+              >
+                {{ showBinaryAsText ? "Binary view" : "View as text" }}
+              </button>
+            </div>
             <!-- Text mode is the only pane in the a11y tree when active. Monaco must
                  not stay mounted with display:none — VO still finds its blank
                  editor block (and Copy grabs nothing). -->
@@ -553,18 +565,6 @@
                 </li>
               </ol>
             </section>
-            <!-- A binary file: one toggle between the panel and its bytes as text.
-                 One button whose name changes, so focus stays on it. -->
-            <div v-if="fileDiff?.binary" class="diff-viewer-binary-toolbar">
-              <button
-                type="button"
-                class="btn-secondary"
-                :aria-disabled="loading ? 'true' : undefined"
-                @click="toggleBinaryText"
-              >
-                {{ showBinaryAsText ? "Binary view" : "View as text" }}
-              </button>
-            </div>
             <section
               v-if="binaryPanel && fileDiff"
               ref="binaryPanelRef"

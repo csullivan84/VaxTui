@@ -234,6 +234,9 @@ function loadFile(oldPath: string | null, newPath: string | null): Promise<GitFi
         props.cwd,
         "self",
         oldPath && oldPath !== path ? oldPath : undefined,
+        // Tours expand text around their chunks; keep a binary file's bytes
+        // rather than the binary view's empty contents.
+        true,
       )
       .catch((error: unknown) => {
         fileContentsCache.delete(key);
