@@ -43,9 +43,9 @@ test.describe("Diff viewer loading", () => {
       await expect(overlay).toBeVisible();
       await filesRequest;
       await expect(fileSelect).toHaveValue(/^commit-message:/);
-      await expect(
-        overlay.locator(".diff-viewer-editor .editor.modified .view-lines"),
-      ).toContainText("update story");
+      // Diffs open as linear text (the fork's screen-reader default), so the
+      // commit message shows in the text pane, not in Monaco.
+      await expect(overlay.locator(".diff-viewer-text")).toContainText("update story");
       await expect(fileSelect.locator('option[value="story.txt"]')).toHaveCount(0);
 
       releaseFiles();
