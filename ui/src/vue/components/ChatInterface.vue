@@ -3895,6 +3895,8 @@ async function handleDistillCompactNewGeneration(instructions?: string) {
  * compaction request is in flight, so pin the queue to the conversation and
  * model that were active when they clicked. */
 async function compactAndQueue(message: string, skills: string[] = []) {
+  // Before compacting, which is a model call that queueMessageTo's check would follow.
+  rejectSkillsOnCommand(message, skills);
   const conversationId = props.conversationId;
   if (!conversationId || !props.onDistillNewGeneration) return;
   const model = selectedModel.value;
