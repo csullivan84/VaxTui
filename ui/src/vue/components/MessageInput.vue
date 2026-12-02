@@ -402,7 +402,7 @@
           </svg>
         </div>
         <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {{ fileAnnouncement }}
+          {{ menuAnnouncement }}
         </div>
         <div class="message-textarea-stack">
           <textarea
@@ -1485,7 +1485,14 @@ const {
   enabled: () => !isDisabled.value && !isShellMode.value && !showSkillMenu.value,
 });
 
-const fileAnnouncement = computed(() => {
+const menuAnnouncement = computed(() => {
+  if (showSkillMenu.value) {
+    if (skillError.value) return skillError.value;
+    if (skillLoading.value) return "Loading skills…";
+    const count = skillMatches.value.length;
+    if (!count) return "No matching skills.";
+    return `${count} skill${count === 1 ? "" : "s"}. Up and Down to choose, Enter or Tab to attach, Escape to dismiss.`;
+  }
   if (!showFileMenu.value) return "";
   if (fileError.value) return fileError.value;
   const count = fileMatches.value.length;
@@ -1942,8 +1949,13 @@ function handleKeyDown(e: KeyboardEvent) {
       }
       return;
     }
-    if ((e.key === "Enter" && !e.shiftKey) || (e.key === "Tab" && !e.shiftKey)) {
-      // Loading, empty, and error states must never fall through to sending.
+    if (
+      (skillLoading.value || skillMatches.value.length > 0) &&
+      !e.shiftKey &&
+      (e.key === "Enter" || e.key === "Tab")
+    ) {
+      // Don't accidentally send while the catalog is loading. Settled empty or
+      // error states leave submission and focus navigation alone, like file completion.
       e.preventDefault();
       void chooseSkill(skillSelected.value);
       return;
