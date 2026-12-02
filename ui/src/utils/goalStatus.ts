@@ -9,6 +9,8 @@ export interface Goal {
   turns: number;
   limit: number;
   generation: number;
+  // What an active goal is waiting for, such as "background job: npm run dev".
+  waiting?: string;
 }
 
 // The goal stored in a conversation's options, or null.
@@ -34,7 +36,9 @@ export function goalStatusLine(goal: Goal | null): string | null {
 function goalStatusLabel(goal: Goal): string {
   switch (goal.status) {
     case "active":
-      return `Active, turn ${goal.turns + 1} of ${goal.limit}.`;
+      return `Active, turn ${goal.turns + 1} of ${goal.limit}${
+        goal.waiting ? `, waiting on ${goal.waiting}` : ""
+      }.`;
     case "checking":
       return "Checking the work.";
     case "paused":
@@ -45,16 +49,30 @@ function goalStatusLabel(goal: Goal): string {
   return "Stopped.";
 }
 
-// What to announce when a conversation's goal changes from prev to next: an
-// acceptance, a rejection or a pause. Turn counts are not announced, and
-// neither is a goal first seen (prev null), as when a conversation loads.
+// What to announce when a conversation's goal changes from prev to next: a
+// stop, a check, an acceptance, a rejection, a pause, a resume or a new wait.
+// Turn counts are not announced, and neither is a goal first seen (prev null),
+// as when a conversation loads.
 export function goalAnnouncement(prev: Goal | null, next: Goal | null): string | null {
-  if (!prev || !next || prev.status === next.status) return null;
+  if (!prev || !next) return null;
   const sameGoal = prev.generation === next.generation;
+  if (prev.status === next.status) {
+    if (sameGoal && next.status === "active" && !prev.waiting && next.waiting) {
+      return `Goal waiting on ${next.waiting}.`;
+    }
+    return null;
+  }
   if (next.status === "done") return "Goal accepted: the reviewer confirmed it is met.";
   if (next.status === "paused") return `Goal paused: ${next.reason}.`;
+  if (prev.status === "active" && next.status === "off") return "Goal stopped.";
+  if (prev.status === "active" && next.status === "checking") {
+    return next.verify
+      ? "Checking the work: the verify command, then a reviewer."
+      : "Checking the work: a reviewer.";
+  }
   if (sameGoal && prev.status === "checking" && next.status === "active") {
     return "Goal not accepted yet. The agent keeps working.";
   }
+  if (sameGoal && prev.status === "paused" && next.status === "active") return "Goal resumed.";
   return null;
 }

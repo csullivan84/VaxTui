@@ -30,6 +30,10 @@ assert.equal(
   goalStatusLine(goal({ status: "done" })),
   "Goal: make the tests pass. Done: the reviewer accepted it.",
 );
+assert.equal(
+  goalStatusLine(goal({ waiting: "background job: npm run dev" })),
+  "Goal: make the tests pass. Active, turn 3 of 25, waiting on background job: npm run dev.",
+);
 assert.equal(goalStatusLine(goal({ status: "off" })), null);
 assert.equal(goalStatusLine(null), null);
 
@@ -47,8 +51,34 @@ assert.equal(
   "Goal paused: stopped by you.",
 );
 assert.equal(goalAnnouncement(goal({}), goal({ turns: 3 })), null);
-assert.equal(goalAnnouncement(goal({}), goal({ status: "checking" })), null);
+assert.equal(
+  goalAnnouncement(goal({}), goal({ status: "checking", verify: "make test" })),
+  "Checking the work: the verify command, then a reviewer.",
+);
+assert.equal(
+  goalAnnouncement(goal({}), goal({ status: "checking" })),
+  "Checking the work: a reviewer.",
+);
+assert.equal(goalAnnouncement(goal({}), goal({ status: "off" })), "Goal stopped.");
+assert.equal(
+  goalAnnouncement(goal({ status: "paused", reason: "x" }), goal({ turns: 3 })),
+  "Goal resumed.",
+);
+assert.equal(
+  goalAnnouncement(goal({ status: "paused", reason: "x" }), goal({ generation: 2 })),
+  null,
+);
 assert.equal(goalAnnouncement(null, goal({ status: "paused", reason: "x" })), null);
+// A wait that starts is announced once, for the same goal.
+assert.equal(
+  goalAnnouncement(goal({}), goal({ waiting: "subagent build-fix" })),
+  "Goal waiting on subagent build-fix.",
+);
+assert.equal(
+  goalAnnouncement(goal({ waiting: "subagent a" }), goal({ waiting: "subagent b" })),
+  null,
+);
+assert.equal(goalAnnouncement(goal({}), goal({ generation: 2, waiting: "subagent a" })), null);
 // A new goal replacing a checking one is not a rejection.
 assert.equal(goalAnnouncement(goal({ status: "checking" }), goal({ generation: 2 })), null);
 
