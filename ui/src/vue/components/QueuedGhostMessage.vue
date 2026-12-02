@@ -102,7 +102,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
-import { type QueuedMessage, queuedMessageText } from "../../types";
+import { type Message, type QueuedMessage, goalNotice, queuedMessageText } from "../../types";
 import {
   messageSource,
   subagentRestartLabel,
@@ -138,6 +138,9 @@ const interruptedChild = computed(() => subagentRestartSource(props.queued.user_
 const jobNotice = computed(() =>
   source.value && "backgroundJobId" in source.value ? source.value : null,
 );
+const isGoalNotice = computed(
+  () => !!goalNotice({ user_data: props.queued.user_data, llm_data: props.queued.llm } as Message),
+);
 // A running turn takes injected messages and ready transcriptions after its
 // current tool call; the rest wait for the turn to end.
 const status = computed(() =>
@@ -154,9 +157,11 @@ const landmarkLabel = computed(
         ? "Queued background job notice"
         : interruptedChild.value
           ? `Queued ${subagentRestartLabel(interruptedChild.value)}`
-          : source.value
-            ? "Queued conversation message"
-            : "Queued user message"
+          : isGoalNotice.value
+            ? "Queued goal notice"
+            : source.value
+              ? "Queued conversation message"
+              : "Queued user message"
     }, ${status.value.toLowerCase()}`,
 );
 
