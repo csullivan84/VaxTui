@@ -95,9 +95,15 @@ func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		workspaceID = workspace.ID
-		// A missing or deleted directory starts in the workspace instead.
+		// A missing or deleted directory starts in the workspace instead,
+		// never outside it.
 		if !isDir(cwd) {
 			cwd = workspace.Path
+		}
+		if !isDir(cwd) {
+			_ = wsjson.Write(ctx, conn, ExecMessage{Type: "error", Data: "workspace directory does not exist: " + cwd})
+			_ = conn.Close(websocket.StatusPolicyViolation, "missing workspace directory")
+			return
 		}
 	}
 	// Resolve the cwd before building the env so SHELLEY_CWD and

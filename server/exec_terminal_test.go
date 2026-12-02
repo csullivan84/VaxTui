@@ -631,3 +631,43 @@ func TestExecTerminal_ShelleyEnvVars(t *testing.T) {
 		}
 	}
 }
+
+// A terminal whose workspace directory is gone is refused rather than started
+// outside the workspace.
+func TestExecTerminal_MissingWorkspaceDirectory(t *testing.T) {
+	t.Parallel()
+	h := NewTestHarness(t)
+	mux := http.NewServeMux()
+	h.server.RegisterRoutes(mux)
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	workspace := t.TempDir()
+	workspaceID := testWorkspaceID(t, h, workspace)
+	if err := os.Remove(workspace); err != nil {
+		t.Fatal(err)
+	}
+	wsURL := url.URL{
+		Scheme:   "ws",
+		Host:     server.Listener.Addr().String(),
+		Path:     "/api/exec-ws",
+		RawQuery: url.Values{"cmd": {"pwd"}, "workspace_id": {workspaceID}}.Encode(),
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL.String(), nil)
+	if err != nil {
+		t.Fatalf("Failed to dial websocket: %v", err)
+	}
+	defer conn.Close(websocket.StatusNormalClosure, "test done")
+	if err := wsjson.Write(ctx, conn, ExecMessage{Type: "init", Cols: 80, Rows: 24}); err != nil {
+		t.Fatal(err)
+	}
+	var msg ExecMessage
+	if err := wsjson.Read(ctx, conn, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.Type != "error" || !strings.Contains(msg.Data, "workspace directory does not exist") {
+		t.Fatalf("got %+v, want a missing workspace directory error", msg)
+	}
+}
