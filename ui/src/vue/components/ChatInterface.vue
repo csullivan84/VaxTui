@@ -3471,9 +3471,6 @@ function handleRecordingUnsent(path: string, cause: unknown) {
 // composer whose send may yet fail.
 const ownSends = new Set<string>();
 
-// postSubmittedDraft runs the chat POST for a composer's text with its mirror
-// entry flagged pending, then clears the accepted text, or unflags it if the
-// POST fails.
 async function markUnreadFromMenu() {
   try {
     await props.onMarkUnread?.();
@@ -3482,6 +3479,9 @@ async function markUnreadFromMenu() {
   }
 }
 
+// postSubmittedDraft runs the chat POST for a composer's text with its mirror
+// entry flagged pending, then clears the accepted text, or unflags it if the
+// POST fails.
 async function postSubmittedDraft<T>(
   conversationId: string,
   text: string,

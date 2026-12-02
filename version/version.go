@@ -49,7 +49,7 @@ func Capabilities() []string {
 		"drafts",
 		// "mark-unread": POST /api/conversation/<id>/unread marks a
 		// conversation unread for the user until a read receipt reaches
-		// its unread_at. See "Unread" in API.md.
+		// its unread_at.
 		"mark-unread",
 	}
 }

@@ -2,8 +2,8 @@ import type { ConversationRead, ConversationUnreadMark } from "../types";
 import type { ConversationReads } from "../generated-types";
 
 /**
- * The user's private read state (see "Unread" in API.md): their first visit,
- * how far they have read each conversation, and their "Mark as unread" marks.
+ * The user's private read state: their first visit, how far they have read
+ * each conversation, and their "Mark as unread" marks.
  * The server only moves these forward, so they merge with MAX.
  */
 export class ReadMarks {
