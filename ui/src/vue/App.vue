@@ -929,8 +929,9 @@ async function loadConversations() {
       viewedConversation.value = topLevel[0];
     }
   } catch (err) {
-    // Shown once for the page; loads again when Shelley answers.
-    if (absorbUnreachable(err)) {
+    // Shown once for the page; loads again when Shelley answers. Only while
+    // the stream is down: a connected stream clears nothing, so show the error.
+    if (streamStatus.value !== "connected" && absorbUnreachable(err)) {
       loadWhenReachable = true;
       return;
     }
