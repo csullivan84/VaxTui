@@ -616,6 +616,9 @@ const listLoaded = ref(false);
 const error = ref<string | null>(null);
 const ephemeralTerminals = ref<EphemeralTerminal[]>([]);
 const streamStatus = ref<StreamStatus>("connected");
+// Whether the global stream has reported itself open; streamStatus starts as
+// connected before it reports.
+let streamOpen = false;
 // Server-wide low-disk notice; the server sends a snapshot on every (re)connect.
 // Revisions only order statuses from one server process: a transition that
 // could not be persisted (e.g. the disk was full) is lost on restart, so a
@@ -930,8 +933,9 @@ async function loadConversations() {
     }
   } catch (err) {
     // Shown once for the page; loads again when Shelley answers. Only while
-    // the stream is down: a connected stream clears nothing, so show the error.
-    if (streamStatus.value !== "connected" && absorbUnreachable(err)) {
+    // the stream is not open (at page load it has not reported yet): an open
+    // stream clears nothing, so show the error.
+    if (!streamOpen && absorbUnreachable(err)) {
       loadWhenReachable = true;
       return;
     }
@@ -1455,6 +1459,7 @@ onMounted(() => {
     onNotificationEvent: handleNotificationEvent,
     onStatusChange: (status) => {
       streamStatus.value = status;
+      streamOpen = status === "connected";
       if (status === "connected") serverReachable();
       else serverUnreachable();
     },
