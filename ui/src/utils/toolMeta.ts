@@ -84,6 +84,7 @@ export function toolEmoji(name: string | undefined | null, input?: unknown): str
     case "output_iframe":
       return "✨";
     case "web_search":
+    case "read_code":
       return "🔎";
     default:
       return "⚙️";
@@ -389,6 +390,18 @@ function inputSummary(name: string | undefined | null, input: unknown): string {
     }
     case "output_iframe":
       return pick("title", "path");
+    case "read_code": {
+      const first = (key: string, field: string): string => {
+        const list = o[key];
+        const item: unknown = Array.isArray(list) ? list[0] : undefined;
+        const v =
+          typeof item === "object" && item !== null
+            ? (item as Record<string, unknown>)[field]
+            : undefined;
+        return typeof v === "string" ? v : "";
+      };
+      return first("searches", "query") || first("reads", "path");
+    }
     case "browser_eval":
       return pick("expression");
     case "browser_emulate":

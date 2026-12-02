@@ -161,4 +161,21 @@ run("retired keyword_search keeps its historical icon and query headline", () =>
   );
 });
 
+run("read_code headlines its first search, else its first read", () => {
+  assert(toolEmoji("read_code") === "🔎", "read_code icon");
+  const both = {
+    searches: [{ query: "func Run" }],
+    reads: [{ path: "loop/run.go", from: 1, to: 9 }],
+  };
+  assert(
+    toolHeadline("read_code", both) === "read_code: func Run",
+    toolHeadline("read_code", both),
+  );
+  const reads = { searches: [], reads: [{ path: "loop/run.go", from: 1, to: 9 }] };
+  assert(
+    toolHeadline("read_code", reads) === "read_code: loop/run.go",
+    toolHeadline("read_code", reads),
+  );
+});
+
 console.log("\ntoolMeta tests passed");
