@@ -154,6 +154,7 @@ import { usesMessageUserTool } from "../../utils/conversationView";
 import { useI18n } from "../composables/i18n";
 import { announceA11y } from "../../services/a11yAnnouncer";
 import { tildifyPath } from "../../utils/tildify";
+import { conversationGoal } from "../../utils/goalStatus";
 import { isImeComposing } from "../../utils/imeComposing";
 import { highlightSearchMatches } from "../../utils/searchHighlight";
 import { menuShortcutLabel } from "../../utils/menuShortcuts";
@@ -192,6 +193,8 @@ const emit = defineEmits<{
   (e: "set-conversation-cwd", cwd: string): void;
   (e: "select-conversation", c: ConversationWithState): void;
   (e: "archive-conversation", id: string): void;
+  (e: "draft-goal"): void;
+  (e: "send-message", text: string): void;
   (e: "open-diff-viewer"): void;
   (e: "open-git-graph"): void;
   (e: "open-terminal"): void;
@@ -218,6 +221,7 @@ const messageUserEnabled = computed(() =>
 );
 const { nextViewMode, toggleConversationViewMode } = useConversationView(messageUserEnabled);
 const { t, locale, setLocale } = useI18n();
+const currentGoal = computed(() => conversationGoal(props.currentConversation));
 
 const query = ref("");
 const selectedIndex = ref(0);
@@ -630,6 +634,60 @@ const actionItems = computed<CommandItem[]>(() => {
       "hide tool calls",
     ],
   });
+
+  // Goal mode (/goal): the same words as typing the command, sent the way the
+  // composer sends them. Set a goal fills the message box for the objective.
+  const goalStatus = currentGoal.value?.status;
+  if (props.currentConversation && !props.currentConversation.parent_conversation_id) {
+    items.push({
+      id: "goal-set",
+      type: "action",
+      title: "Set a goal",
+      subtitle: "Put /goal in the message box, then type the objective",
+      action: () => {
+        emit("draft-goal");
+        emit("close");
+      },
+      keywords: ["goal", "objective", "keep working", "until done", "verify"],
+    });
+    items.push({
+      id: "goal-status",
+      type: "action",
+      title: "Goal status",
+      subtitle: "Ask where the goal stands",
+      action: () => {
+        emit("send-message", "/goal");
+        emit("close");
+      },
+      keywords: ["goal", "status", "progress", "objective"],
+    });
+  }
+  if (goalStatus === "paused") {
+    items.push({
+      id: "goal-resume",
+      type: "action",
+      title: "Resume the goal",
+      subtitle: "Send /goal resume",
+      action: () => {
+        emit("send-message", "/goal resume");
+        emit("close");
+      },
+      keywords: ["goal", "resume", "continue", "paused"],
+    });
+  }
+  if (goalStatus === "active" || goalStatus === "checking" || goalStatus === "paused") {
+    items.push({
+      id: "goal-stop",
+      type: "action",
+      title: "Stop the goal",
+      subtitle: "Send /goal off",
+      action: () => {
+        emit("send-message", "/goal off");
+        emit("close");
+      },
+      keywords: ["goal", "stop", "off", "cancel", "end"],
+    });
+  }
 
   const mdLabels: Record<
     string,

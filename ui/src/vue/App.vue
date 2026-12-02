@@ -202,6 +202,8 @@
           }
         "
         @archive-conversation="archiveFromPalette"
+        @draft-goal="chatInterfaceRef?.draftGoalCommand()"
+        @send-message="(text) => void chatInterfaceRef?.sendMessage(text)"
         @open-diff-viewer="
           () => {
             diffViewerTrigger++;

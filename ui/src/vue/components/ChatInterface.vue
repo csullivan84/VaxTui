@@ -881,6 +881,12 @@ defineExpose({
   canRecordAudio: computed(() => messageInputRef.value?.canRecordAudio ?? false),
   canRecordScreen: computed(() => messageInputRef.value?.canRecordScreen ?? false),
   beginRecording: (mode: RecordingMode) => messageInputRef.value?.beginRecording(mode),
+  // For the command palette's goal actions: the composer's own send path, and
+  // "/goal " put in front of whatever is typed so the objective follows.
+  sendMessage: (message: string) => sendMessage(message),
+  draftGoalCommand: () => {
+    if (!/^\s*\/goal(\s|$)/.test(draftText)) seedComposer(`/goal ${draftText}`);
+  },
 });
 
 // Shallow: rows are immutable and the list is only ever replaced whole. Deep
