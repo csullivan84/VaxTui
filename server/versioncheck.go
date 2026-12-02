@@ -32,13 +32,11 @@ import (
 
 // VersionChecker checks for new versions of Shelley from GitHub releases.
 type VersionChecker struct {
-	upgradeMu   sync.Mutex // Serializes manual and automatic upgrades.
-	mu          sync.Mutex
-	lastCheck   time.Time
-	cachedInfo  *VersionInfo
-	skipCheck   bool
-	githubOwner string
-	githubRepo  string
+	upgradeMu  sync.Mutex // Serializes manual and automatic upgrades.
+	mu         sync.Mutex
+	lastCheck  time.Time
+	cachedInfo *VersionInfo
+	skipCheck  bool
 }
 
 // VersionInfo contains version check results.
@@ -107,15 +105,13 @@ type StaticCommitInfo struct {
 // staticMetadataURL is the base URL for version metadata on GitHub Pages.
 // This avoids GitHub API rate limits. It is a var so builds can point it
 // elsewhere with -ldflags -X.
-var staticMetadataURL = "https://boldsoftware.github.io/shelley"
+var staticMetadataURL = "https://csullivan84.github.io/VaxTui"
 
 // NewVersionChecker creates a new version checker.
 func NewVersionChecker() *VersionChecker {
 	skipCheck := os.Getenv("SHELLEY_SKIP_VERSION_CHECK") == "true"
 	return &VersionChecker{
-		skipCheck:   skipCheck,
-		githubOwner: "boldsoftware",
-		githubRepo:  "shelley",
+		skipCheck: skipCheck,
 	}
 }
 
