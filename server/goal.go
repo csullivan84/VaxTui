@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -551,7 +553,7 @@ func (s *Server) checkGoal(ctx context.Context, cm *ConversationManager, g db.Go
 			return
 		}
 		if err != nil {
-			reject(fmt.Sprintf("The verify command `%s` failed (%v). The end of its output:\n\n%s", g.Verify, err, tailText(out)),
+			reject(fmt.Sprintf("The verify command `%s` failed (%v). The end of its output:\n\n%s", g.Verify, err, out),
 				fmt.Sprintf("Goal not accepted yet: the verify command failed (%v).", err))
 			return
 		}
@@ -642,19 +644,50 @@ func goalAccepted(reply string) bool {
 	return strings.Trim(last, " \t*_") == "VERDICT: DONE"
 }
 
+// runGoalVerify runs the verify command in dir and returns the end of its
+// output. Its output goes to a file, so a background child that keeps it
+// open does not hold up the result, and the command's process group is
+// killed when it exits, so no child outlives the check.
 func runGoalVerify(ctx context.Context, dir, command string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, goalVerifyTimeout)
 	defer cancel()
+	out, err := os.CreateTemp("", "shelley-goal-verify-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(out.Name())
+	defer out.Close()
 	cmd := exec.CommandContext(ctx, "bash", "-c", command)
 	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 5 * time.Second
-	out, err := cmd.CombinedOutput()
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	err = cmd.Wait()
+	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("timed out after %s", goalVerifyTimeout)
 	}
-	return string(out), err
+	return fileTail(out, goalTextCap), err
+}
+
+// fileTail returns about the last n bytes of f, marked when cut.
+func fileTail(f *os.File, n int64) string {
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	start := max(info.Size()-n, 0)
+	b := make([]byte, info.Size()-start)
+	if _, err := f.ReadAt(b, start); err != nil && !errors.Is(err, io.EOF) {
+		return ""
+	}
+	if start > 0 {
+		return "[first part cut]\n" + string(b)
+	}
+	return string(b)
 }
 
 func goalStartText(objective, verify string) string {
@@ -716,11 +749,4 @@ func capText(s string) string {
 		return s
 	}
 	return s[:goalTextCap] + "\n[cut at 4,000 characters]"
-}
-
-func tailText(s string) string {
-	if len(s) <= goalTextCap {
-		return s
-	}
-	return "[first part cut]\n" + s[len(s)-goalTextCap:]
 }
