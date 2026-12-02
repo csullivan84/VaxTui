@@ -225,13 +225,14 @@ func fullMessage(msg messageWire, conversation any) (fullMessageRecord, error) {
 }
 
 type usageBreakdown struct {
-	InputTokens              uint64 `json:"input_tokens"`
-	CachedInputTokens        uint64 `json:"cached_input_tokens"`
-	OutputTokens             uint64 `json:"output_tokens"`
-	LLMCalls                 uint64 `json:"llm_calls"`
-	RawInputTokens           uint64 `json:"raw_input_tokens"`
-	CacheCreationInputTokens uint64 `json:"cache_creation_input_tokens"`
-	CacheReadInputTokens     uint64 `json:"cache_read_input_tokens"`
+	InputTokens              uint64  `json:"input_tokens"`
+	CachedInputTokens        uint64  `json:"cached_input_tokens"`
+	OutputTokens             uint64  `json:"output_tokens"`
+	LLMCalls                 uint64  `json:"llm_calls"`
+	RawInputTokens           uint64  `json:"raw_input_tokens"`
+	CacheCreationInputTokens uint64  `json:"cache_creation_input_tokens"`
+	CacheReadInputTokens     uint64  `json:"cache_read_input_tokens"`
+	CostUSD                  float64 `json:"cost_usd"`
 }
 
 type conversationUsage struct {
@@ -261,6 +262,7 @@ func (b *usageBreakdown) add(usage usageWire) {
 	b.RawInputTokens += usage.InputTokens
 	b.CacheCreationInputTokens += usage.CacheCreationInputTokens
 	b.CacheReadInputTokens += usage.CacheReadInputTokens
+	b.CostUSD += usage.CostUSD
 }
 
 func firstNonEmpty(values ...string) string {

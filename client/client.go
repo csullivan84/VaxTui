@@ -275,6 +275,7 @@ func cmdChat(cc *clientConfig, args []string) {
 	var tags multiFlag
 	fs.Var(&tags, "tag", "Tag to add to the conversation (repeatable)")
 	ephemeral := fs.Bool("ephemeral", false, "Wait for end of turn, then archive the conversation (for cron-style cleanup)")
+	wait := fs.Bool("wait", false, "Wait for end of turn, print its result as a second JSON line, and exit 1 if it ended in an error")
 	noNotify := fs.Bool("disable-notifications", false, "Disable end-of-turn notifications for this conversation (new conversations only)")
 	fs.Parse(args)
 
@@ -364,29 +365,93 @@ func cmdChat(cc *clientConfig, args []string) {
 		fatalf("%v", postSendErr)
 	}
 
-	if *ephemeral {
-		if cidStr == "" {
-			fatalf("Error: -ephemeral could not determine conversation ID")
+	if !*wait && !*ephemeral {
+		return
+	}
+	if cidStr == "" {
+		fatalf("Error: -wait and -ephemeral could not determine conversation ID")
+	}
+	end, err := waitForEndOfTurn(cc, client, baseURL, cidStr)
+	if err != nil {
+		fatalf("Error: %v", err)
+	}
+	var result chatResult
+	if *wait {
+		if result, err = turnResult(cc, client, baseURL, cidStr, end); err != nil {
+			fatalf("Error: %v", err)
 		}
-		waitForEndOfTurn(cc, client, baseURL, cidStr)
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			fatalf("Error writing result: %v", err)
+		}
+	}
+	if *ephemeral {
 		archiveConversation(cc, client, baseURL, cidStr)
+	}
+	if result.Status == "error" {
+		os.Exit(1)
 	}
 }
 
-// waitForEndOfTurn streams the conversation until the agent's turn ends.
-// Stream events are discarded; only end-of-turn detection is performed.
-func waitForEndOfTurn(cc *clientConfig, client *http.Client, baseURL, conversationID string) {
+// chatResult is what chat -wait prints once the turn ends.
+type chatResult struct {
+	ConversationID string `json:"conversation_id"`
+	// Status is "done", or "error" when the turn ended in an error.
+	Status string `json:"status"`
+	// ErrorType says which error ("llm_request", "truncation", "refusal").
+	ErrorType string `json:"error_type,omitempty"`
+	// Reply is the text of the message that ended the turn.
+	Reply string `json:"reply"`
+	// CostUSD is the conversation's cost so far, subagents included.
+	CostUSD float64 `json:"cost_usd"`
+}
+
+// turnResult describes the turn that end ended, with the conversation's cost.
+func turnResult(cc *clientConfig, client *http.Client, baseURL, conversationID string, end messageWire) (chatResult, error) {
+	usage, err := collectConversationUsage(cc, client, baseURL, conversationID)
+	if err != nil {
+		return chatResult{}, err
+	}
+	result := chatResult{ConversationID: conversationID, Status: "done", Reply: simplifyMessage(end).Text, CostUSD: usage.CostUSD}
+	if end.LlmData != nil {
+		var m struct{ ErrorType string }
+		if err := json.Unmarshal([]byte(*end.LlmData), &m); err != nil {
+			return chatResult{}, fmt.Errorf("message %d llm_data: %w", end.SequenceID, err)
+		}
+		result.ErrorType = m.ErrorType
+	}
+	if end.Type == "error" || result.ErrorType != "" {
+		result.Status = "error"
+	}
+	return result, nil
+}
+
+// waitForEndOfTurn streams the conversation until the agent's turn ends and
+// returns the message that ended it.
+func waitForEndOfTurn(cc *clientConfig, client *http.Client, baseURL, conversationID string) (messageWire, error) {
+	var end messageWire
 	err := streamConversation(cc, client, baseURL, conversationID, func(sr streamResponseWire) bool {
 		for _, msg := range sr.Messages {
-			if (msg.Type == "agent" || msg.Type == "error") && msg.EndOfTurn != nil && *msg.EndOfTurn {
+			if endsTurn(msg) {
+				end = msg
 				return true
 			}
 		}
 		return false
 	})
-	if err != nil {
-		fatalf("Error: %v", err)
+	return end, err
+}
+
+// endsTurn reports whether msg ended the agent's turn. The API sets
+// end_of_turn only on agent rows; an error row says so in its llm_data.
+func endsTurn(msg messageWire) bool {
+	switch msg.Type {
+	case "agent":
+		return msg.EndOfTurn != nil && *msg.EndOfTurn
+	case "error":
+		var m struct{ EndOfTurn bool }
+		return msg.LlmData != nil && json.Unmarshal([]byte(*msg.LlmData), &m) == nil && m.EndOfTurn
 	}
+	return false
 }
 
 func archiveConversation(cc *clientConfig, client *http.Client, baseURL, conversationID string) {
@@ -484,22 +549,18 @@ func readStream(cc *clientConfig, client *http.Client, baseURL, conversationID s
 			}
 			seenSeqIDs[msg.SequenceID] = true
 
-			var record any
-			var endOfTurn bool
+			var record any = simplifyMessage(msg)
 			if full {
 				r, err := fullMessage(msg, conversation)
 				if err != nil {
 					fatalf("Error parsing response: %v", err)
 				}
-				record, endOfTurn = r, r.EndOfTurn
-			} else {
-				e := simplifyMessage(msg)
-				record, endOfTurn = e, e.EndOfTurn
+				record = r
 			}
 			if err := json.NewEncoder(os.Stdout).Encode(record); err != nil {
 				fatalf("Error writing response: %v", err)
 			}
-			if (msg.Type == "agent" || msg.Type == "error") && endOfTurn {
+			if endsTurn(msg) {
 				return true
 			}
 		}
@@ -685,9 +746,13 @@ Flags:
 Subcommands:
   chat -p PROMPT [-c CONVERSATION_ID] [-model MODEL] [-cwd DIR]
        [-reasoning LEVEL] [-tool NAME=on|off ...] [-no-tools]
-       [-tag TAG ...] [-ephemeral] [-disable-notifications]
+       [-tag TAG ...] [-wait] [-ephemeral] [-disable-notifications]
       Send a message. Creates a new conversation unless -c is given.
       Prints JSON with conversation_id to stdout.
+      With -wait, waits for the agent turn to end and prints a second JSON
+      line: status ("done" or "error"), error_type, the reply that ended the
+      turn, and cost_usd for the conversation so far, subagents included.
+      It exits 1 when the turn ended in an error.
       -reasoning accepts off, minimal, low, medium, high, xhigh, or max.
       -tool is repeatable; unspecified tools keep their server defaults.
       -no-tools disables every tool, while -tool NAME=on can re-enable one.
@@ -708,7 +773,8 @@ Subcommands:
       With -usage, emits one aggregate usage object for the conversation and
       all descendant conversations, including per-model totals. input_tokens
       includes cache-creation tokens; cached_input_tokens is cache-read input.
-      raw_input_tokens and both native cache fields are also included.
+      raw_input_tokens and both native cache fields are also included;
+      cost_usd is the summed model cost.
 
   list [-archived] [-limit N] [-q QUERY]
       List conversations as JSON lines.
