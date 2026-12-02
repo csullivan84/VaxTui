@@ -46,6 +46,11 @@ jobs:
           cd ui
           pnpm install --frozen-lockfile
 
+      - name: Install Playwright browsers
+        run: |
+          cd ui
+          npx playwright install --with-deps chromium
+
       - name: Run unit tests
         run: |
           cd ui
@@ -80,12 +85,6 @@ jobs:
 
       - name: Build shelley binary
         run: go build -o bin/shelley ./cmd/shelley
-
-      - name: Install Playwright browsers
-        if: false
-        run: |
-          cd ui
-          npx playwright install --with-deps chromium
 
       - name: Run Playwright E2E tests
         if: false
