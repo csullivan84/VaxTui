@@ -168,7 +168,7 @@
           <div
             v-if="showSkillMenu && mobileSkillPicker"
             class="skill-picker-backdrop"
-            @click="dismissSkills()"
+            @click="closeSkillPicker"
           ></div>
           <div
             v-if="showSkillMenu"
@@ -199,13 +199,20 @@
             </div>
             <input
               v-if="mobileSkillPicker"
+              ref="skillSearchRef"
               :value="skillSearchQuery"
               class="skill-picker-search"
               type="search"
               placeholder="Find a skill"
               aria-label="Find a skill"
               autocomplete="off"
+              :aria-controls="skillMatches.length ? skillMenuId : undefined"
+              :aria-activedescendant="
+                skillMatches.length ? `${skillMenuId}-${skillSelected}` : undefined
+              "
               @input="setSkillSearch"
+              @keydown.down.prevent="moveSkillSelection(1)"
+              @keydown.up.prevent="moveSkillSelection(-1)"
               @keydown.enter.prevent="chooseSkill(skillSelected)"
               @keydown.esc="closeSkillPicker"
             />
@@ -1359,6 +1366,7 @@ watch(composerSession, (session) => {
 const skillMenuId = useId();
 
 const skillMenuRef = ref<HTMLDivElement | null>(null);
+const skillSearchRef = ref<HTMLInputElement | null>(null);
 
 const {
   active: activeSkillCommand,
@@ -1432,7 +1440,17 @@ function interceptSkillSubmission() {
 
 function onSkillMenuOutside(e: MouseEvent) {
   if (skillMenuRef.value?.contains(e.target as Node) || e.target === textareaRef.value) return;
+  if (mobileSkillPicker.value) {
+    // Keep the click from moving focus to <body> after the picker closes.
+    e.preventDefault();
+    closeSkillPicker();
+    return;
+  }
   dismissSkills();
+}
+function moveSkillSelection(delta: number) {
+  const count = skillMatches.value.length;
+  if (count) skillSelected.value = (skillSelected.value + delta + count) % count;
 }
 const skillSearchQuery = computed(() =>
   message.value.split("\n", 1)[0].replace(/^\/skills[ \t]*/, ""),
@@ -1459,7 +1477,11 @@ watch(showSkillMenu, async (open) => {
   else document.removeEventListener("mousedown", onSkillMenuOutside);
   if (open && mobileSkillPicker.value) {
     await nextTick();
-    if (showSkillMenu.value && mobileSkillPicker.value) textareaRef.value?.blur();
+    const search = skillSearchRef.value;
+    if (showSkillMenu.value && mobileSkillPicker.value && search) {
+      search.focus();
+      search.setSelectionRange(search.value.length, search.value.length);
+    }
   }
 });
 watch(skillSelected, async () => {
@@ -1942,11 +1964,7 @@ function handleKeyDown(e: KeyboardEvent) {
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      if (skillMatches.value.length) {
-        skillSelected.value =
-          (skillSelected.value + (e.key === "ArrowDown" ? 1 : -1) + skillMatches.value.length) %
-          skillMatches.value.length;
-      }
+      moveSkillSelection(e.key === "ArrowDown" ? 1 : -1);
       return;
     }
     if (
