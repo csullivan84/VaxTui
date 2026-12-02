@@ -1731,6 +1731,9 @@ func (s *Server) willWorkAgain(ctx context.Context, conversationID string) (bool
 	if conv.AgentWorking {
 		return true, nil
 	}
+	if s.goalWillRun(conversationID, db.ParseConversationOptions(conv.ConversationOptions).Goal) {
+		return true, nil
+	}
 	s.mu.Lock()
 	cm := s.activeConversations[conversationID]
 	s.mu.Unlock()
@@ -1829,12 +1832,19 @@ func announcesTurnEnds(conv *generated.Conversation) bool {
 		conv.ExternalConversationID == nil && !conv.Archived
 }
 
-// settleTurnEnds announces the turn end that conversationID or any of its
-// ancestors owes, once that conversation is idle: the work it waited on ended
-// without starting another turn (a subagent that did not report back, a
-// queue the user cleared or that cannot drain, a job notice answered before
-// it was marked delivered).
+// settleTurnEnds runs when work that conversationID or its ancestors may
+// have waited on ended without starting another turn (a subagent that did
+// not report back, a queue the user cleared or that cannot drain, a job
+// notice answered before it was marked delivered). It announces the turn
+// ends they owe and lets a goal waiting on that work take its next step.
 func (s *Server) settleTurnEnds(conversationID string) {
+	go s.recheckGoal(conversationID)
+	s.announceSettledTurnEnds(conversationID)
+}
+
+// announceSettledTurnEnds announces the turn end that conversationID or any
+// of its ancestors owes, once that conversation is idle.
+func (s *Server) announceSettledTurnEnds(conversationID string) {
 	s.mu.Lock()
 	none := len(s.owedTurnEnds) == 0
 	s.mu.Unlock()
@@ -2045,6 +2055,8 @@ func (s *Server) Cleanup() {
 		lastActivity := manager.lastActivity
 		busy := manager.agentWorking || manager.distilling || manager.draining
 		manager.mu.Unlock()
+		// A goal's step or check holds the manager it was given.
+		busy = busy || s.goalHeld(id)
 		if !busy && now.Sub(lastActivity) > 30*time.Minute {
 			toCleanup = append(toCleanup, manager)
 			toCleanupIDs = append(toCleanupIDs, id)

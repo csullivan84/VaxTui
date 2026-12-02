@@ -35,6 +35,9 @@ type Goal struct {
 	Limit  int    `json:"limit"`
 	// Evidence is the agent's goal_done claim, checked after its turn ends.
 	Evidence string `json:"evidence,omitempty"`
+	// Waiting names the delegated work an active goal waits for before its
+	// next step: a background job or a subagent.
+	Waiting string `json:"waiting,omitempty"`
 	// Generation counts /goal starts and resumes, so a check that finishes
 	// after the goal was replaced or stopped changes nothing.
 	Generation int `json:"generation"`

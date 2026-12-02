@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"shelley.exe.dev/claudetool"
 	"shelley.exe.dev/db"
+	"shelley.exe.dev/db/generated"
 	"shelley.exe.dev/llm"
 	"shelley.exe.dev/llm/predictable"
 )
@@ -46,6 +48,13 @@ func waitForGoal(t *testing.T, database *db.DB, id string, want func(*db.Goal) b
 		return g != nil && want(g)
 	})
 	return g
+}
+
+// waitForGoalSettled waits until no goal step or check of id is in
+// progress, so its notices are written and its turn end announced.
+func waitForGoalSettled(t *testing.T, server *Server, id string) {
+	t.Helper()
+	waitFor(t, 20*time.Second, func() bool { return !server.goalHeld(id) })
 }
 
 // goalNotices returns the goal notice rows in order: kind and the full text
@@ -108,9 +117,10 @@ func TestGoalAcceptedByTheReviewer(t *testing.T) {
 	if g.Turns != 1 || g.Evidence != "" {
 		t.Fatalf("done goal = %+v, want one turn and no pending evidence", g)
 	}
+	waitForGoalSettled(t, server, id)
 	waitForIdle(t, server, id)
-	if kinds, _ := goalNotices(t, database, id); !slices.Equal(kinds, []string{goalNoticeStart}) {
-		t.Fatalf("notices = %v, want only the start", kinds)
+	if kinds, _ := goalNotices(t, database, id); !slices.Equal(kinds, []string{goalNoticeStart, goalNoticeAccepted}) {
+		t.Fatalf("notices = %v, want the start and the acceptance", kinds)
 	}
 	children, err := database.GetSubagents(t.Context(), id)
 	if err != nil {
@@ -189,6 +199,7 @@ func TestGoalOffTellsTheAgent(t *testing.T) {
 
 	postChatMessage(t, server, id, "/goal echo: BLOCKED: need a decision")
 	waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalPaused })
+	waitForGoalSettled(t, server, id)
 	waitForIdle(t, server, id)
 	if !slices.ContainsFunc(lastTurnRequest(t, ps).Tools, func(tool *llm.Tool) bool { return tool.Name == claudetool.GoalDoneName }) {
 		t.Fatal("goal_done missing while the goal was set")
@@ -213,8 +224,8 @@ func TestGoalOffTellsTheAgent(t *testing.T) {
 	if !told {
 		t.Fatal("the agent was not told the goal stopped")
 	}
-	if kinds, _ := goalNotices(t, database, id); !slices.Equal(kinds, []string{goalNoticeStart, goalNoticeOff}) {
-		t.Fatalf("notices = %v, want start then off", kinds)
+	if kinds, _ := goalNotices(t, database, id); !slices.Equal(kinds, []string{goalNoticeStart, goalNoticePaused, goalNoticeOff}) {
+		t.Fatalf("notices = %v, want start, paused, then off", kinds)
 	}
 }
 
@@ -231,7 +242,6 @@ func TestGoalBackgroundTurnDoesNotAdvance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server.takeGoalArm(id)
 	if _, _, err := manager.writeGoal(t.Context(), func(o *db.ConversationOptions) bool {
 		o.Goal = &db.Goal{Objective: "ship it", Status: db.GoalActive, Limit: goalTurnLimit, Generation: 1}
 		return true
@@ -423,5 +433,162 @@ func TestGoalVerifyKillsLeftoverChildren(t *testing.T) {
 	out, err = runGoalVerify(t.Context(), dir, "head -c 10000 /dev/zero | tr '\\0' x; echo; echo the-end; exit 4")
 	if err == nil || !strings.HasPrefix(out, "[first part cut]\n") || !strings.HasSuffix(out, "the-end\n") || len(out) > 4100 {
 		t.Fatalf("verify = %d bytes ending %q, %v; want the cut end and the failure", len(out), out[max(len(out)-20, 0):], err)
+	}
+}
+
+// A goal run announces its end once, when it stops, not at every goal turn.
+func TestGoalRunAnnouncesItsEndOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name, message string
+		want          string
+	}{
+		{"turn limit", "/goal echo: hi", db.GoalPaused},
+		{"accepted", "/goal goal_done: the tests pass", db.GoalDone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, database, _ := newTestServer(t)
+			turnEnds := recordTurnEnds(t, server)
+			id := newGoalConversation(t, database)
+			postChatMessage(t, server, id, tc.message)
+			waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == tc.want })
+			waitForGoalSettled(t, server, id)
+			waitForIdle(t, server, id)
+			if n := turnEnds.count(); n != 1 {
+				t.Fatalf("turn-end notifications = %d, want 1", n)
+			}
+		})
+	}
+}
+
+// A goal waiting on delegated work says what it waits on, and goes on when
+// that work ends, even without waking the conversation.
+func TestGoalWaitsVisiblyOnDelegatedWork(t *testing.T) {
+	for _, notify := range []bool{true, false} {
+		t.Run(fmt.Sprintf("notifications %v", notify), func(t *testing.T) {
+			server, database, _ := newTestServer(t)
+			turnEnds := recordTurnEnds(t, server)
+			cwd := t.TempDir()
+			conversation, err := database.CreateConversation(t.Context(), nil, true, &cwd, nil, db.ConversationOptions{DisableNotifications: !notify})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := conversation.ConversationID
+			if err := server.recordBackgroundJob(t.Context(), claudetool.BackgroundJob{ID: "job1", ConversationID: id, Command: "npm run dev\nmore"}); err != nil {
+				t.Fatal(err)
+			}
+			postChatMessage(t, server, id, "/goal echo: working")
+			g := waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Waiting != "" })
+			if g.Waiting != "background job: npm run dev …" || g.Turns != 0 || g.Status != db.GoalActive {
+				t.Fatalf("goal = %+v, want it active, waiting on the job", g)
+			}
+			if n := turnEnds.count(); n != 0 {
+				t.Fatalf("turn-end notifications while waiting = %d, want 0", n)
+			}
+
+			if err := database.QueriesTx(t.Context(), func(q *generated.Queries) error {
+				return q.MarkBackgroundJobNotified(t.Context(), "job1")
+			}); err != nil {
+				t.Fatal(err)
+			}
+			server.settleTurnEnds(id)
+			g = waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalPaused })
+			if g.Waiting != "" || g.Turns != goalTurnLimit {
+				t.Fatalf("goal = %+v, want it run to the turn limit with no wait", g)
+			}
+			waitForGoalSettled(t, server, id)
+			waitForIdle(t, server, id)
+			want := 0
+			if notify {
+				want = 1
+			}
+			if n := turnEnds.count(); n != want {
+				t.Fatalf("turn-end notifications = %d, want %d", n, want)
+			}
+		})
+	}
+}
+
+// gatedVerify starts a goal whose verify command blocks until release is
+// called, in a new conversation. It returns the conversation and the verify
+// command's process id once the check runs.
+func gatedVerify(t *testing.T, server *Server, database *db.DB) (id string, pid int, release func()) {
+	t.Helper()
+	cwd := t.TempDir()
+	gate := filepath.Join(cwd, "gate")
+	if err := syscall.Mkfifo(gate, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release = func() {
+		if f, err := os.OpenFile(gate, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			f.Close()
+		}
+	}
+	t.Cleanup(release)
+	conversation, err := database.CreateConversation(t.Context(), nil, true, &cwd, nil, db.ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id = conversation.ConversationID
+	postChatMessage(t, server, id, "/goal goal_done: done\nverify: echo $$ > verify.pid; cat gate")
+	waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalChecking })
+	waitFor(t, 10*time.Second, func() bool {
+		raw, err := os.ReadFile(filepath.Join(cwd, "verify.pid"))
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(strings.TrimSpace(string(raw)))
+		return err == nil
+	})
+	return id, pid, release
+}
+
+// /goal off during a check stops the verify command, sends no verdict, and
+// announces the turn end the check held back.
+func TestGoalOffDuringACheck(t *testing.T) {
+	server, database, _ := newTestServer(t)
+	turnEnds := recordTurnEnds(t, server)
+	id, pid, _ := gatedVerify(t, server, database)
+
+	postChatMessage(t, server, id, "/goal off")
+	waitForGoalSettled(t, server, id)
+	waitFor(t, 5*time.Second, func() bool { return syscall.Kill(pid, 0) != nil })
+	if g := storedGoal(t, database, id); g.Status != db.GoalOff {
+		t.Fatalf("goal = %+v, want off", g)
+	}
+	waitForIdle(t, server, id)
+	if kinds, _ := goalNotices(t, database, id); !slices.Equal(kinds, []string{goalNoticeStart, goalNoticeOff}) {
+		t.Fatalf("notices = %v, want start then off", kinds)
+	}
+	if n := turnEnds.count(); n != 1 {
+		t.Fatalf("turn-end notifications = %d, want 1", n)
+	}
+}
+
+// The user can talk to the agent during a check; that turn does not count
+// toward the goal, and the check's verdict still applies.
+func TestGoalUserMessageDuringACheck(t *testing.T) {
+	server, database, _ := newTestServer(t)
+	turnEnds := recordTurnEnds(t, server)
+	id, _, release := gatedVerify(t, server, database)
+
+	postChatMessage(t, server, id, "echo: still here")
+	waitForMessageContaining(t, database, id, "still here", 10*time.Second)
+	waitForIdle(t, server, id)
+	if g := storedGoal(t, database, id); g.Status != db.GoalChecking || g.Turns != 1 {
+		t.Fatalf("goal = %+v, want it still checking after one goal turn", g)
+	}
+
+	release()
+	g := waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalDone })
+	if g.Turns != 1 {
+		t.Fatalf("goal = %+v, want one goal turn", g)
+	}
+	waitForGoalSettled(t, server, id)
+	waitForIdle(t, server, id)
+	if kinds, _ := goalNotices(t, database, id); !slices.Equal(kinds, []string{goalNoticeStart, goalNoticeAccepted}) {
+		t.Fatalf("notices = %v, want start then accepted", kinds)
+	}
+	if n := turnEnds.count(); n != 1 {
+		t.Fatalf("turn-end notifications = %d, want 1", n)
 	}
 }

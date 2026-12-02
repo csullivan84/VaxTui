@@ -1468,7 +1468,7 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 	// The user's own message advances a goal; one from another conversation
 	// does not.
 	if senderUserData == nil {
-		s.armGoal(conversationID)
+		s.armGoal(manager)
 	}
 
 	// Create user message

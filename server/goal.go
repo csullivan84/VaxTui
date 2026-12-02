@@ -8,12 +8,14 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"shelley.exe.dev/claudetool"
 	"shelley.exe.dev/db"
+	"shelley.exe.dev/db/generated"
 	"shelley.exe.dev/llm"
 )
 
@@ -37,6 +39,8 @@ const (
 	goalNoticeRejected = "rejected"
 	goalNoticeResume   = "resume"
 	goalNoticeOff      = "off"
+	goalNoticeAccepted = "accepted"
+	goalNoticePaused   = "paused"
 )
 
 // goalNoticeUserData marks a goal notice. Text is what the user sees.
@@ -46,15 +50,22 @@ type goalNoticeUserData struct {
 }
 
 // goalRun is the process's state for one conversation's goal. It outlives
-// the conversation's manager, which can be evicted between turns.
+// the conversation's manager; Cleanup keeps the manager while a run holds.
 type goalRun struct {
-	// armed is set when a message that advances the goal went in (the
+	// armed is set when a message that advances a live goal went in (the
 	// user's, or a goal notice) and cleared when its turn is checked.
 	// Background job and subagent turns never arm it.
 	armed bool
-	// cancelCheck stops a running verify command or reviewer.
-	cancelCheck context.CancelFunc
+	// steps counts goal steps in progress: from taking the arm until the
+	// next notice is sent or the goal stops, including a check. While armed
+	// or stepping, the goal will start another turn, so the conversation's
+	// turn end is not announced yet.
+	steps int
+	// check is the running verify command and reviewer, if any.
+	check *goalCheck
 }
+
+type goalCheck struct{ cancel context.CancelFunc }
 
 func (s *Server) goalRunLocked(conversationID string) *goalRun {
 	if s.goals == nil {
@@ -68,36 +79,99 @@ func (s *Server) goalRunLocked(conversationID string) *goalRun {
 	return run
 }
 
-func (s *Server) armGoal(conversationID string) {
+// armGoal arms cm's goal, if it is live, for the end of the turn about to run.
+func (s *Server) armGoal(cm *ConversationManager) {
+	if !cm.goal().Live() {
+		return
+	}
 	s.goalsMu.Lock()
 	defer s.goalsMu.Unlock()
-	s.goalRunLocked(conversationID).armed = true
+	s.goalRunLocked(cm.conversationID).armed = true
 }
 
 func (s *Server) goalArmed(conversationID string) bool {
 	s.goalsMu.Lock()
 	defer s.goalsMu.Unlock()
-	return s.goalRunLocked(conversationID).armed
+	run := s.goals[conversationID]
+	return run != nil && run.armed
 }
 
 // takeGoalArm disarms the goal and reports whether it was armed, so only one
-// turn end checks it.
+// turn end checks it. Taking it starts a goal step; endGoalStep ends it.
 func (s *Server) takeGoalArm(conversationID string) bool {
 	s.goalsMu.Lock()
 	defer s.goalsMu.Unlock()
-	run := s.goalRunLocked(conversationID)
-	armed := run.armed
+	run := s.goals[conversationID]
+	if run == nil || !run.armed {
+		return false
+	}
 	run.armed = false
-	return armed
+	run.steps++
+	return true
+}
+
+// endGoalStep ends a goal step and announces the turn end it held back, if
+// the conversation is idle now.
+func (s *Server) endGoalStep(cm *ConversationManager) {
+	live := cm.goal().Live()
+	s.goalsMu.Lock()
+	if run := s.goals[cm.conversationID]; run != nil {
+		run.steps--
+		if !live {
+			run.armed = false
+		}
+	}
+	s.goalsMu.Unlock()
+	s.announceSettledTurnEnds(cm.conversationID)
+	s.goalsMu.Lock()
+	if run := s.goals[cm.conversationID]; run != nil && !run.armed && run.steps == 0 && run.check == nil {
+		delete(s.goals, cm.conversationID)
+	}
+	s.goalsMu.Unlock()
+}
+
+// goalWillRun reports whether goal g of conversationID will start another
+// turn: it is live and armed, being stepped, or being checked.
+func (s *Server) goalWillRun(conversationID string, g *db.Goal) bool {
+	if !g.Live() {
+		return false
+	}
+	if g.Status == db.GoalChecking {
+		return true
+	}
+	s.goalsMu.Lock()
+	defer s.goalsMu.Unlock()
+	run := s.goals[conversationID]
+	return run != nil && (run.armed || run.steps > 0)
+}
+
+// goalHeld reports whether conversationID has goal work in progress, which
+// needs its manager.
+func (s *Server) goalHeld(conversationID string) bool {
+	s.goalsMu.Lock()
+	defer s.goalsMu.Unlock()
+	run := s.goals[conversationID]
+	return run != nil && (run.armed || run.steps > 0 || run.check != nil)
+}
+
+// disarmGoal forgets the arm of a goal that stopped.
+func (s *Server) disarmGoal(conversationID string) {
+	s.goalsMu.Lock()
+	defer s.goalsMu.Unlock()
+	if run := s.goals[conversationID]; run != nil {
+		run.armed = false
+		if run.steps == 0 && run.check == nil {
+			delete(s.goals, conversationID)
+		}
+	}
 }
 
 func (s *Server) cancelGoalCheck(conversationID string) {
 	s.goalsMu.Lock()
 	defer s.goalsMu.Unlock()
-	run := s.goalRunLocked(conversationID)
-	if run.cancelCheck != nil {
-		run.cancelCheck()
-		run.cancelCheck = nil
+	if run := s.goals[conversationID]; run != nil && run.check != nil {
+		run.check.cancel()
+		run.check = nil
 	}
 }
 
@@ -295,7 +369,7 @@ func (s *Server) resumeGoal(ctx context.Context, cm *ConversationManager, servic
 		if o.Goal == nil || o.Goal.Status != db.GoalPaused {
 			return false
 		}
-		o.Goal.Status, o.Goal.Reason, o.Goal.Evidence, o.Goal.Turns = db.GoalActive, "", "", 0
+		o.Goal.Status, o.Goal.Reason, o.Goal.Evidence, o.Goal.Waiting, o.Goal.Turns = db.GoalActive, "", "", "", 0
 		o.Goal.Generation++
 		return true
 	})
@@ -313,7 +387,7 @@ func (s *Server) stopGoal(ctx context.Context, cm *ConversationManager) error {
 		if o.Goal == nil || o.Goal.Status == db.GoalOff || o.Goal.Status == db.GoalDone {
 			return false
 		}
-		o.Goal.Status, o.Goal.Reason, o.Goal.Evidence = db.GoalOff, "", ""
+		o.Goal.Status, o.Goal.Reason, o.Goal.Evidence, o.Goal.Waiting = db.GoalOff, "", "", ""
 		o.Goal.Generation++
 		return true
 	})
@@ -324,6 +398,8 @@ func (s *Server) stopGoal(ctx context.Context, cm *ConversationManager) error {
 		return errNoGoalToStop
 	}
 	s.cancelGoalCheck(cm.conversationID)
+	s.disarmGoal(cm.conversationID)
+	defer s.announceSettledTurnEnds(cm.conversationID)
 	// The loop is gone, so the next turn reads this row from the log.
 	created, err := cm.db.CreateMessage(ctx, db.CreateMessageParams{
 		ConversationID: cm.conversationID,
@@ -340,7 +416,7 @@ func (s *Server) stopGoal(ctx context.Context, cm *ConversationManager) error {
 
 // acceptGoalNotice starts a turn with a goal notice, as a user message would.
 func (s *Server) acceptGoalNotice(ctx context.Context, cm *ConversationManager, service llm.Service, modelID, kind, text, display string) error {
-	s.armGoal(cm.conversationID)
+	s.armGoal(cm)
 	ctx = contextWithTurnUserData(ctx, goalNoticeUserData{GoalNotice: kind, Text: display})
 	firstMessage, err := cm.AcceptUserMessage(ctx, service, modelID, llm.UserStringMessage(text))
 	if err != nil {
@@ -352,16 +428,44 @@ func (s *Server) acceptGoalNotice(ctx context.Context, cm *ConversationManager, 
 	return nil
 }
 
-// sendGoalNotice gives the agent a goal notice: a new turn when it is idle,
-// or the running turn's next request.
-func (s *Server) sendGoalNotice(ctx context.Context, cm *ConversationManager, kind, text, display string) {
-	s.armGoal(cm.conversationID)
+// sendGoalNotice gives the agent a goal notice for goal generation gen, if
+// that goal is still active: a new turn when it is idle, or the running
+// turn's next request.
+func (s *Server) sendGoalNotice(ctx context.Context, cm *ConversationManager, generation int, kind, text, display string) {
+	if g := cm.goal(); g == nil || g.Generation != generation || g.Status != db.GoalActive {
+		return
+	}
+	s.armGoal(cm)
 	cm.mu.Lock()
 	modelID := cm.modelID
 	cm.mu.Unlock()
 	ctx = contextWithTurnUserData(ctx, goalNoticeUserData{GoalNotice: kind, Text: display})
 	if err := cm.InjectMessage(ctx, modelID, llm.UserStringMessage(text)); err != nil {
 		cm.logger.Error("Failed to send a goal notice", "kind", kind, "error", err)
+	}
+}
+
+// recordGoalNotice records a goal notice that starts no turn, such as the
+// goal being accepted or paused, and drops an idle loop so the next turn
+// reads it from the log.
+func (cm *ConversationManager) recordGoalNotice(ctx context.Context, kind, text, display string) {
+	if err := cm.resetLoopAfter(false, func() error {
+		if cm.IsAgentWorking() {
+			return errAgentWorking
+		}
+		created, err := cm.db.CreateMessage(ctx, db.CreateMessageParams{
+			ConversationID: cm.conversationID,
+			Type:           db.MessageTypeUser,
+			LLMData:        llm.UserStringMessage(text),
+			UserData:       goalNoticeUserData{GoalNotice: kind, Text: display},
+			UsageData:      llm.Usage{},
+		})
+		if err != nil {
+			return err
+		}
+		return cm.publishCreated(ctx, *created)
+	}); err != nil && !errors.Is(err, errAgentWorking) {
+		cm.logger.Error("Failed to record a goal notice", "kind", kind, "error", err)
 	}
 }
 
@@ -379,17 +483,32 @@ func (s *Server) pauseGoalForStop(ctx context.Context, conversationID string) {
 	}
 }
 
-// pauseGoal pauses goal generation gen if it is still live.
-func (s *Server) pauseGoal(ctx context.Context, cm *ConversationManager, generation int, reason string) {
+// pauseGoal pauses goal generation gen if it is still live, and reports
+// whether it did.
+func (s *Server) pauseGoal(ctx context.Context, cm *ConversationManager, generation int, reason string) bool {
 	s.cancelGoalCheck(cm.conversationID)
-	if _, _, err := cm.writeGoal(ctx, func(o *db.ConversationOptions) bool {
+	_, changed, err := cm.writeGoal(ctx, func(o *db.ConversationOptions) bool {
 		if o.Goal == nil || o.Goal.Generation != generation || !o.Goal.Live() {
 			return false
 		}
-		o.Goal.Status, o.Goal.Reason, o.Goal.Evidence = db.GoalPaused, reason, ""
+		o.Goal.Status, o.Goal.Reason, o.Goal.Evidence, o.Goal.Waiting = db.GoalPaused, reason, "", ""
 		return true
-	}); err != nil {
+	})
+	if err != nil {
 		cm.logger.Error("Failed to pause the goal", "reason", reason, "error", err)
+	}
+	if changed {
+		// A turn end held back for the goal is announced now.
+		s.announceSettledTurnEnds(cm.conversationID)
+	}
+	return changed
+}
+
+// pauseGoalAfterTurn pauses the goal at a turn end and tells the agent why.
+func (s *Server) pauseGoalAfterTurn(ctx context.Context, cm *ConversationManager, generation int, reason string) {
+	if s.pauseGoal(ctx, cm, generation, reason) {
+		cm.recordGoalNotice(ctx, goalNoticePaused, "[Goal paused: "+reason+"] Wait for the user; the goal goes on only after /goal resume.",
+			"Goal paused: "+reason+".")
 	}
 }
 
@@ -405,9 +524,9 @@ func (s *Server) pauseGoalsAfterRestart(ctx context.Context) {
 	}
 }
 
-// afterGoalTurn runs when a conversation goes idle. With an active, armed
-// goal it pauses the goal, checks a goal_done claim, or sends the agent back
-// to work.
+// afterGoalTurn runs when a conversation goes idle, and when delegated work
+// it may have waited on ends. With an active, armed goal it pauses the goal,
+// checks a goal_done claim, or sends the agent back to work.
 func (s *Server) afterGoalTurn(conversationID string) {
 	ctx := context.Background()
 	s.mu.Lock()
@@ -421,19 +540,29 @@ func (s *Server) afterGoalTurn(conversationID string) {
 	}
 	// A queued message goes first; the end of its turn is the one to check.
 	<-cm.drainPendingMessages()
-	if cm.IsAgentWorking() {
+	if cm.IsAgentWorking() || cm.loopWillRunTurn() {
 		return
 	}
 	// Work the agent is waiting on wakes it again; check after that turn.
-	if delegated, err := s.hasActiveDelegatedWork(ctx, conversationID); err != nil || delegated {
-		if err != nil {
-			cm.logger.Error("Failed to check delegated work for the goal", "error", err)
-		}
+	// The goal says what it waits for, since that can take long.
+	waiting, err := s.goalWaitingOn(ctx, conversationID)
+	if err != nil {
+		cm.logger.Error("Failed to check delegated work for the goal", "error", err)
+		return
+	}
+	if waiting != "" {
+		s.setGoalWaiting(ctx, cm, waiting)
 		return
 	}
 	if !s.takeGoalArm(conversationID) {
 		return
 	}
+	checking := false
+	defer func() {
+		if !checking {
+			s.endGoalStep(cm)
+		}
+	}()
 	g := cm.goal()
 	if g == nil || g.Status != db.GoalActive {
 		return
@@ -444,7 +573,7 @@ func (s *Server) afterGoalTurn(conversationID string) {
 		return
 	}
 	if stop != "" {
-		s.pauseGoal(ctx, cm, g.Generation, stop)
+		s.pauseGoalAfterTurn(ctx, cm, g.Generation, stop)
 		return
 	}
 	opts, changed, err := cm.writeGoal(ctx, func(o *db.ConversationOptions) bool {
@@ -452,6 +581,7 @@ func (s *Server) afterGoalTurn(conversationID string) {
 			return false
 		}
 		o.Goal.Turns++
+		o.Goal.Waiting = ""
 		if o.Goal.Evidence != "" {
 			o.Goal.Status = db.GoalChecking
 		}
@@ -466,13 +596,95 @@ func (s *Server) afterGoalTurn(conversationID string) {
 	g = opts.Goal
 	switch {
 	case g.Status == db.GoalChecking:
+		checking = true
 		s.startGoalCheck(cm, *g)
 	case g.Turns >= g.Limit:
-		s.pauseGoal(ctx, cm, g.Generation, fmt.Sprintf("turn limit, %d turns", g.Limit))
+		s.pauseGoalAfterTurn(ctx, cm, g.Generation, fmt.Sprintf("turn limit, %d turns", g.Limit))
 	default:
-		s.sendGoalNotice(ctx, cm, goalNoticeContinue,
+		s.sendGoalNotice(ctx, cm, g.Generation, goalNoticeContinue,
 			fmt.Sprintf("[Goal: turn %d of %d] Continue toward the goal. Call goal_done with the evidence when it is fully met.", g.Turns+1, g.Limit),
 			fmt.Sprintf("Goal continues: turn %d of %d.", g.Turns+1, g.Limit))
+	}
+}
+
+// recheckGoal runs afterGoalTurn for the top-level conversation above
+// conversationID, whose delegated work may have ended without waking it.
+func (s *Server) recheckGoal(conversationID string) {
+	s.goalsMu.Lock()
+	none := len(s.goals) == 0
+	s.goalsMu.Unlock()
+	if none {
+		return
+	}
+	for seen := map[string]bool{}; !seen[conversationID]; {
+		seen[conversationID] = true
+		conv, err := s.db.GetConversationByID(context.Background(), conversationID)
+		if err != nil || conv.ParentConversationID == nil {
+			break
+		}
+		conversationID = *conv.ParentConversationID
+	}
+	if s.goalArmed(conversationID) {
+		s.afterGoalTurn(conversationID)
+	}
+}
+
+// goalWaitingOn names the delegated work conversationID waits on, or "".
+func (s *Server) goalWaitingOn(ctx context.Context, conversationID string) (string, error) {
+	held, err := s.hasActiveDelegatedWork(ctx, conversationID)
+	if err != nil || !held {
+		return "", err
+	}
+	var jobs []generated.BackgroundJob
+	if err := s.db.Queries(ctx, func(q *generated.Queries) (err error) {
+		jobs, err = q.ListRunningBackgroundJobs(ctx, conversationID)
+		return err
+	}); err != nil {
+		return "", err
+	}
+	if len(jobs) > 0 {
+		command := jobs[0].Command
+		if line, _, cut := strings.Cut(command, "\n"); cut {
+			command = line + " …"
+		}
+		if len(command) > 80 {
+			command = command[:80] + "…"
+		}
+		if len(jobs) > 1 {
+			return fmt.Sprintf("%d background jobs, the first: %s", len(jobs), command), nil
+		}
+		return "background job: " + command, nil
+	}
+	children, err := s.db.GetSubagents(ctx, conversationID)
+	if err != nil {
+		return "", err
+	}
+	children = slices.DeleteFunc(children, func(c generated.Conversation) bool { return !isDelegatedSubagent(c) })
+	slices.SortStableFunc(children, func(a, b generated.Conversation) int {
+		switch {
+		case a.AgentWorking == b.AgentWorking:
+			return 0
+		case a.AgentWorking:
+			return -1
+		}
+		return 1
+	})
+	if len(children) > 0 && children[0].Slug != nil {
+		return "subagent " + *children[0].Slug, nil
+	}
+	return "delegated work", nil
+}
+
+// setGoalWaiting records what the active goal waits on.
+func (s *Server) setGoalWaiting(ctx context.Context, cm *ConversationManager, waiting string) {
+	if _, _, err := cm.writeGoal(ctx, func(o *db.ConversationOptions) bool {
+		if o.Goal == nil || o.Goal.Status != db.GoalActive || o.Goal.Waiting == waiting {
+			return false
+		}
+		o.Goal.Waiting = waiting
+		return true
+	}); err != nil {
+		cm.logger.Error("Failed to record what the goal waits on", "error", err)
 	}
 }
 
@@ -502,18 +714,28 @@ func (s *Server) goalTurnStop(ctx context.Context, conversationID string) (strin
 }
 
 // startGoalCheck runs the verify command and the reviewer for goal g's
-// claim in the background. /goal off, a new goal and Stop cancel it.
+// claim in the background. /goal off, a new goal and Stop cancel it. It
+// takes over the caller's goal step and ends it.
 func (s *Server) startGoalCheck(cm *ConversationManager, g db.Goal) {
 	ctx, cancel := context.WithCancel(context.Background())
+	check := &goalCheck{cancel: cancel}
 	s.goalsMu.Lock()
 	run := s.goalRunLocked(cm.conversationID)
-	if run.cancelCheck != nil {
-		run.cancelCheck()
+	if run.check != nil {
+		run.check.cancel()
 	}
-	run.cancelCheck = cancel
+	run.check = check
 	s.goalsMu.Unlock()
 	go func() {
-		defer cancel()
+		defer s.endGoalStep(cm)
+		defer func() {
+			cancel()
+			s.goalsMu.Lock()
+			if run := s.goals[cm.conversationID]; run != nil && run.check == check {
+				run.check = nil
+			}
+			s.goalsMu.Unlock()
+		}()
 		s.checkGoal(ctx, cm, g)
 	}()
 }
@@ -528,7 +750,7 @@ func (s *Server) checkGoal(ctx context.Context, cm *ConversationManager, g db.Go
 			if o.Goal == nil || o.Goal.Generation != g.Generation || o.Goal.Status != db.GoalChecking {
 				return false
 			}
-			o.Goal.Evidence = ""
+			o.Goal.Evidence, o.Goal.Waiting = "", ""
 			modify(o.Goal)
 			return true
 		})
@@ -539,7 +761,7 @@ func (s *Server) checkGoal(ctx context.Context, cm *ConversationManager, g db.Go
 	}
 	reject := func(text, display string) {
 		if finish(func(goal *db.Goal) { goal.Status = db.GoalActive }) {
-			s.sendGoalNotice(context.Background(), cm, goalNoticeRejected, "[Goal not accepted yet]\n"+text+"\n\nKeep working.", display)
+			s.sendGoalNotice(context.Background(), cm, g.Generation, goalNoticeRejected, "[Goal not accepted yet]\n"+text+"\n\nKeep working.", display)
 		}
 	}
 	cm.mu.Lock()
@@ -564,20 +786,19 @@ func (s *Server) checkGoal(ctx context.Context, cm *ConversationManager, g db.Go
 	}
 	switch {
 	case err != nil:
-		if finish(func(goal *db.Goal) { goal.Status, goal.Reason = db.GoalPaused, "the reviewer failed: "+err.Error() }) {
+		reason := "the reviewer failed: " + err.Error()
+		if finish(func(goal *db.Goal) { goal.Status, goal.Reason = db.GoalPaused, reason }) {
 			cm.logger.Error("Goal reviewer failed", "error", err)
+			cm.recordGoalNotice(context.Background(), goalNoticePaused, "[Goal paused: "+reason+"] Wait for the user; the goal goes on only after /goal resume.",
+				"Goal paused: "+reason+".")
 		}
 	case goalAccepted(verdict):
-		finish(func(goal *db.Goal) { goal.Status = db.GoalDone })
-		// goal_done goes with the goal. Mid-turn (the user wrote during the
-		// check) it stays until the loop is next rebuilt and refuses calls.
-		if err := cm.resetLoopAfter(false, func() error {
-			if cm.IsAgentWorking() {
-				return errAgentWorking
-			}
-			return nil
-		}); err != nil && !errors.Is(err, errAgentWorking) {
-			cm.logger.Error("Failed to drop goal_done after the goal was accepted", "error", err)
+		// goal_done goes with the goal: the notice drops an idle loop. Mid-turn
+		// (the user wrote during the check) the tool stays until the loop is
+		// next rebuilt and refuses calls.
+		if finish(func(goal *db.Goal) { goal.Status = db.GoalDone }) {
+			cm.recordGoalNotice(context.Background(), goalNoticeAccepted, "[Goal accepted] A reviewer with a fresh context confirmed the goal is met. The goal is done, and goal_done is gone.",
+				"Goal accepted: the reviewer confirmed it is met.")
 		}
 	default:
 		reject("A reviewer with a fresh context checked the work and did not accept it:\n\n"+capText(verdict),
