@@ -47,12 +47,16 @@ func scrubManagedBtwOptions(raw string) (string, bool, error) {
 	_, hasKind := options["kind"]
 	_, hasPointer := options["parent_pointer"]
 	_, hasCommitTour := options["commit_tour"]
-	if !hasKind && !hasPointer && !hasCommitTour {
+	// A goal belongs to the conversation that set it: a copy would run
+	// goal turns of its own toward the same objective.
+	_, hasGoal := options["goal"]
+	if !hasKind && !hasPointer && !hasCommitTour && !hasGoal {
 		return raw, false, nil
 	}
 	delete(options, "kind")
 	delete(options, "parent_pointer")
 	delete(options, "commit_tour")
+	delete(options, "goal")
 	scrubbed, err := json.Marshal(options)
 	return string(scrubbed), true, err
 }

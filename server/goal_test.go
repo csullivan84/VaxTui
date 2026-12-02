@@ -309,3 +309,36 @@ func TestGoalAccepted(t *testing.T) {
 		}
 	}
 }
+
+// A fork does not inherit the goal: it would run goal turns of its own.
+func TestForkDropsTheGoal(t *testing.T) {
+	server, database, _ := newTestServer(t)
+	id := newGoalConversation(t, database)
+	postChatMessage(t, server, id, "echo: hi")
+	waitForIdle(t, server, id)
+	if _, _, err := database.ModifyConversationOptions(t.Context(), id, func(o *db.ConversationOptions) bool {
+		o.Goal = &db.Goal{Objective: "say hi", Status: db.GoalActive, Limit: 3, Generation: 1}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := database.ListMessages(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fork, err := database.ForkConversation(t.Context(), id, msgs[len(msgs)-1].SequenceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g := storedGoal(t, database, fork.ConversationID); g != nil {
+		t.Fatalf("fork goal = %+v, want none", g)
+	}
+	postChatMessage(t, server, fork.ConversationID, "echo: in the fork")
+	waitForIdle(t, server, fork.ConversationID)
+	if kinds, _ := goalNotices(t, database, fork.ConversationID); len(kinds) != 0 {
+		t.Fatalf("fork got goal notices %v", kinds)
+	}
+	if g := storedGoal(t, database, id); g == nil || g.Status != db.GoalActive {
+		t.Fatalf("source goal = %+v, want it still active", g)
+	}
+}
