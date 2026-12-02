@@ -1,0 +1,311 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"shelley.exe.dev/claudetool"
+	"shelley.exe.dev/db"
+	"shelley.exe.dev/llm"
+	"shelley.exe.dev/llm/predictable"
+)
+
+func newGoalConversation(t *testing.T, database *db.DB) string {
+	t.Helper()
+	cwd := t.TempDir()
+	conversation, err := database.CreateConversation(t.Context(), nil, true, &cwd, nil, db.ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conversation.ConversationID
+}
+
+func storedGoal(t *testing.T, database *db.DB, id string) *db.Goal {
+	t.Helper()
+	conversation, err := database.GetConversationByID(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db.ParseConversationOptions(conversation.ConversationOptions).Goal
+}
+
+func waitForGoal(t *testing.T, database *db.DB, id string, want func(*db.Goal) bool) *db.Goal {
+	t.Helper()
+	var g *db.Goal
+	waitFor(t, 20*time.Second, func() bool {
+		g = storedGoal(t, database, id)
+		return g != nil && want(g)
+	})
+	return g
+}
+
+// goalNotices returns the goal notice rows in order: kind and the full text
+// the agent read.
+func goalNotices(t *testing.T, database *db.DB, id string) (kinds, texts []string) {
+	t.Helper()
+	messages, err := database.ListMessages(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range messages {
+		if m.UserData == nil {
+			continue
+		}
+		var data goalNoticeUserData
+		if json.Unmarshal([]byte(*m.UserData), &data) != nil || data.GoalNotice == "" {
+			continue
+		}
+		var msg llm.Message
+		if err := json.Unmarshal([]byte(*m.LlmData), &msg); err != nil {
+			t.Fatal(err)
+		}
+		kinds = append(kinds, data.GoalNotice)
+		texts = append(texts, msg.Content[0].Text)
+	}
+	return kinds, texts
+}
+
+// lastTurnRequest is the newest model request of a turn (one with tools),
+// not a title request.
+func lastTurnRequest(t *testing.T, ps *predictable.Service) *llm.Request {
+	t.Helper()
+	requests := ps.GetRecentRequests()
+	for i := len(requests) - 1; i >= 0; i-- {
+		if len(requests[i].Tools) > 0 {
+			return requests[i]
+		}
+	}
+	t.Fatal("no turn request")
+	return nil
+}
+
+func stopConversation(t *testing.T, s *Server, id string) {
+	t.Helper()
+	w := httptest.NewRecorder()
+	s.handleCancelConversation(w, httptest.NewRequest(http.MethodPost, "/api/conversation/"+id+"/cancel", nil), id)
+	if w.Code != http.StatusOK {
+		t.Fatalf("stop: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// A claim the reviewer accepts ends the goal, and nothing starts another turn.
+func TestGoalAcceptedByTheReviewer(t *testing.T) {
+	t.Parallel()
+	server, database, _ := newTestServer(t)
+	id := newGoalConversation(t, database)
+
+	postChatMessage(t, server, id, "/goal goal_done: the tests pass")
+	g := waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalDone })
+	if g.Turns != 1 || g.Evidence != "" {
+		t.Fatalf("done goal = %+v, want one turn and no pending evidence", g)
+	}
+	waitForIdle(t, server, id)
+	if kinds, _ := goalNotices(t, database, id); !slices.Equal(kinds, []string{goalNoticeStart}) {
+		t.Fatalf("notices = %v, want only the start", kinds)
+	}
+	children, err := database.GetSubagents(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(children) != 1 || db.ParseConversationOptions(children[0].ConversationOptions).Kind != db.GoalReviewKind {
+		t.Fatalf("children = %d, want one goal reviewer", len(children))
+	}
+}
+
+// A failing verify command sends its output back and the goal keeps going,
+// turn after turn, until the turn limit pauses it.
+func TestGoalVerifyFailureRunsToTheTurnLimit(t *testing.T) {
+	t.Parallel()
+	server, database, _ := newTestServer(t)
+	id := newGoalConversation(t, database)
+
+	postChatMessage(t, server, id, "/goal goal_done: it works\nverify: echo boom-output; exit 3")
+	g := waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalPaused })
+	if g.Turns != goalTurnLimit || !strings.HasPrefix(g.Reason, "turn limit") || g.Verify != "echo boom-output; exit 3" {
+		t.Fatalf("paused goal = %+v, want the turn limit after %d turns", g, goalTurnLimit)
+	}
+	kinds, texts := goalNotices(t, database, id)
+	if len(kinds) < 3 || kinds[0] != goalNoticeStart || kinds[1] != goalNoticeRejected || kinds[2] != goalNoticeContinue {
+		t.Fatalf("notices = %v, want start, rejected, then continues", kinds)
+	}
+	if !strings.Contains(texts[1], "boom-output") || !strings.Contains(texts[1], "exit status 3") || !strings.HasSuffix(texts[1], "Keep working.") {
+		t.Fatalf("rejection = %q, want the verify output and exit status", texts[1])
+	}
+	if children, _ := database.GetSubagents(t.Context(), id); len(children) != 0 {
+		t.Fatalf("a reviewer ran after a failing verify command")
+	}
+}
+
+// A reviewer's NOT DONE sends its reasons back and the goal keeps going;
+// Stop pauses it.
+func TestGoalRejectedByTheReviewer(t *testing.T) {
+	t.Parallel()
+	server, database, _ := newTestServer(t)
+	id := newGoalConversation(t, database)
+
+	postChatMessage(t, server, id, "/goal goal_done: reject me")
+	waitFor(t, 20*time.Second, func() bool {
+		kinds, _ := goalNotices(t, database, id)
+		return slices.Contains(kinds, goalNoticeRejected)
+	})
+	_, texts := goalNotices(t, database, id)
+	if !strings.Contains(texts[1], "VERDICT: NOT DONE") {
+		t.Fatalf("rejection = %q, want the reviewer's reasons", texts[1])
+	}
+	stopConversation(t, server, id)
+	g := waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalPaused })
+	if g.Reason != "stopped by you" {
+		t.Fatalf("reason = %q, want stopped by you", g.Reason)
+	}
+}
+
+// A reply ending in a BLOCKED: line pauses the goal with what the agent needs.
+func TestGoalBlockedPauses(t *testing.T) {
+	t.Parallel()
+	server, database, _ := newTestServer(t)
+	id := newGoalConversation(t, database)
+
+	postChatMessage(t, server, id, "/goal echo: BLOCKED: need an API key")
+	g := waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalPaused })
+	if g.Reason != "blocked, waiting for you: need an API key" || g.Turns != 0 {
+		t.Fatalf("paused goal = %+v, want blocked before counting the turn", g)
+	}
+}
+
+// /goal off stops the goal, tells the agent, and takes goal_done away.
+func TestGoalOffTellsTheAgent(t *testing.T) {
+	t.Parallel()
+	server, database, ps := newTestServer(t)
+	id := newGoalConversation(t, database)
+
+	postChatMessage(t, server, id, "/goal echo: BLOCKED: need a decision")
+	waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalPaused })
+	waitForIdle(t, server, id)
+	if !slices.ContainsFunc(lastTurnRequest(t, ps).Tools, func(tool *llm.Tool) bool { return tool.Name == claudetool.GoalDoneName }) {
+		t.Fatal("goal_done missing while the goal was set")
+	}
+
+	postChatMessage(t, server, id, "/goal off")
+	if g := storedGoal(t, database, id); g.Status != db.GoalOff {
+		t.Fatalf("status = %q, want off", g.Status)
+	}
+	postChatMessage(t, server, id, "echo: ok")
+	waitForIdle(t, server, id)
+	req := lastTurnRequest(t, ps)
+	if slices.ContainsFunc(req.Tools, func(tool *llm.Tool) bool { return tool.Name == claudetool.GoalDoneName }) {
+		t.Fatal("goal_done still offered after /goal off")
+	}
+	var told bool
+	for _, m := range req.Messages {
+		for _, c := range m.Content {
+			told = told || strings.Contains(c.Text, "[Goal stopped by the user]")
+		}
+	}
+	if !told {
+		t.Fatal("the agent was not told the goal stopped")
+	}
+	if kinds, _ := goalNotices(t, database, id); !slices.Equal(kinds, []string{goalNoticeStart, goalNoticeOff}) {
+		t.Fatalf("notices = %v, want start then off", kinds)
+	}
+}
+
+// A turn started by a background job notice does not advance the goal; the
+// user's next message does.
+func TestGoalBackgroundTurnDoesNotAdvance(t *testing.T) {
+	t.Parallel()
+	server, database, _ := newTestServer(t)
+	id := newGoalConversation(t, database)
+
+	postChatMessage(t, server, id, "echo: ready")
+	waitForIdle(t, server, id)
+	manager, err := server.getOrCreateConversationManager(t.Context(), id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.takeGoalArm(id)
+	if _, _, err := manager.writeGoal(t.Context(), func(o *db.ConversationOptions) bool {
+		o.Goal = &db.Goal{Objective: "ship it", Status: db.GoalActive, Limit: goalTurnLimit, Generation: 1}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	job := claudetool.BackgroundJob{ID: "job-1", ConversationID: id, Command: "make"}
+	if err := server.queueBackgroundJobNotice(t.Context(), job, backgroundJobUserData{BackgroundJobID: "job-1", Command: "make", Text: `<background_job id="job-1"> finished: ok`}); err != nil {
+		t.Fatal(err)
+	}
+	waitForMessageContaining(t, database, id, "Noted: the background job finished.", 10*time.Second)
+	waitForIdle(t, server, id)
+
+	postChatMessage(t, server, id, "echo: keep going")
+	waitFor(t, 20*time.Second, func() bool {
+		kinds, _ := goalNotices(t, database, id)
+		return slices.Contains(kinds, goalNoticeContinue)
+	})
+	_, texts := goalNotices(t, database, id)
+	if !strings.HasPrefix(texts[0], "[Goal: turn 2 of 25]") {
+		t.Fatalf("first continue = %q, want turn 2: only the user's turn counts", texts[0])
+	}
+	stopConversation(t, server, id)
+}
+
+// A restart pauses live goals; finished ones stay as they are.
+func TestGoalPausedAfterRestart(t *testing.T) {
+	t.Parallel()
+	server, database, _ := newTestServer(t)
+	live, done := newGoalConversation(t, database), newGoalConversation(t, database)
+	for id, status := range map[string]string{live: db.GoalChecking, done: db.GoalDone} {
+		if _, _, err := database.ModifyConversationOptions(t.Context(), id, func(o *db.ConversationOptions) bool {
+			o.Goal = &db.Goal{Objective: "x", Status: status, Evidence: "claimed", Limit: goalTurnLimit, Generation: 1}
+			return true
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server.pauseGoalsAfterRestart(t.Context())
+	if g := storedGoal(t, database, live); g.Status != db.GoalPaused || g.Reason != "Shelley restarted" || g.Evidence != "" {
+		t.Fatalf("live goal after restart = %+v, want paused", g)
+	}
+	if g := storedGoal(t, database, done); g.Status != db.GoalDone {
+		t.Fatalf("done goal after restart = %+v, want unchanged", g)
+	}
+}
+
+func TestParseGoalCommand(t *testing.T) {
+	for _, tc := range []struct {
+		message string
+		want    goalCommand
+		ok      bool
+	}{
+		{"/goal", goalCommand{action: "status"}, true},
+		{"/goal off", goalCommand{action: "off"}, true},
+		{" /goal resume ", goalCommand{action: "resume"}, true},
+		{"/goal fix the build\nverify: make test", goalCommand{action: "start", objective: "fix the build", verify: "make test"}, true},
+		{"/goal fix it\nthen document it", goalCommand{action: "start", objective: "fix it\nthen document it"}, true},
+		{"/goals", goalCommand{}, false},
+		{"set a /goal", goalCommand{}, false},
+	} {
+		got, ok := parseGoalCommand(tc.message)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("parseGoalCommand(%q) = %+v, %v; want %+v, %v", tc.message, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestGoalAccepted(t *testing.T) {
+	for reply, want := range map[string]bool{
+		"All good.\nVERDICT: DONE":       true,
+		"All good.\n**VERDICT: DONE**  ": true,
+		"VERDICT: NOT DONE":              false,
+		"VERDICT: DONE\nBut one thing.":  false,
+		"":                               false,
+	} {
+		if got := goalAccepted(reply); got != want {
+			t.Errorf("goalAccepted(%q) = %v, want %v", reply, got, want)
+		}
+	}
+}

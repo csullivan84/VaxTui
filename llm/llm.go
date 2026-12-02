@@ -282,6 +282,18 @@ func FormatRetryEvent(event RetryEvent) string {
 // hit the output limit and was discarded.
 const OutputLimitNotePrefix = "Your last response hit the output limit"
 
+// GoalNoticePrefix starts every notice Shelley sends about a conversation's
+// /goal. A start or resume notice carries the objective on a line that
+// starts with GoalObjectivePrefix.
+const (
+	GoalNoticePrefix    = "[Goal"
+	GoalObjectivePrefix = "Objective: "
+)
+
+// GoalReviewPrefix starts the prompt of a goal reviewer, which must end its
+// reply with a line "VERDICT: DONE" or "VERDICT: NOT DONE".
+const GoalReviewPrefix = "You are reviewing whether a goal is met."
+
 type Message struct {
 	Role      MessageRole `json:"Role"`
 	Content   []Content   `json:"Content"`

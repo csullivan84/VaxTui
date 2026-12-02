@@ -307,6 +307,10 @@ type ConversationOptions struct {
 	// tool mid-conversation (the Compact in Place button): they asked for a
 	// compaction, not for an agent that watches its context.
 	DisableCompactNudges bool `json:"disable_compact_nudges,omitempty"`
+	// Goal is the conversation's /goal: an objective the agent keeps working
+	// toward until a verify command and a reviewer accept it. Internal: only
+	// the /goal command sets it.
+	Goal *Goal `json:"goal,omitempty"`
 }
 
 // ParseConversationOptions parses a JSON string into ConversationOptions.

@@ -213,6 +213,23 @@ func (s *Service) Do(ctx context.Context, req *llm.Request) (*llm.Response, erro
 	if strings.HasPrefix(inputText, "<next_prompt_suggestion>") {
 		return s.makeNextPromptSuggestionResponse(req, inputTokens), nil
 	}
+	// Shelley's goal notices: a start or resume stands for its objective, so
+	// the objective is a prompt this model knows; any other notice (continue,
+	// not accepted) gets a plain reply that ends the turn.
+	if strings.HasPrefix(inputText, llm.GoalNoticePrefix) {
+		objective, ok := goalObjective(inputText)
+		if !ok {
+			return s.makeResponse("Still working toward the goal.", inputTokens), nil
+		}
+		inputText = objective
+	}
+	// A goal reviewer accepts unless the evidence says "reject me".
+	if strings.HasPrefix(inputText, llm.GoalReviewPrefix) {
+		if strings.Contains(inputText, "reject me") {
+			return s.makeResponse("The evidence asks to be rejected.\nVERDICT: NOT DONE", inputTokens), nil
+		}
+		return s.makeResponse("Checked the working directory.\nVERDICT: DONE", inputTokens), nil
+	}
 
 	// A conversation's title: its first message, as a model would sum it up
 	// (the server makes it a slug), so each conversation's title is its own.
@@ -441,6 +458,11 @@ func (s *Service) Do(ctx context.Context, req *llm.Request) (*llm.Response, erro
 			return s.makeToolResponse("compact_in_place", json.RawMessage(input), inputTokens), nil
 		}
 
+		if evidence, ok := strings.CutPrefix(inputText, "goal_done: "); ok {
+			input, _ := json.Marshal(map[string]string{"evidence": evidence})
+			return s.makeToolResponse("goal_done", input, inputTokens), nil
+		}
+
 		if input, ok := strings.CutPrefix(inputText, "message_user: "); ok {
 			return s.makeToolResponse("message_user", json.RawMessage(input), inputTokens), nil
 		}
@@ -480,6 +502,16 @@ func (s *Service) Do(ctx context.Context, req *llm.Request) (*llm.Response, erro
 		// Default response for undefined inputs
 		return s.makeResponse("edit predictable.go to add a response for that one...", inputTokens), nil
 	}
+}
+
+// goalObjective returns the objective line of a goal start or resume notice.
+func goalObjective(notice string) (string, bool) {
+	for _, line := range strings.Split(notice, "\n") {
+		if objective, ok := strings.CutPrefix(line, llm.GoalObjectivePrefix); ok {
+			return strings.TrimSpace(objective), true
+		}
+	}
+	return "", false
 }
 
 // trailingOutputLimitNotes counts the output-limit notes at the end of
@@ -1391,6 +1423,14 @@ func (s *Service) makeToolSmorgasbordResponse(inputTokens uint64) *llm.Response 
 		Type:      llm.ContentTypeToolUse,
 		ToolName:  "message_user",
 		ToolInput: json.RawMessage(`{"text":"On it.","reply_to":2,"reaction":"👍"}`),
+	})
+
+	// goal_done tool (present while the conversation has a /goal)
+	content = append(content, llm.Content{
+		ID:        fmt.Sprintf("tool_goal_done_%d", (baseNano+21)%1000),
+		Type:      llm.ContentTypeToolUse,
+		ToolName:  "goal_done",
+		ToolInput: json.RawMessage(`{"evidence":"go test ./... passes"}`),
 	})
 
 	// browser: screencast_stop action (tests screencast UI widget)

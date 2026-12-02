@@ -1102,8 +1102,8 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if req.ConversationOptions != nil &&
-		(req.ConversationOptions.Kind != "" || req.ConversationOptions.ParentPointer != nil || req.ConversationOptions.CommitTour != nil || req.ConversationOptions.SystemPrompt != "") {
-		http.Error(w, "kind, parent_pointer, commit_tour, and system_prompt are internal conversation options", http.StatusBadRequest)
+		(req.ConversationOptions.Kind != "" || req.ConversationOptions.ParentPointer != nil || req.ConversationOptions.CommitTour != nil || req.ConversationOptions.SystemPrompt != "" || req.ConversationOptions.Goal != nil) {
+		http.Error(w, "kind, parent_pointer, commit_tour, system_prompt, and goal are internal conversation options", http.StatusBadRequest)
 		return
 	}
 
@@ -1403,6 +1403,9 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 	if s.handleCompactDebugCommand(ctx, w, manager, req.Message) {
 		return
 	}
+	if s.handleGoalCommand(ctx, w, manager, llmService, modelID, req.Message, "") {
+		return
+	}
 
 	// Slash-command hook: if the message starts with /<name> and a matching
 	// executable exists at ~/.config/shelley/hooks/slash/<name>, run it and
@@ -1460,6 +1463,12 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 	if senderUserData != nil {
 		senderUserData.Text = req.Message
 		ctx = contextWithTurnUserData(ctx, *senderUserData)
+	}
+
+	// The user's own message advances a goal; one from another conversation
+	// does not.
+	if senderUserData == nil {
+		s.armGoal(conversationID)
 	}
 
 	// Create user message
@@ -1651,6 +1660,10 @@ func (s *Server) handleNewConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.handleGoalCommand(ctx, w, manager, llmService, modelID, req.Message, conversationID) {
+		return
+	}
+
 	// Slash-command hook: see handleChatConversation for semantics.
 	slashResult := RunSlashCommandHook(SlashCommandHookInput{
 		RawMessage:        req.Message,
@@ -1746,6 +1759,9 @@ func (s *Server) handleCancelConversation(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
+
+	// Stop pauses a goal, so the stopped turn's end does not start another.
+	s.pauseGoalForStop(ctx, conversationID)
 
 	// Cancel detached transcription work and clear the durable queue, then
 	// cancel the parent loop and the remaining child tree. The subagent tree is
@@ -4205,8 +4221,8 @@ func validateModelReasoningLevel(model *ModelInfo, level string) string {
 }
 
 func validateConversationOptions(opts db.ConversationOptions) string {
-	if opts.Kind != "" || opts.ParentPointer != nil || opts.CommitTour != nil || opts.SystemPrompt != "" {
-		return "kind, parent_pointer, commit_tour, and system_prompt are internal conversation options"
+	if opts.Kind != "" || opts.ParentPointer != nil || opts.CommitTour != nil || opts.SystemPrompt != "" || opts.Goal != nil {
+		return "kind, parent_pointer, commit_tour, system_prompt, and goal are internal conversation options"
 	}
 	for name, v := range opts.ToolOverrides {
 		if v != "on" && v != "off" {

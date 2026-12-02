@@ -96,6 +96,9 @@ type ToolSetConfig struct {
 	// UserChat, if set, is the external chat message_user's messages also
 	// go to.
 	UserChat UserChat
+	// GoalClaimer, if set, provides the goal_done tool. The server sets it
+	// while the conversation has a goal.
+	GoalClaimer GoalClaimer
 	// BackgroundJobs is told about bash commands moved to the background.
 	BackgroundJobs BackgroundJobs
 	// BashBackgroundAfter overrides DefaultBashBackgroundAfter when nonzero.
@@ -364,6 +367,10 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 	}
 
 	tools = FilterTools(tools, cfg.ToolOverrides, cfg.DisableAllTools)
+	// goal_done belongs to the /goal the user set, not to the tool choices.
+	if cfg.GoalClaimer != nil {
+		tools = append(tools, GoalDoneTool(cfg.GoalClaimer))
+	}
 	return &ToolSet{
 		tools:      tools,
 		cleanup:    cleanup,

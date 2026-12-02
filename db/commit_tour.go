@@ -59,9 +59,15 @@ func (db *DB) CreateCommitTourWorker(ctx context.Context, parentID, worktree, mo
 		shortHash = shortHash[:7]
 	}
 	slug := fmt.Sprintf("tour-%s-%s", strings.ToLower(shortHash), strings.ToLower(conversationID))
+	return db.createWorker(ctx, conversationID, slug, parentID, worktree, model, opts)
+}
+
+// createWorker atomically creates an internal child conversation (a worker)
+// whose options carry its kind, so conversationRoleOf treats it as one.
+func (db *DB) createWorker(ctx context.Context, conversationID, slug, parentID, cwd, model string, opts ConversationOptions) (*generated.Conversation, error) {
 	optsJSON, err := json.Marshal(opts)
 	if err != nil {
-		return nil, fmt.Errorf("marshal commit tour worker options: %w", err)
+		return nil, fmt.Errorf("marshal worker options: %w", err)
 	}
 
 	var conversation generated.Conversation
@@ -70,7 +76,7 @@ func (db *DB) CreateCommitTourWorker(ctx context.Context, parentID, worktree, mo
 		conversation, err = q.CreateSubagentConversation(ctx, generated.CreateSubagentConversationParams{
 			ConversationID:       conversationID,
 			Slug:                 &slug,
-			Cwd:                  &worktree,
+			Cwd:                  &cwd,
 			ParentConversationID: &parentID,
 		})
 		if err != nil {

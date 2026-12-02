@@ -456,7 +456,10 @@ type Server struct {
 	transcriptionJobs map[string]transcriptionJob
 	// reflectionEmoji fetches the VM emoji for the favicon. Tests replace it to
 	// cover reflection-present and standalone behavior without ambient metadata.
-	reflectionEmoji           func(context.Context) string
+	reflectionEmoji func(context.Context) string
+	// goals holds each conversation's goal run state (see goal.go).
+	goalsMu                   sync.Mutex
+	goals                     map[string]*goalRun
 	commitTourMu              sync.Mutex
 	commitTourJobs            map[string]*commitTourJob
 	commitTourRun             commitTourRunner
@@ -1768,6 +1771,7 @@ func (s *Server) publishConversationState(state ConversationState) {
 		delete(s.owedTurnEnds, state.ConversationID)
 		s.mu.Unlock()
 	} else {
+		go s.afterGoalTurn(state.ConversationID)
 		s.refreshDiskSpace(context.Background())
 		notifEvent = s.announceTurnEnd(state.ConversationID, state.Model)
 	}
@@ -2088,6 +2092,7 @@ func (s *Server) StartWithListeners(tcpListener net.Listener, socketPath string)
 	// records durable interruption bits and clears them, while an
 	// upgrade-with-restart hands back the conversations that were mid-turn so we
 	// can resume them once the server is up.
+	s.pauseGoalsAfterRestart(context.Background())
 	resumeTurns, err := s.db.ConsumeResumeAfterUpgrade(context.Background(), s.recoverInterruptedSubagents)
 	if db.IsDiskFull(err) {
 		// Serve anyway, or the user only sees the proxy's bare 502 instead of

@@ -2427,6 +2427,9 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 	toolSetConfig.InPlaceCompactor = inPlaceCompactor{cm: cm, generation: generation}
 	toolSetConfig.UserMessageFinder = cm.userMessageFinder()
 	toolSetConfig.UserChat = cm.userChat
+	if role == roleTopLevel && goalHasTool(conversationOpts.Goal) {
+		toolSetConfig.GoalClaimer = goalClaimer{cm: cm}
+	}
 	toolSet := claudetool.NewToolSet(processCtx, toolSetConfig)
 	var nudger *contextNudger
 	if claudetool.IsToolEnabled(claudetool.CompactInPlaceName, toolSetConfig.ToolOverrides, toolSetConfig.DisableAllTools) &&
