@@ -44,6 +44,7 @@ for (const metadata of [
   { distilled: "true" },
   { cwd_change: true, from: "/old", to: "/new" },
   { context_nudge: true },
+  { output_limit_note: true },
   { mcp_server_change: "added", server_name: "test" },
   { sender_conversation_id: "incomplete-provenance" },
 ]) {

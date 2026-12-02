@@ -451,6 +451,20 @@ export function contextNudge(message: Message): { size: string; index: string } 
   }
 }
 
+// The note the agent loop sends after a reply hit the output limit (see
+// recordOutputLimitNote). The agent reads it but the user didn't type it, so it
+// renders as a status line.
+export function isOutputLimitNote(message: Message): boolean {
+  if (!message.user_data) return false;
+  try {
+    const userData =
+      typeof message.user_data === "string" ? JSON.parse(message.user_data) : message.user_data;
+    return userData?.output_limit_note === true;
+  } catch {
+    return false;
+  }
+}
+
 // Helper to check if a message was copied verbatim into the current generation
 // by a compaction (distill_method=compact). The UI collapses these behind a
 // single "messages carried forward" band so the re-played tail isn't

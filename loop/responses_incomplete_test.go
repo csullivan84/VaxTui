@@ -195,7 +195,13 @@ func TestResponsesIncompleteStopsBeforeTools(t *testing.T) {
 						continue
 					}
 					t.Run(fmt.Sprintf("%s/sse=%t/%s/%s", provider.name, sse, reason.reason, output.name), func(t *testing.T) {
-						fake := &fakeResponses{t: t, provider: provider, sse: sse, maxCalls: 1, respond: func(int) map[string]any {
+						// A length stop is answered twice with a note asking the model
+						// to go on; the third in a row ends the turn.
+						calls := 1
+						if reason.errorType == llm.ErrorTypeTruncation {
+							calls = 3
+						}
+						fake := &fakeResponses{t: t, provider: provider, sse: sse, maxCalls: calls, respond: func(int) map[string]any {
 							return responsesBody("incomplete", reason.reason, output.output(), 17)
 						}}
 						work, rec := newWorkTool(), &runRecorder{}
@@ -206,17 +212,17 @@ func TestResponsesIncompleteStopsBeforeTools(t *testing.T) {
 						if err != nil {
 							t.Fatal(err)
 						}
-						if len(fake.requests) != 1 {
-							t.Fatalf("model requests = %d, want 1 (no retry or continuation)", len(fake.requests))
+						if len(fake.requests) != calls {
+							t.Fatalf("model requests = %d, want %d", len(fake.requests), calls)
 						}
 						if work.runs.Load() != 0 || rec.toolResponses != 0 || rec.successful != 0 {
 							t.Fatalf("tool runs=%d tool responses=%d successful requests=%d, want none", work.runs.Load(), rec.toolResponses, rec.successful)
 						}
-						if len(rec.responses) != 2 {
-							t.Fatalf("recorded %d messages, want raw response and error: %+v", len(rec.responses), rec.responses)
+						if len(rec.responses) != calls+1 {
+							t.Fatalf("recorded %d messages, want %d raw responses and error: %+v", len(rec.responses), calls, rec.responses)
 						}
 
-						raw, notice := rec.responses[0], rec.responses[1]
+						raw, notice := rec.responses[0], rec.responses[calls]
 						if !raw.Message.ExcludedFromContext || raw.Message.EndOfTurn || raw.Message.ErrorType != llm.ErrorTypeNone {
 							t.Fatalf("raw response must be excluded, not end the turn, and not be an error: %+v", raw.Message)
 						}

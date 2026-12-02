@@ -305,10 +305,11 @@ func TestSubagentErrorStaysPut(t *testing.T) {
 		prompt    string
 		errorType llm.ErrorType
 		want      string // what the parent must be told
+		notes     int    // output-limit notes the child sends before giving up
 	}{
-		{"error: boom", llm.ErrorTypeLLMRequest, "boom"},
-		{"maxTokens", llm.ErrorTypeTruncation, "truncated"},
-		{"refusal", llm.ErrorTypeRefusal, "declined"},
+		{"error: boom", llm.ErrorTypeLLMRequest, "boom", 0},
+		{"maxTokens", llm.ErrorTypeTruncation, "truncated", 2},
+		{"refusal", llm.ErrorTypeRefusal, "declined", 0},
 	} {
 		t.Run(tc.prompt, func(t *testing.T) {
 			server, database, held, parent := newBtwTest(t)
@@ -321,6 +322,9 @@ func TestSubagentErrorStaysPut(t *testing.T) {
 				t.Fatal(err)
 			}
 			held.waitCall(t, parentMessage(parent, tc.prompt)).Release()
+			for range tc.notes {
+				held.waitCallPrefix(t, llm.OutputLimitNotePrefix).Release()
+			}
 			errorRow := waitForErrorRow(t, database, child.ConversationID)
 			if errorRow.ErrorType != tc.errorType {
 				t.Fatalf("child error row = %+v, want %s", errorRow, tc.errorType)

@@ -761,6 +761,23 @@ func (cm *ConversationManager) recordContextNudge(ctx context.Context, size stri
 	return message, cm.publishCreated(ctx, *created)
 }
 
+// recordOutputLimitNote records the note the loop sends after a reply hit the
+// output limit: a user message the agent reads but the user didn't type,
+// marked output_limit_note so the UI shows it as a status line.
+func (cm *ConversationManager) recordOutputLimitNote(ctx context.Context, message llm.Message) error {
+	created, err := cm.db.CreateMessage(ctx, db.CreateMessageParams{
+		ConversationID: cm.conversationID,
+		Type:           db.MessageTypeUser,
+		LLMData:        message,
+		UserData:       map[string]any{"output_limit_note": true},
+		UsageData:      llm.Usage{},
+	})
+	if err != nil {
+		return fmt.Errorf("record output limit note: %w", err)
+	}
+	return cm.publishCreated(ctx, *created)
+}
+
 // lastContextWindowSize returns the context size reported by the newest of
 // rows (one generation's context rows) that carries usage.
 func lastContextWindowSize(rows []generated.Message) uint64 {

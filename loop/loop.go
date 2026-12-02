@@ -49,9 +49,12 @@ type Config struct {
 	History       []llm.Message
 	Tools         []*llm.Tool
 	RecordMessage MessageRecordFunc
-	RecordWarning WarningRecordFunc
-	Logger        *slog.Logger
-	System        []llm.SystemContent
+	// RecordOutputLimitNote records the note sent to the model after a reply
+	// hit the output limit; see Hooks.OnOutputLimitNote.
+	RecordOutputLimitNote func(context.Context, llm.Message) error
+	RecordWarning         WarningRecordFunc
+	Logger                *slog.Logger
+	System                []llm.SystemContent
 	// GitTracker, if set, is checked for git state changes at the end of
 	// each turn, and OnGitStateChange is called with each change.
 	GitTracker       *gitstate.Tracker
@@ -106,31 +109,32 @@ type Injection struct {
 // Loop manages a conversation turn with an LLM including tool execution and message recording.
 // Notably, when the turn ends, the "Loop" is over. TODO: maybe rename to Turn?
 type Loop struct {
-	llm              llm.Service
-	modelID          string
-	tools            []*llm.Tool
-	recordMessage    MessageRecordFunc
-	recordWarning    WarningRecordFunc
-	history          []llm.Message
-	messageQueue     []llm.Message
-	totalUsage       llm.Usage
-	mu               sync.Mutex
-	logger           *slog.Logger
-	system           []llm.SystemContent
-	gitTracker       *gitstate.Tracker
-	onGitStateChange GitStateChangeFunc
-	onToolProgress   llm.ToolProgressFunc
-	onStreamDelta    func(llm.StreamDelta)
-	onStreamDone     func()
-	onSuccess        func(*llm.Request)
-	injectMessages   func(ctx context.Context) (Injection, error)
-	rewriteReply     func(context.Context, llm.Message) (llm.Message, bool)
-	onTurnStart      func()
-	thinkingLevel    llm.ThinkingLevel
-	promptCacheKey   string
-	notify           chan struct{} // signaled when a message is queued or retry requested
-	retryPending     bool          // set by Retry() to re-run processLLMRequest with current history
-	startingTurn     bool          // Go took a turn and is calling onTurnStart
+	llm                   llm.Service
+	modelID               string
+	tools                 []*llm.Tool
+	recordMessage         MessageRecordFunc
+	recordOutputLimitNote func(context.Context, llm.Message) error
+	recordWarning         WarningRecordFunc
+	history               []llm.Message
+	messageQueue          []llm.Message
+	totalUsage            llm.Usage
+	mu                    sync.Mutex
+	logger                *slog.Logger
+	system                []llm.SystemContent
+	gitTracker            *gitstate.Tracker
+	onGitStateChange      GitStateChangeFunc
+	onToolProgress        llm.ToolProgressFunc
+	onStreamDelta         func(llm.StreamDelta)
+	onStreamDone          func()
+	onSuccess             func(*llm.Request)
+	injectMessages        func(ctx context.Context) (Injection, error)
+	rewriteReply          func(context.Context, llm.Message) (llm.Message, bool)
+	onTurnStart           func()
+	thinkingLevel         llm.ThinkingLevel
+	promptCacheKey        string
+	notify                chan struct{} // signaled when a message is queued or retry requested
+	retryPending          bool          // set by Retry() to re-run processLLMRequest with current history
+	startingTurn          bool          // Go took a turn and is calling onTurnStart
 }
 
 // NewLoop creates a new Loop instance with the provided configuration
@@ -141,27 +145,28 @@ func NewLoop(config Config) *Loop {
 	}
 
 	return &Loop{
-		llm:              config.LLM,
-		modelID:          config.ModelID,
-		history:          config.History,
-		tools:            config.Tools,
-		recordMessage:    config.RecordMessage,
-		recordWarning:    config.RecordWarning,
-		messageQueue:     make([]llm.Message, 0),
-		logger:           logger,
-		system:           config.System,
-		gitTracker:       config.GitTracker,
-		onGitStateChange: config.OnGitStateChange,
-		onToolProgress:   config.OnToolProgress,
-		onStreamDelta:    config.OnStreamDelta,
-		onStreamDone:     config.OnStreamDone,
-		onSuccess:        config.OnSuccessfulRequest,
-		injectMessages:   config.InjectMessages,
-		rewriteReply:     config.RewriteFinalReply,
-		onTurnStart:      config.OnTurnStart,
-		thinkingLevel:    config.ThinkingLevel,
-		promptCacheKey:   config.PromptCacheKey,
-		notify:           make(chan struct{}, 1),
+		llm:                   config.LLM,
+		modelID:               config.ModelID,
+		history:               config.History,
+		tools:                 config.Tools,
+		recordMessage:         config.RecordMessage,
+		recordOutputLimitNote: config.RecordOutputLimitNote,
+		recordWarning:         config.RecordWarning,
+		messageQueue:          make([]llm.Message, 0),
+		logger:                logger,
+		system:                config.System,
+		gitTracker:            config.GitTracker,
+		onGitStateChange:      config.OnGitStateChange,
+		onToolProgress:        config.OnToolProgress,
+		onStreamDelta:         config.OnStreamDelta,
+		onStreamDone:          config.OnStreamDone,
+		onSuccess:             config.OnSuccessfulRequest,
+		injectMessages:        config.InjectMessages,
+		rewriteReply:          config.RewriteFinalReply,
+		onTurnStart:           config.OnTurnStart,
+		thinkingLevel:         config.ThinkingLevel,
+		promptCacheKey:        config.PromptCacheKey,
+		notify:                make(chan struct{}, 1),
 	}
 }
 
@@ -448,6 +453,15 @@ func (l *Loop) hooks() Hooks {
 				return err
 			}
 			l.appendContext(r.Message)
+			return nil
+		},
+		OnOutputLimitNote: func(ctx context.Context, m llm.Message) error {
+			if l.recordOutputLimitNote != nil {
+				if err := l.recordOutputLimitNote(ctx, m); err != nil {
+					return err
+				}
+			}
+			l.appendContext(m)
 			return nil
 		},
 		OnWarning: l.recordWarning,

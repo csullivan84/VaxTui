@@ -278,6 +278,10 @@ func FormatRetryEvent(event RetryEvent) string {
 }
 
 // Message represents a message in the conversation.
+// OutputLimitNotePrefix starts the note the agent loop sends after a reply
+// hit the output limit and was discarded.
+const OutputLimitNotePrefix = "Your last response hit the output limit"
+
 type Message struct {
 	Role      MessageRole `json:"Role"`
 	Content   []Content   `json:"Content"`

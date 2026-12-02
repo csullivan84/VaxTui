@@ -19,6 +19,9 @@ type runTestService struct {
 	first    []llm.Content
 	response *llm.Response
 	failure  error
+	// script, if set, answers request i with script[i], repeating its last
+	// response once it runs out.
+	script []*llm.Response
 }
 
 func TestRunDynamicToolEndTurn(t *testing.T) {
@@ -137,6 +140,9 @@ func TestRunConditionalTurnEndingToolMustBeCalledAlone(t *testing.T) {
 
 func (s *runTestService) Do(_ context.Context, req *llm.Request) (*llm.Response, error) {
 	s.requests = append(s.requests, req)
+	if len(s.script) > 0 {
+		return s.script[min(len(s.requests), len(s.script))-1], nil
+	}
 	if len(s.requests) == 1 {
 		if s.response != nil || s.failure != nil {
 			return s.response, s.failure
@@ -652,7 +658,7 @@ func TestRunRewriteFinalError(t *testing.T) {
 		wantErr   bool
 	}{
 		{"request failed", &runTestService{failure: errors.New("boom")}, llm.ErrorTypeLLMRequest, true},
-		{"truncated", &runTestService{response: &llm.Response{Role: llm.MessageRoleAssistant, StopReason: llm.StopReasonMaxTokens, Content: llm.TextContent("partial")}}, llm.ErrorTypeTruncation, false},
+		{"truncated", &runTestService{script: []*llm.Response{{Role: llm.MessageRoleAssistant, StopReason: llm.StopReasonMaxTokens, Content: llm.TextContent("partial")}}}, llm.ErrorTypeTruncation, false},
 		{"refused", &runTestService{response: &llm.Response{Role: llm.MessageRoleAssistant, StopReason: llm.StopReasonRefusal}}, llm.ErrorTypeRefusal, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -697,6 +703,104 @@ func TestRunRewriteFinalError(t *testing.T) {
 			}
 			if !marker.EndOfTurn || !marker.ExcludedFromContext {
 				t.Fatalf("last row = %+v, want the tool's end-of-turn marker", marker)
+			}
+		})
+	}
+}
+
+// A reply cut off at the output limit is recorded out of context and the model
+// is told so and continues, up to twice in a row; a third cut in a row ends the
+// turn with the truncation error. Any other reply resets the count.
+func TestRunContinuesAfterOutputLimit(t *testing.T) {
+	cut := func(content ...llm.Content) *llm.Response {
+		return &llm.Response{Role: llm.MessageRoleAssistant, StopReason: llm.StopReasonMaxTokens, Content: content}
+	}
+	text := llm.Content{Type: llm.ContentTypeText, Text: "partial"}
+	call := llm.Content{Type: llm.ContentTypeToolUse, ID: "w", ToolName: "work", ToolInput: json.RawMessage(`{"pa`)}
+	thinking := llm.Content{Type: llm.ContentTypeThinking, Thinking: "hmm"}
+	work := &llm.Response{Role: llm.MessageRoleAssistant, StopReason: llm.StopReasonToolUse, Content: []llm.Content{
+		{Type: llm.ContentTypeToolUse, ID: "ok", ToolName: "work", ToolInput: json.RawMessage(`{}`)},
+	}}
+	done := &llm.Response{Role: llm.MessageRoleAssistant, StopReason: llm.StopReasonEndTurn, Content: llm.TextContent("done")}
+	for _, tc := range []struct {
+		name      string
+		script    []*llm.Response
+		wantNotes []string
+		wantError bool
+	}{
+		{"cut mid-text", []*llm.Response{cut(text), done}, []string{"cut off mid-text"}, false},
+		{"cut in a tool call", []*llm.Response{cut(text, call), done}, []string{"inside a tool call"}, false},
+		{"cut while thinking", []*llm.Response{cut(thinking), done}, []string{"still thinking"}, false},
+		{"three in a row", []*llm.Response{cut(text)}, []string{"mid-text", "mid-text"}, true},
+		{"count resets", []*llm.Response{cut(text), cut(text), work, cut(text), cut(text), done}, []string{"mid-text", "mid-text", "mid-text", "mid-text"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			service := &runTestService{script: tc.script}
+			var recorded, notes []llm.Message
+			ran := 0
+			err := Run(t.Context(), RunConfig{
+				LLM:      service,
+				Messages: []llm.Message{llm.UserStringMessage("start")},
+				Tools: []*llm.Tool{{Name: "work", Run: func(context.Context, json.RawMessage) llm.ToolOut {
+					ran++
+					return llm.ToolOut{LLMContent: llm.TextContent("worked")}
+				}}},
+				Logger: slog.New(slog.DiscardHandler),
+				Hooks: Hooks{
+					OnResponse: func(_ context.Context, r Response) error {
+						recorded = append(recorded, r.Message)
+						return nil
+					},
+					OnToolResponse: func(_ context.Context, r ToolResponse) error { return nil },
+					OnOutputLimitNote: func(_ context.Context, m llm.Message) error {
+						notes = append(notes, m)
+						return nil
+					},
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(notes) != len(tc.wantNotes) {
+				t.Fatalf("sent %d notes, want %d: %+v", len(notes), len(tc.wantNotes), notes)
+			}
+			for i, want := range tc.wantNotes {
+				if notes[i].Role != llm.MessageRoleUser || !strings.Contains(notes[i].Content[0].Text, want) {
+					t.Fatalf("note %d = %+v, want a user note containing %q", i, notes[i], want)
+				}
+			}
+			cuts := 0
+			for _, m := range recorded {
+				if m.ExcludedFromContext {
+					cuts++
+				}
+			}
+			if wantCuts := len(tc.wantNotes) + map[bool]int{true: 1}[tc.wantError]; cuts != wantCuts {
+				t.Fatalf("recorded %d cut replies out of context, want %d", cuts, wantCuts)
+			}
+			last := recorded[len(recorded)-1]
+			if got := last.ErrorType == llm.ErrorTypeTruncation && last.EndOfTurn; got != tc.wantError {
+				t.Fatalf("last row %+v: truncation error %v, want %v", last, got, tc.wantError)
+			}
+			// No cut reply reaches a later request, and each note follows
+			// what came before it.
+			for _, req := range service.requests {
+				for _, m := range req.Messages {
+					for _, c := range m.Content {
+						if c.Text == "partial" || c.ID == "w" {
+							t.Fatalf("request carried the cut reply: %+v", req.Messages)
+						}
+					}
+				}
+			}
+			if len(notes) > 0 {
+				second := service.requests[1].Messages
+				if got := second[len(second)-1].Content[0].Text; got != notes[0].Content[0].Text {
+					t.Fatalf("second request ends with %q, want the first note", got)
+				}
+			}
+			if tc.name == "count resets" && ran != 1 {
+				t.Fatalf("ran the tool %d times, want 1", ran)
 			}
 		})
 	}

@@ -18,6 +18,9 @@
   <!-- A context-size nudge for the agent (auto compaction); same treatment. -->
   <ContextNudgeMessage v-else-if="isContextNudge" :message="message" />
 
+  <!-- The note sent after a reply hit the output limit; same treatment. -->
+  <OutputLimitNoteMessage v-else-if="isOutputLimit" />
+
   <!-- system: render nothing. -->
   <template v-else-if="message.type === 'system'" />
 
@@ -288,6 +291,7 @@ import {
   type Usage,
   cwdChange,
   contextNudge,
+  isOutputLimitNote,
   isDistillStatusMessage,
 } from "../../types";
 import { type MarkdownMode } from "../../services/settings";
@@ -306,6 +310,7 @@ import InPlaceCompactionMessage from "./InPlaceCompactionMessage.vue";
 import DistillStatusMessage from "./DistillStatusMessage.vue";
 import CwdChangeMessage from "./CwdChangeMessage.vue";
 import ContextNudgeMessage from "./ContextNudgeMessage.vue";
+import OutputLimitNoteMessage from "./OutputLimitNoteMessage.vue";
 import ErrorRetryButton from "./ErrorRetryButton.vue";
 import RefusalContinueButton from "./RefusalContinueButton.vue";
 import { RefusalContinueKey } from "./refusalContinue";
@@ -366,6 +371,7 @@ function shouldRenderMarkdown(
 const isDistill = computed(() => isDistillStatusMessage(props.message));
 const isCwdChange = computed(() => cwdChange(props.message) !== null);
 const isContextNudge = computed(() => contextNudge(props.message) !== null);
+const isOutputLimit = computed(() => isOutputLimitNote(props.message));
 
 // ---- Action bar state (show on hover or tap) ----
 // One action bar per content entity, keyed by entity key ("main" for the

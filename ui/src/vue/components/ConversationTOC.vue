@@ -153,6 +153,7 @@ import { computed, inject, nextTick, onUnmounted, ref, watch } from "vue";
 import Popover from "primevue/popover";
 import {
   contextNudge,
+  isOutputLimitNote,
   isCompactionCarried,
   type Message,
   type LLMContent,
@@ -411,7 +412,7 @@ function buildEntries(
       });
       continue;
     }
-    if (contextNudge(m)) continue;
+    if (contextNudge(m) || isOutputLimitNote(m)) continue;
 
     const llm = llmData(m);
     const content = (llm?.Content || []) as LLMContent[];

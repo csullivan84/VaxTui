@@ -176,6 +176,20 @@ func (s *Service) Do(ctx context.Context, req *llm.Request) (*llm.Response, erro
 			}
 		}
 	}
+	// After a reply cut off at the output limit the loop sends a note; answer
+	// the prompt before the notes instead. "maxTokens" is cut every time,
+	// "maxTokens once" only the first time.
+	if notes := trailingOutputLimitNotes(req.Messages); notes > 0 && notes < len(req.Messages) {
+		inputText = ""
+		for _, content := range req.Messages[len(req.Messages)-1-notes].Content {
+			if content.Type == llm.ContentTypeText {
+				inputText = strings.TrimSpace(content.Text)
+			}
+		}
+		if inputText == "maxTokens once" {
+			return s.makeResponse("Continued in smaller pieces after the output limit.", inputTokens), nil
+		}
+	}
 	// Shelley's notice that a background job finished: before unwrapping, so
 	// text a user typed (inside its own envelope) isn't taken for one. Other
 	// notices (a lost job) get the fallback, as any message it doesn't know.
@@ -303,7 +317,7 @@ func (s *Service) Do(ctx context.Context, req *llm.Request) (*llm.Response, erro
 		// sometimes send it; the loop coerces it to the schema's array.
 		return s.makeStringifiedPatchToolResponse(inputTokens), nil
 
-	case "maxTokens":
+	case "maxTokens", "maxTokens once":
 		// Simulate a max_tokens truncation
 		return s.makeMaxTokensResponse("This is a truncated response that was cut off mid-sentence because the output token limit was", inputTokens), nil
 
@@ -466,6 +480,20 @@ func (s *Service) Do(ctx context.Context, req *llm.Request) (*llm.Response, erro
 		// Default response for undefined inputs
 		return s.makeResponse("edit predictable.go to add a response for that one...", inputTokens), nil
 	}
+}
+
+// trailingOutputLimitNotes counts the output-limit notes at the end of
+// messages.
+func trailingOutputLimitNotes(messages []llm.Message) int {
+	n := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if m.Role != llm.MessageRoleUser || len(m.Content) != 1 || !strings.HasPrefix(m.Content[0].Text, llm.OutputLimitNotePrefix) {
+			break
+		}
+		n++
+	}
+	return n
 }
 
 // makeMaxTokensResponse creates a response that simulates hitting max_tokens limit

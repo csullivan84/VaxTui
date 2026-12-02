@@ -2475,6 +2475,7 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 			}
 			return recordMessage(ctx, message, usage, otherUsage)
 		},
+		RecordOutputLimitNote: cm.recordOutputLimitNote,
 		RecordWarning: func(ctx context.Context, text string) error {
 			return cm.recordWarning(ctx, text)
 		},

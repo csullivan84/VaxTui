@@ -69,16 +69,28 @@ func (s *heldLLMService) Do(ctx context.Context, request *llm.Request) (*llm.Res
 
 func (s *heldLLMService) waitCall(t *testing.T, text string) *heldLLMCall {
 	t.Helper()
+	return s.waitCallMatching(t, text, func(got string) bool { return got == text })
+}
+
+// waitCallPrefix waits for a call whose last user text starts with prefix.
+func (s *heldLLMService) waitCallPrefix(t *testing.T, prefix string) *heldLLMCall {
+	t.Helper()
+	return s.waitCallMatching(t, prefix+"...", func(got string) bool { return strings.HasPrefix(got, prefix) })
+}
+
+func (s *heldLLMService) waitCallMatching(t *testing.T, text string, match func(string) bool) *heldLLMCall {
+	t.Helper()
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	for {
 		s.mu.Lock()
-		if calls := s.calls[text]; len(calls) > 0 {
-			call := calls[0]
-			s.calls[text] = calls[1:]
-			s.mu.Unlock()
-			return call
+		for key, calls := range s.calls {
+			if match(key) && len(calls) > 0 {
+				s.calls[key] = calls[1:]
+				s.mu.Unlock()
+				return calls[0]
+			}
 		}
 		changed := s.changed
 		s.mu.Unlock()

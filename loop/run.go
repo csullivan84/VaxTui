@@ -46,6 +46,9 @@ type Hooks struct {
 	OnSuccessfulRequest func(*llm.Request)
 	OnToolResponse      func(context.Context, ToolResponse) error
 	OnWarning           func(context.Context, string) error
+	// OnOutputLimitNote persists the note that tells the model its reply hit
+	// the output limit and was discarded. A failure ends the run.
+	OnOutputLimitNote func(context.Context, llm.Message) error
 	// RewriteFinalReply may turn a reply that would end the turn into tool
 	// calls, which then run as if the model had made them. It is consulted
 	// at most once per turn. A turn that ends with an error offers the
@@ -118,6 +121,7 @@ func (l *RunConfig) run(ctx context.Context) error {
 	messages := cloneMessages(l.Messages)
 	iterations := 0
 	rewritten := false
+	cutOffs := 0
 	for {
 		if l.MaxIterations > 0 && iterations >= l.MaxIterations {
 			return fmt.Errorf("agent loop exceeded %d iterations", l.MaxIterations)
@@ -237,13 +241,29 @@ func (l *RunConfig) run(ctx context.Context) error {
 		l.Logger.Debug("received LLM response", "content_count", len(resp.Content), "stop_reason", resp.StopReason.String(), "usage", resp.Usage.String())
 		l.fillToolCallIDs(resp)
 
-		// Handle max tokens truncation BEFORE adding to history - truncated responses
-		// should not be added to history normally (they get special handling)
+		// A reply cut off at the output limit never joins the history. The
+		// model is told it was discarded and asked to go on in smaller
+		// pieces, up to maxOutputLimitContinues times in a row; the next one
+		// ends the turn with an error.
 		if resp.StopReason == llm.StopReasonMaxTokens {
-			l.Logger.Warn("LLM response truncated due to max tokens")
-			l.failTurn(ctx, l.truncationError(ctx, resp), &messages, &rewritten)
-			return nil
+			l.recordTruncated(ctx, resp)
+			cutOffs++
+			if cutOffs > maxOutputLimitContinues {
+				l.Logger.Warn("LLM response hit the output limit too many times in a row", "count", cutOffs)
+				l.failTurn(ctx, truncationError(), &messages, &rewritten)
+				return nil
+			}
+			l.Logger.Warn("LLM response hit the output limit; asking the model to continue", "count", cutOffs)
+			note := outputLimitNote(resp.Content)
+			if l.Hooks.OnOutputLimitNote != nil {
+				if err := l.Hooks.OnOutputLimitNote(context.WithoutCancel(ctx), note); err != nil {
+					return fmt.Errorf("%w: output limit note: %v", errMessagePersistence, err)
+				}
+			}
+			messages = append(messages, note)
+			continue
 		}
+		cutOffs = 0
 
 		// Handle refusals BEFORE adding to history. On stop_reason=refusal the
 		// model declines to continue and typically returns no visible content
@@ -567,29 +587,49 @@ func (l *RunConfig) failTurn(ctx context.Context, errorMessage llm.Message, mess
 	l.executeToolCalls(ctx, report.Content, messages)
 }
 
-// truncationError records a response truncated at the maximum output token
-// limit for cost tracking (excluded from context) and returns the error
-// message for the user.
-func (l *RunConfig) truncationError(ctx context.Context, resp *llm.Response) llm.Message {
-	// Record the truncated message for cost tracking, but mark it as excluded from context.
-	// This preserves billing information without confusing the LLM on future turns.
-	// Not the end of the turn: the error that follows ends it.
+// maxOutputLimitContinues is how many replies in a row may hit the output
+// limit before the turn ends with an error.
+const maxOutputLimitContinues = 2
+
+// recordTruncated records a reply cut off at the output limit for cost
+// tracking and the transcript, excluded from context: it is incomplete, and
+// any tool call in it may be cut mid-input.
+func (l *RunConfig) recordTruncated(ctx context.Context, resp *llm.Response) {
 	truncatedMessage := resp.ToMessage()
 	truncatedMessage.ExcludedFromContext = true
 	truncatedMessage.EndOfTurn = false
-
 	l.emitResponse(ctx, truncatedMessage, resp.UsageWithMeta(), "failed to record truncated message")
+}
 
-	// The truncation error message has EndOfTurn=true to properly signal end of turn.
+// outputLimitNote is the user-role note sent after a reply hit the output
+// limit, worded for where the reply was cut.
+func outputLimitNote(content []llm.Content) llm.Message {
+	text := llm.OutputLimitNotePrefix + " and was cut off mid-text, so it was discarded. " +
+		"Write it again in smaller pieces: put long content in files over several smaller edits, or answer in parts."
+	if len(content) > 0 {
+		switch content[len(content)-1].Type {
+		case llm.ContentTypeThinking, llm.ContentTypeRedactedThinking:
+			text = llm.OutputLimitNotePrefix + " while you were still thinking, so it was discarded. " +
+				"Think more briefly and work in smaller steps."
+		case llm.ContentTypeToolUse:
+			text = llm.OutputLimitNotePrefix + " inside a tool call, so the call didn't run and the response was discarded. " +
+				"Make the call smaller: split a large file write or patch into several calls."
+		}
+	}
+	return llm.Message{Role: llm.MessageRoleUser, Content: []llm.Content{{Type: llm.ContentTypeText, Text: text}}}
+}
+
+// truncationError is the error that ends a turn whose replies kept hitting
+// the output limit.
+func truncationError() llm.Message {
 	return llm.Message{
 		Role: llm.MessageRoleAssistant,
 		Content: []llm.Content{
 			{
 				Type: llm.ContentTypeText,
-				Text: "[SYSTEM ERROR: Your previous response was truncated because it exceeded the maximum output token limit. " +
-					"Any tool calls in that response were lost. Please retry with smaller, incremental changes. " +
-					"For file operations, break large changes into multiple smaller patches. " +
-					"The user can ask you to continue if needed.]",
+				Text: fmt.Sprintf("[SYSTEM ERROR: Your last %d responses were truncated at the maximum output token limit and discarded, "+
+					"including any tool calls in them. Retry with smaller, incremental changes: "+
+					"break large file changes into several smaller patches. The user can ask you to continue.]", maxOutputLimitContinues+1),
 			},
 		},
 		EndOfTurn: true,
