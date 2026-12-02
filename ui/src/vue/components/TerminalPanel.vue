@@ -20,6 +20,7 @@
 <template>
   <div
     v-show="visible.length > 0"
+    ref="panelRef"
     :class="`terminal-panel${minimized ? ' terminal-panel-minimized' : ''}`"
     :style="minimized ? undefined : { height: `${height}px`, flexShrink: 0 }"
   >
@@ -288,6 +289,7 @@ const activeTabId = ref<string | null>(null);
 const height = ref(300);
 const minimized = ref(false);
 const copyFeedback = ref<string | null>(null);
+const panelRef = ref<HTMLDivElement | null>(null);
 const statusMap = ref<Map<string, { status: TermStatus; exitCode: number | null }>>(new Map());
 // Terminals to offer as tabs here: this conversation's own, then the global
 // ones. Every terminal stays mounted regardless; this only drives what is
@@ -474,9 +476,32 @@ function handleStatusChange(id: string, status: TermStatus, exitCode: number | n
     announceA11y(`Terminal error: ${command}.`, "assertive");
   }
   if (status === "exited" && exitCode !== null && terminal?.closeOnExit) {
+    const hadFocus = !!panelRef.value?.contains(document.activeElement);
     // Let the exit watcher restore chat focus before removing the active tab.
-    void nextTick(() => emit("close", id));
+    void nextTick(() => {
+      emit("close", id);
+      if (hadFocus) restoreFocusAfterAutoClose();
+    });
   }
+}
+
+// An auto-closed terminal that held focus must not leave it on <body>. The
+// exit watcher's composer focus runs first (it waits a task too); when the
+// composer is hidden, as in the Workbench pane, land on the terminal now
+// active, else on the tab that names this pane.
+function restoreFocusAfterAutoClose() {
+  setTimeout(() => {
+    const focused = document.activeElement;
+    if (focused && focused !== document.body) return;
+    const next = activeTabId.value ? xtermRegistry.get(activeTabId.value) : undefined;
+    if (next) {
+      next.focus();
+      return;
+    }
+    const pane = panelRef.value?.closest<HTMLElement>('[role="tabpanel"]');
+    const tab = pane?.getAttribute("aria-labelledby");
+    if (tab) document.getElementById(tab)?.focus();
+  }, 0);
 }
 
 // termId is null for a terminal without a persistent session; TerminalInstance
