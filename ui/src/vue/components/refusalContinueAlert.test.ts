@@ -32,6 +32,9 @@ const fixture = await mountVueComponent(
 );
 try {
   fixture.container.querySelector<HTMLButtonElement>("button")!.click();
+  // Click, request, then the error body read by ownError (responseDetail.ts)
+  // and the rejection's render each take a flush.
+  await fixture.flush();
   await fixture.flush();
   await fixture.flush();
   assert.equal(sent, 1);
