@@ -376,8 +376,16 @@ function inputSummary(name: string | undefined | null, input: unknown): string {
     case "browser_navigate":
       return pick("url");
     case "keyword_search":
-    case "web_search":
       return pick("query");
+    case "web_search": {
+      // Matches WebSearchTool's preview: an opened page shows its URL;
+      // Anthropic sends {query}, OpenAI Responses sends {queries: [...]}.
+      if (o.action === "open_page") return pick("url");
+      const queries = Array.isArray(o.queries)
+        ? o.queries.filter((q): q is string => typeof q === "string" && q.trim() !== "")
+        : [];
+      return pick("query") || queries.join(" / ");
+    }
     case "subagent":
       return pick("slug", "prompt");
     case "message_parent":

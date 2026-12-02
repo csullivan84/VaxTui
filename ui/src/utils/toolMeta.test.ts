@@ -178,4 +178,22 @@ run("read_code headlines its first search, else its first read", () => {
   );
 });
 
+run("web_search headlines an opened page's URL, else its queries", () => {
+  const page = { action: "open_page", url: "https://example.com/docs" };
+  assert(
+    toolHeadline("web_search", page) === "web_search: https://example.com/docs",
+    toolHeadline("web_search", page),
+  );
+  assert(
+    toolHeadline("web_search", { query: "vue focus trap" }) === "web_search: vue focus trap",
+    "web_search query",
+  );
+  const multi = { queries: ["vue focus trap", "", "aria-live polite"] };
+  assert(
+    toolHeadline("web_search", multi) === "web_search: vue focus trap / aria-live polite",
+    toolHeadline("web_search", multi),
+  );
+  assert(toolHeadline("web_search", {}) === "web_search", "web_search without input");
+});
+
 console.log("\ntoolMeta tests passed");
