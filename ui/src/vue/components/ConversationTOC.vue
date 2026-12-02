@@ -138,6 +138,9 @@
             +{{ entry.thumbnails.length - 1 }}
           </span>
         </span>
+        <span v-if="entry.category && entry.category !== 'user'" class="sr-only"
+          >{{ SPOKEN_CATEGORY[entry.category] }}:
+        </span>
         <span class="toc-entry-label">{{ entry.label }}</span>
       </button>
     </div>
@@ -158,6 +161,12 @@ import { perfCount, perfWrap } from "../../utils/perf";
 import { replaceLocationFragment } from "../../utils/locationFragment";
 import { chunkMountKey } from "./chunkMount";
 import { messageTOCCategory, type TOCCategory } from "../../utils/conversationTOCCategory";
+// The category icons are aria-hidden, so VoiceOver hears the source as a word.
+const SPOKEN_CATEGORY: Record<Exclude<TOCCategory, "user">, string> = {
+  subagent: "Report",
+  background: "Background job",
+  notice: "Notice",
+};
 import { messageSource, parseLegacyBackgroundJobNotice } from "../../utils/messageSource";
 
 interface TOCThumbnail {
