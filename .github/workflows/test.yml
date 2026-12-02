@@ -33,8 +33,10 @@ jobs:
           cache: 'pnpm'
           cache-dependency-path: ui/pnpm-lock.yaml
 
-      - name: Install tmux
-        run: sudo apt-get install -y tmux
+      - name: Install tmux and ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux ffmpeg
 
       - name: Configure git identity
         run: |
