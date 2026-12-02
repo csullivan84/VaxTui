@@ -96,8 +96,28 @@ test.describe('Queue Messages', () => {
     const queuedBadge = page.getByTestId('queued-badge');
     await expect(queuedBadge).toBeVisible({ timeout: 10000 });
 
+    await queuedBadge.tap();
     const cancelButton = page.getByTestId('cancel-queued');
     await expect(cancelButton).toBeVisible();
+  });
+
+  test('the queued clock menu opens and closes with the keyboard', async ({ page, request }) => {
+    await openConversation(page, request);
+    await sendAndWaitForWorking(page, 'delay: 15');
+
+    await queueMessage(page, 'echo: keyboard menu');
+
+    const queuedBadge = page.getByTestId('queued-badge');
+    await expect(queuedBadge).toBeVisible({ timeout: 10000 });
+
+    await queuedBadge.focus();
+    await page.keyboard.press('Enter');
+    await expect(queuedBadge).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.locator('.queued-menu button').first()).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(queuedBadge).toHaveAttribute('aria-expanded', 'false');
+    await expect(queuedBadge).toBeFocused();
   });
 
   test('cancelling a queued message restores it to an empty composer', async ({ page, request }) => {
@@ -110,6 +130,7 @@ test.describe('Queue Messages', () => {
     await expect(queuedBadge).toBeVisible({ timeout: 10000 });
 
     // Click cancel and wait for the server to acknowledge deletion
+    await queuedBadge.tap();
     const cancelButton = page.getByTestId('cancel-queued');
     await expect(cancelButton).toBeVisible();
     const [cancelResp] = await Promise.all([page.waitForResponse((resp) => resp.url().includes('/cancel-queued') && resp.status() === 200, { timeout: 10000 }), cancelButton.tap()]);
@@ -150,6 +171,7 @@ test.describe('Queue Messages', () => {
     });
 
     const cancelResponse = page.waitForResponse((resp) => resp.url().includes('/cancel-queued') && resp.status() === 200, { timeout: 10000 });
+    await page.getByTestId('queued-badge').tap();
     await page.getByTestId('cancel-queued').tap();
     await cancelStarted;
 

@@ -2422,6 +2422,7 @@ test.describe("media recording composer", () => {
     await expect(items.nth(3)).toContainText("transcription unavailable");
     await expect(page.getByTestId("queued-ghost")).toHaveCount(2);
     await expect(page.getByTestId("transcription-task")).toHaveCount(2);
+    await items.nth(0).getByTestId("queued-badge").click();
     await expect(page.getByTestId("send-queued-now")).toHaveCount(1);
     const sendNowRequest = page.waitForRequest((req) =>
       req.url().includes("/send-queued?queued_id=q-first"),
@@ -2451,6 +2452,7 @@ test.describe("media recording composer", () => {
 
     await expect(page.getByTestId("distill-in-progress")).toContainText("Compacting");
     await expect(page.getByTestId("queued-badge")).toBeVisible();
+    await page.getByTestId("queued-badge").click();
     await expect(page.getByTestId("send-queued-now")).toHaveCount(0);
     await expect(page.getByTestId("cancel-queued")).toBeVisible();
   });
