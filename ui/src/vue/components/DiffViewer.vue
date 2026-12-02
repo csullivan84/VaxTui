@@ -377,8 +377,14 @@
       </div>
 
       <!-- Error banner -->
-      <div v-if="error && diffView === 'files'" class="diff-viewer-error">{{ error }}</div>
-      <div v-else-if="highlightsError && diffView === 'files'" class="diff-viewer-error">
+      <div v-if="error && diffView === 'files'" class="diff-viewer-error" role="alert">
+        {{ error }}
+      </div>
+      <div
+        v-else-if="highlightsError && diffView === 'files'"
+        class="diff-viewer-error"
+        role="alert"
+      >
         {{ highlightsError }}
       </div>
 
@@ -551,10 +557,17 @@
               <p>{{ selectedFile }}</p>
               <p>{{ fileDiff.limitReason }} This file has not been loaded.</p>
               <p>
-                Before: {{ formatFileSize(fileDiff.oldBytes) }} ·
-                After: {{ formatFileSize(fileDiff.newBytes) }}
+                Before: {{ fileDiff.oldExists ? formatFileSize(fileDiff.oldBytes) : "none" }} ·
+                After: {{ fileDiff.newExists ? formatFileSize(fileDiff.newBytes) : "none" }}
               </p>
-              <p><a :href="binaryDownloadURL('patch')" download>Download patch</a></p>
+              <p>
+                <a
+                  :href="binaryDownloadURL('patch')"
+                  :aria-label="`Download patch: ${fileDiff.path}`"
+                  download
+                  >Download patch</a
+                >
+              </p>
               <p class="diff-viewer-hint">Choose another file to continue reviewing.</p>
             </section>
             <!-- A binary file: one toggle between the panel and its bytes as text.
