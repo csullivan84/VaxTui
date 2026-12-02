@@ -251,8 +251,6 @@ const props = withDefaults(
     refreshing: false,
     catalogActions: true,
     inline: false,
-    // On a short screen the list gives way further, to fit the sections
-    // around it (see .model-picker-panel in styles.css).
     scrollHeight: "22rem",
   },
 );
@@ -480,7 +478,9 @@ function isActiveRecentCombination(combination: {
 watch(
   () => props.disabled,
   (disabled) => {
-    if (disabled) selectRef.value?.hide();
+    // hide(true) puts focus back on the trigger, which a closing overlay
+    // would otherwise drop.
+    if (disabled) selectRef.value?.hide(true);
   },
 );
 
@@ -490,7 +490,7 @@ function handleSelect(pickerValue: string) {
   if (!option) throw new Error(`unknown model picker option: ${pickerValue}`);
   if (option.kind === "recent") {
     emit("selectCombination", option.id, option.recentThinkingLevel ?? null);
-    selectRef.value?.hide();
+    selectRef.value?.hide(true);
     return;
   }
   emit("selectModel", option.id);
@@ -535,7 +535,8 @@ function toggleMore() {
 }
 
 function handleManageModels() {
-  selectRef.value?.hide();
+  // Back on the trigger first, so the models dialog returns focus there.
+  selectRef.value?.hide(true);
   emit("manageModels");
 }
 
