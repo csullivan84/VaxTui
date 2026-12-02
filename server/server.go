@@ -422,15 +422,18 @@ type Server struct {
 	// channelClient sends replies and downloads inbound channel attachments.
 	channelClient *http.Client
 	// channelDebug is the in-memory chat service behind /debug/channels.
-	channelDebug      channelDebug
-	listenPort        int    // TCP port the server is listening on
-	socketPath        string // Unix socket the server listens on, or ""
-	terminals         *TerminalSessions
-	mcp               *mcp.Manager
-	exitDelay         time.Duration
-	exitProcess       func(int)
-	mediaRun          mediaCommandRunner
-	transcriber       recordingTranscriber
+	channelDebug channelDebug
+	listenPort   int    // TCP port the server is listening on
+	socketPath   string // Unix socket the server listens on, or ""
+	terminals    *TerminalSessions
+	mcp          *mcp.Manager
+	exitDelay    time.Duration
+	exitProcess  func(int)
+	mediaRun     mediaCommandRunner
+	transcriber  recordingTranscriber
+	// vocabularyPath is the vocabulary file for transcriptions; see
+	// readVocabulary.
+	vocabularyPath    string
 	transcriptionMu   sync.Mutex
 	transcriptionJobs map[string]transcriptionJob
 	// reflectionEmoji fetches the VM emoji for the favicon. Tests replace it to
@@ -502,6 +505,7 @@ func NewServer(database *db.DB, llmManager LLMProvider, toolSetConfig claudetool
 		notifDispatcher:         notifications.NewDispatcher(logger),
 		shutdownCh:              make(chan struct{}),
 		hooksDir:                defaultHooksDir(),
+		vocabularyPath:          userVocabularyPath(),
 		exitDelay:               500 * time.Millisecond,
 		exitProcess:             os.Exit,
 		mediaRun:                runMediaCommand,
