@@ -204,14 +204,6 @@
         class="conversation-preview conversation-snippet"
         :title="stripSnippetMarks(convState.search_snippet)"
       >
-        <span
-          v-if="showNew"
-          class="conversation-new-badge"
-          data-testid="conversation-new-badge"
-          :title="unreadTitle"
-          aria-hidden="true"
-          >{{ unreadLabel }}</span
-        >
         <template v-for="(seg, i) in renderSnippetSegments(convState.search_snippet)" :key="i">
           <mark v-if="seg.mark" class="conversation-snippet-mark">{{ seg.text }}</mark>
           <template v-else>{{ seg.text }}</template>
@@ -943,15 +935,5 @@ const DeleteButton = defineComponent({
   font-size: 0.625rem;
   font-weight: 700;
   line-height: 1.2;
-}
-
-.conversation-preview .conversation-new-badge {
-  display: inline-block;
-  margin-right: 2px;
-  padding: 0 3px;
-  border-radius: 3px;
-  font-size: 10px;
-  line-height: 14px;
-  vertical-align: 1px;
 }
 </style>
