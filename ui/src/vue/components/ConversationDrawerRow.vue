@@ -593,6 +593,12 @@ const unreadAriaText = computed(() => {
   }
   return isNew.value ? ", unread" : "";
 });
+// Subagents working under an idle parent, which the row's dot doesn't show.
+const subagentsWorkingAriaText = computed(() => {
+  const n = convState.value.subagents_working ?? 0;
+  if (convState.value.working || n <= 0) return "";
+  return n === 1 ? ", 1 subagent working" : `, ${n} subagents working`;
+});
 const conversationSubagents = computed<ConversationWithState[]>(() =>
   isDraft.value ? [] : ctx.subagentsByParent.value[props.conversation.conversation_id] || [],
 );
@@ -640,7 +646,7 @@ const conversationAriaLabel = computed(() => {
     : convState.value.turn_interrupted && !props.conversation.parent_conversation_id
       ? "interrupted"
       : "idle";
-  return `${slug}, ${status}${unreadAriaText.value}, model ${props.conversation.model || "unknown"}`;
+  return `${slug}, ${status}${subagentsWorkingAriaText.value}${unreadAriaText.value}, model ${props.conversation.model || "unknown"}`;
 });
 const conversationTags = computed(() => {
   perfCount("drawerRow.tags");
