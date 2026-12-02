@@ -399,7 +399,9 @@ func (s *Server) stopGoal(ctx context.Context, cm *ConversationManager) error {
 	}
 	s.cancelGoalCheck(cm.conversationID)
 	s.disarmGoal(cm.conversationID)
-	defer s.announceSettledTurnEnds(cm.conversationID)
+	// Before the row: the notification quotes the agent's reply after the
+	// last user row.
+	s.announceSettledTurnEnds(cm.conversationID)
 	// The loop is gone, so the next turn reads this row from the log.
 	created, err := cm.db.CreateMessage(ctx, db.CreateMessageParams{
 		ConversationID: cm.conversationID,
@@ -498,6 +500,7 @@ func (s *Server) pauseGoal(ctx context.Context, cm *ConversationManager, generat
 		cm.logger.Error("Failed to pause the goal", "reason", reason, "error", err)
 	}
 	if changed {
+		s.disarmGoal(cm.conversationID)
 		// A turn end held back for the goal is announced now.
 		s.announceSettledTurnEnds(cm.conversationID)
 	}
@@ -505,6 +508,8 @@ func (s *Server) pauseGoal(ctx context.Context, cm *ConversationManager, generat
 }
 
 // pauseGoalAfterTurn pauses the goal at a turn end and tells the agent why.
+// pauseGoal announces the turn end first: the notification quotes the
+// agent's reply after the last user row, which the notice row would be.
 func (s *Server) pauseGoalAfterTurn(ctx context.Context, cm *ConversationManager, generation int, reason string) {
 	if s.pauseGoal(ctx, cm, generation, reason) {
 		cm.recordGoalNotice(ctx, goalNoticePaused, "[Goal paused: "+reason+"] Wait for the user; the goal goes on only after /goal resume.",
@@ -789,6 +794,7 @@ func (s *Server) checkGoal(ctx context.Context, cm *ConversationManager, g db.Go
 		reason := "the reviewer failed: " + err.Error()
 		if finish(func(goal *db.Goal) { goal.Status, goal.Reason = db.GoalPaused, reason }) {
 			cm.logger.Error("Goal reviewer failed", "error", err)
+			s.announceSettledTurnEnds(cm.conversationID)
 			cm.recordGoalNotice(context.Background(), goalNoticePaused, "[Goal paused: "+reason+"] Wait for the user; the goal goes on only after /goal resume.",
 				"Goal paused: "+reason+".")
 		}
@@ -797,6 +803,9 @@ func (s *Server) checkGoal(ctx context.Context, cm *ConversationManager, g db.Go
 		// (the user wrote during the check) the tool stays until the loop is
 		// next rebuilt and refuses calls.
 		if finish(func(goal *db.Goal) { goal.Status = db.GoalDone }) {
+			// The turn end first: its notification quotes the agent's reply
+			// after the last user row, which the notice row would be.
+			s.announceSettledTurnEnds(cm.conversationID)
 			cm.recordGoalNotice(context.Background(), goalNoticeAccepted, "[Goal accepted] A reviewer with a fresh context confirmed the goal is met. The goal is done, and goal_done is gone.",
 				"Goal accepted: the reviewer confirmed it is met.")
 		}

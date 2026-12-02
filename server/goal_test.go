@@ -19,6 +19,7 @@ import (
 	"shelley.exe.dev/db/generated"
 	"shelley.exe.dev/llm"
 	"shelley.exe.dev/llm/predictable"
+	"shelley.exe.dev/server/notifications"
 )
 
 func newGoalConversation(t *testing.T, database *db.DB) string {
@@ -456,8 +457,57 @@ func TestGoalRunAnnouncesItsEndOnce(t *testing.T) {
 			if n := turnEnds.count(); n != 1 {
 				t.Fatalf("turn-end notifications = %d, want 1", n)
 			}
+			if reply := finalResponse(t, turnEnds.events[0]); reply == "" {
+				t.Fatal("the notification quotes no reply")
+			}
 		})
 	}
+}
+
+// finalResponse is the agent's reply an end-of-turn notification quotes.
+func finalResponse(t *testing.T, event notifications.Event) string {
+	t.Helper()
+	raw, err := json.Marshal(event.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload notifications.AgentDonePayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	return payload.FinalResponse
+}
+
+// Stop pauses the goal and leaves nothing held, so the conversation's
+// manager can be cleaned up.
+func TestGoalStopLeavesNothingHeld(t *testing.T) {
+	server, database, _ := newTestServer(t)
+	id := newGoalConversation(t, database)
+	postChatMessage(t, server, id, "/goal bash: sleep 30")
+	waitFor(t, 10*time.Second, func() bool {
+		conversation, err := database.GetConversationByID(t.Context(), id)
+		return err == nil && conversation.AgentWorking
+	})
+	stopConversation(t, server, id)
+	g := waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalPaused })
+	if g.Reason != "stopped by you" {
+		t.Fatalf("goal = %+v, want it paused by Stop", g)
+	}
+	waitForIdle(t, server, id)
+	waitForGoalSettled(t, server, id)
+}
+
+// /goal as a draft's first message sets the goal on the conversation the
+// draft becomes.
+func TestGoalAsADraftsFirstMessage(t *testing.T) {
+	server, database, _ := newTestServer(t)
+	cwd := t.TempDir()
+	draft, err := database.CreateDraftConversation(t.Context(), &cwd, nil, db.ConversationOptions{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	postChatMessage(t, server, draft.ConversationID, "/goal goal_done: the tests pass")
+	waitForGoal(t, database, draft.ConversationID, func(g *db.Goal) bool { return g.Status == db.GoalDone })
 }
 
 // A goal waiting on delegated work says what it waits on, and goes on when
