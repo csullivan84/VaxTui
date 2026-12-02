@@ -3522,7 +3522,7 @@ watch(
   ([id, goal], [prevId, prevGoal]) => {
     if (id !== prevId) return;
     const text = goalAnnouncement(prevGoal, goal);
-    if (text) announceA11y(text);
+    if (text) announceA11y(text, "polite", { hold: true });
   },
 );
 

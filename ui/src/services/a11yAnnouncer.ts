@@ -10,16 +10,22 @@ export const A11Y_ANNOUNCE_EVENT = "shelley:a11y-announce";
 export interface A11yAnnouncementDetail {
   text: string;
   politeness: A11yPoliteness;
+  /** Keep this text for a few seconds: an announcement that follows at once is spoken after it. */
+  hold?: boolean;
 }
 
 /** Sends one message through the app-level StatusAnnouncer. */
-export function announceA11y(text: string, politeness: A11yPoliteness = "polite") {
+export function announceA11y(
+  text: string,
+  politeness: A11yPoliteness = "polite",
+  options?: { hold?: boolean },
+) {
   if (!text || typeof window === "undefined") return;
   // Deferred, so a trace storage failure never stops the announcement.
   void Promise.resolve().then(() => recordA11yTrace("announcement", `${politeness}: ${text}`));
   window.dispatchEvent(
     new CustomEvent<A11yAnnouncementDetail>(A11Y_ANNOUNCE_EVENT, {
-      detail: { text, politeness },
+      detail: { text, politeness, hold: options?.hold },
     }),
   );
 }

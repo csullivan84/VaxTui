@@ -22,6 +22,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { A11Y_ANNOUNCE_EVENT, type A11yAnnouncementDetail } from "../../services/a11yAnnouncer";
+import { holdAnnouncement, type HeldAnnouncement } from "../../utils/heldAnnouncement";
 import {
   agentAnnouncement,
   errorAnnouncement,
@@ -67,7 +68,8 @@ const announcement = ref("");
 const politeness = ref<Politeness>("polite");
 let announcementVersion = 0;
 let suspended = false;
-let pending: Announcement | null = null;
+let pending: (Announcement & { hold?: boolean }) | null = null;
+let held: HeldAnnouncement | null = null;
 /** Clears spoken text after VO has had a chance to read it, so reverse-tab
  *  navigation does not re-encounter turn artifacts minutes later. Kept long
  *  enough for browser-notification hash focus (#turn-completion-summary). */
@@ -91,12 +93,16 @@ function scheduleClear(version: number) {
   }, CLEAR_AFTER_MS);
 }
 
-function apply(next: Announcement | null) {
-  if (!next) return;
+function apply(announced: (Announcement & { hold?: boolean }) | null) {
+  if (!announced) return;
   if (suspended) {
-    pending = next;
+    pending = announced;
     return;
   }
+  // A held announcement (a goal change) is spoken ahead of the one that follows at once.
+  const spoken = holdAnnouncement(held, announced, Date.now());
+  held = spoken.held;
+  const next = { ...announced, text: spoken.text };
 
   const version = ++announcementVersion;
   clearClearTimer();
