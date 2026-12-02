@@ -108,33 +108,47 @@ type Injection struct {
 
 // Loop manages a conversation turn with an LLM including tool execution and message recording.
 // Notably, when the turn ends, the "Loop" is over. TODO: maybe rename to Turn?
+// ContextParts splits the prompt of the loop's last model request: the system
+// prompt and tool definitions by size in bytes, and the input tokens the
+// provider counted for the whole prompt.
+type ContextParts struct {
+	SystemBytes int
+	ToolBytes   int
+	Tools       int
+	InputTokens uint64
+}
+
 type Loop struct {
 	llm                   llm.Service
 	modelID               string
 	tools                 []*llm.Tool
 	recordMessage         MessageRecordFunc
 	recordOutputLimitNote func(context.Context, llm.Message) error
-	recordWarning         WarningRecordFunc
-	history               []llm.Message
-	messageQueue          []llm.Message
-	totalUsage            llm.Usage
-	mu                    sync.Mutex
-	logger                *slog.Logger
-	system                []llm.SystemContent
-	gitTracker            *gitstate.Tracker
-	onGitStateChange      GitStateChangeFunc
-	onToolProgress        llm.ToolProgressFunc
-	onStreamDelta         func(llm.StreamDelta)
-	onStreamDone          func()
-	onSuccess             func(*llm.Request)
-	injectMessages        func(ctx context.Context) (Injection, error)
-	rewriteReply          func(context.Context, llm.Message) (llm.Message, bool)
-	onTurnStart           func()
-	thinkingLevel         llm.ThinkingLevel
-	promptCacheKey        string
-	notify                chan struct{} // signaled when a message is queued or retry requested
-	retryPending          bool          // set by Retry() to re-run processLLMRequest with current history
-	startingTurn          bool          // Go took a turn and is calling onTurnStart
+	// sentParts is the last request's fixed parts; contextParts adds the
+	// input tokens its response reported. Guarded by mu.
+	sentParts        ContextParts
+	contextParts     ContextParts
+	recordWarning    WarningRecordFunc
+	history          []llm.Message
+	messageQueue     []llm.Message
+	totalUsage       llm.Usage
+	mu               sync.Mutex
+	logger           *slog.Logger
+	system           []llm.SystemContent
+	gitTracker       *gitstate.Tracker
+	onGitStateChange GitStateChangeFunc
+	onToolProgress   llm.ToolProgressFunc
+	onStreamDelta    func(llm.StreamDelta)
+	onStreamDone     func()
+	onSuccess        func(*llm.Request)
+	injectMessages   func(ctx context.Context) (Injection, error)
+	rewriteReply     func(context.Context, llm.Message) (llm.Message, bool)
+	onTurnStart      func()
+	thinkingLevel    llm.ThinkingLevel
+	promptCacheKey   string
+	notify           chan struct{} // signaled when a message is queued or retry requested
+	retryPending     bool          // set by Retry() to re-run processLLMRequest with current history
+	startingTurn     bool          // Go took a turn and is calling onTurnStart
 }
 
 // NewLoop creates a new Loop instance with the provided configuration
@@ -433,14 +447,40 @@ func (l *Loop) appendContext(messages ...llm.Message) {
 	}
 }
 
+// ContextParts returns the split of the last model request's prompt, and
+// false before any request has had a response with usage.
+func (l *Loop) ContextParts() (ContextParts, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.contextParts, l.contextParts.InputTokens > 0
+}
+
 func (l *Loop) hooks() Hooks {
 	h := Hooks{
-		OnStreamDone:        l.onStreamDone,
-		OnSuccessfulRequest: l.onSuccess,
-		RewriteFinalReply:   l.rewriteReply,
+		OnStreamDone:      l.onStreamDone,
+		RewriteFinalReply: l.rewriteReply,
+		OnSuccessfulRequest: func(req *llm.Request) {
+			parts := ContextParts{Tools: len(req.Tools)}
+			for _, s := range req.System {
+				parts.SystemBytes += len(s.Text)
+			}
+			for _, t := range req.Tools {
+				parts.ToolBytes += len(t.Name) + len(t.Description) + len(t.InputSchema)
+			}
+			l.mu.Lock()
+			l.sentParts = parts
+			l.mu.Unlock()
+			if l.onSuccess != nil {
+				l.onSuccess(req)
+			}
+		},
 		OnResponse: func(ctx context.Context, r Response) error {
 			l.mu.Lock()
 			l.totalUsage.Add(r.Usage)
+			if input := r.Usage.TotalInputTokens(); input > 0 {
+				l.contextParts = l.sentParts
+				l.contextParts.InputTokens = input
+			}
 			l.mu.Unlock()
 			if err := l.recordMessage(ctx, r.Message, r.Usage, nil); err != nil {
 				return err

@@ -966,6 +966,9 @@ func (s *Server) registerConversationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/conversation/{id}/tags", func(w http.ResponseWriter, r *http.Request) {
 		s.handleUpdateConversationTags(w, r, r.PathValue("id"))
 	})
+	mux.HandleFunc("GET /api/conversation/{id}/context-parts", func(w http.ResponseWriter, r *http.Request) {
+		s.handleContextParts(w, r, r.PathValue("id"))
+	})
 	mux.HandleFunc("GET /api/conversation/{id}/subagents", func(w http.ResponseWriter, r *http.Request) {
 		s.handleGetSubagents(w, r, r.PathValue("id"))
 	})

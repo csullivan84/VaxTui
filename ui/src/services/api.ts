@@ -1369,6 +1369,23 @@ export const subagentUsageApi = {
   },
 };
 
+// The split of the last model request's prompt (see server/context_parts.go).
+export interface ContextPartsDTO {
+  total: number;
+  parts: { label: string; tokens: number }[];
+}
+
+export const contextPartsApi = {
+  async get(conversationId: string, signal?: AbortSignal): Promise<ContextPartsDTO> {
+    const r = await fetch(`/api/conversation/${conversationId}/context-parts`, {
+      headers: { "X-Shelley-Request": "1" },
+      signal,
+    });
+    if (!r.ok) throw await responseError(r, "Failed to load what fills the context");
+    return (await r.json()) as ContextPartsDTO;
+  },
+};
+
 // Custom models API
 export type ModelProviderType =
   | "anthropic"

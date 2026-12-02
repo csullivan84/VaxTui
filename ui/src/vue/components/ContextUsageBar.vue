@@ -33,6 +33,7 @@
         :panes="panes"
         active
       />
+      <ContextParts v-if="popupOpen && conversationId" :conversation-id="conversationId" />
       <div v-if="showLongConversationWarning" class="chat-popup-warning">
         This conversation is getting long.
         <br />
@@ -108,6 +109,7 @@ import {
   longConversationAdvice,
 } from "../../utils/contextUsage";
 import { formatTokenCount } from "../../utils/tokenCostGraph";
+import ContextParts from "./ContextParts.vue";
 import type { OtherUsageRow, UsageEntry } from "../../utils/tokenCostGraph";
 import { useUsagePanesPreference } from "../composables/usagePanesPreference";
 import TokenCostGraph from "./TokenCostGraph.vue";
