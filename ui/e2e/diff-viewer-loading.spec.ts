@@ -1,12 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { writeFileSync } from "node:fs";
-import {
-  createConversationViaAPI,
-  git,
-  initGitRepo,
-  openWorkspaceTool,
-  withTempDir,
-} from "./helpers";
+import { createConversationViaAPI, git, initGitRepo, withTempDir } from "./helpers";
 
 test.describe("Diff viewer loading", () => {
   test("shows the commit message before changed files load and keeps it selected", async ({
@@ -41,16 +35,17 @@ test.describe("Diff viewer loading", () => {
       const slug = await createConversationViaAPI(request, "Hello", { cwd });
       await page.goto(`/c/${slug}`);
       await expect(page.getByTestId("message-input")).toBeVisible({ timeout: 30000 });
-      await openWorkspaceTool(page, "Diffs");
+      await page.locator(".chat-overflow-menu-wrapper .btn-icon").click();
+      await page.locator(".overflow-menu-item", { hasText: /diffs/i }).click();
 
       const overlay = page.locator(".diff-viewer-overlay");
       const fileSelect = overlay.locator("select.diff-viewer-select").first();
       await expect(overlay).toBeVisible();
       await filesRequest;
       await expect(fileSelect).toHaveValue(/^commit-message:/);
-      await expect(overlay.locator(".diff-viewer-editor .editor.modified .view-lines")).toContainText(
-        "update story",
-      );
+      await expect(
+        overlay.locator(".diff-viewer-editor .editor.modified .view-lines"),
+      ).toContainText("update story");
       await expect(fileSelect.locator('option[value="story.txt"]')).toHaveCount(0);
 
       releaseFiles();

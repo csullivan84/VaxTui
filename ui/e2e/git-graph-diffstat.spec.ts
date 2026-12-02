@@ -63,7 +63,8 @@ test.describe("Git graph diffstat links", () => {
       const slug = await createConversationViaAPI(request, "Hello", { cwd: repo });
       await page.goto(`/c/${slug}`);
       await expect(page.getByTestId("message-input")).toBeVisible();
-      await openWorkspaceTool(page, "Git Graph");
+      await page.locator(".chat-overflow-menu-wrapper .btn-icon").click();
+      await page.locator(".overflow-menu-item", { hasText: /git graph/i }).click();
       const graph = page.locator(".git-graph-container");
       const links = graph.locator(".git-graph-diffstat-link");
       await expect(links).toHaveCount(files.length);

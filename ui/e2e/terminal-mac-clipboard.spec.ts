@@ -1,7 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createConversationViaAPIWithDetails, testWorkingDirectory } from "./helpers";
+import {
+  createConversationViaAPIWithDetails,
+  selectWorkspace,
+  testWorkingDirectory,
+} from "./helpers";
 
 // nvim asks whether the terminal speaks the kitty keyboard protocol and, if it
 // does, turns it on. xterm.js then encodes Cmd+V as a key report (nvim shows
@@ -47,6 +51,7 @@ test("macOS Cmd+V reaches the browser when an app asks for the kitty keyboard pr
       "terminal mac clipboard test",
       { cwd },
     );
+    await selectWorkspace(page, request, cwd);
     await page.goto(`/c/${conversationId}`);
     const input = page.getByTestId("message-input");
     await input.fill("!bash keys.sh");
