@@ -1970,6 +1970,12 @@ async function loadFileDiff(diffId: string, filePath: string, asText = false) {
 }
 
 // --- Navigation ---
+// Moving to a file that swaps the panel under focus (too large, binary) would
+// drop focus to <body>; the pendingFocusPath watcher announces and refocuses.
+function keepFocusInContent(path: string) {
+  if (mainRef.value?.contains(document.activeElement)) pendingFocusPath.value = path;
+}
+
 function goToNextFile(): boolean {
   const order = navOrderRef.value;
   if (order.length === 0 || !selectedFile.value) return false;
@@ -1977,6 +1983,7 @@ function goToNextFile(): boolean {
   if (idx >= 0 && idx < order.length - 1) {
     selectedFile.value = order[idx + 1];
     currentChangeIndex.value = -1;
+    keepFocusInContent(order[idx + 1]);
     return true;
   }
   return false;
@@ -1989,6 +1996,7 @@ function goToPreviousFile(): boolean {
   if (idx > 0) {
     selectedFile.value = order[idx - 1];
     currentChangeIndex.value = -1;
+    keepFocusInContent(order[idx - 1]);
     return true;
   }
   return false;
