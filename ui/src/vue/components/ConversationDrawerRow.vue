@@ -391,7 +391,7 @@
         :class="`conversation-item subagent-item drawer-subagent-item-style ${sub.conversation_id === ctx.currentConversationId.value ? 'active' : ''}${ctx.seenIds.value !== null && !ctx.seenIds.value.has(sub.conversation_id) ? ' conversation-item-enter' : ''}`"
         role="link"
         tabindex="0"
-        :aria-label="`${sub.slug || 'untitled'}, subagent, ${sub.working ? 'working' : 'idle'}, model ${sub.model || 'unknown'}`"
+        :aria-label="`${sub.slug || 'untitled'}, subagent, ${sub.working ? 'working' : 'idle'}, model ${sub.model || 'unknown'}${updatedAriaText(sub)}`"
         @click="onSubClick($event, sub)"
         @auxclick="ctx.handleAuxClick($event, sub)"
         @keydown.enter.self.prevent="ctx.selectConversation(sub)"
@@ -455,6 +455,7 @@ import BackgroundJobsList from "./BackgroundJobsList.vue";
 import CompactTime from "./CompactTime.vue";
 import type { Conversation, ConversationWithState } from "../../types";
 import { isImeComposing } from "../../utils/imeComposing";
+import { formatAbsolute } from "../../utils/messageTime";
 import { highlightSearchMatches } from "../../utils/searchHighlight";
 import {
   DrawerCtxKey,
@@ -629,6 +630,11 @@ const isNew = computed(
     ctx.seenIds.value !== null &&
     !ctx.seenIds.value.has(props.conversation.conversation_id),
 );
+// The row's name is its link name, so the sr-only time inside CompactTime is
+// never read; say the same time here.
+function updatedAriaText(c: Conversation): string {
+  return `, updated ${formatAbsolute(new Date(c.updated_at))}`;
+}
 const conversationAriaLabel = computed(() => {
   const slug = isDraft.value
     ? ctx.draftLabels.value[props.conversation.conversation_id] || "draft"
@@ -638,7 +644,7 @@ const conversationAriaLabel = computed(() => {
     : convState.value.turn_interrupted && !props.conversation.parent_conversation_id
       ? "interrupted"
       : "idle";
-  return `${slug}, ${status}${subagentsWorkingAriaText.value}${unreadAriaText.value}, model ${props.conversation.model || "unknown"}`;
+  return `${slug}, ${status}${subagentsWorkingAriaText.value}${unreadAriaText.value}, model ${props.conversation.model || "unknown"}${updatedAriaText(props.conversation)}`;
 });
 const conversationTags = computed(() => {
   perfCount("drawerRow.tags");
