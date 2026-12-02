@@ -45,8 +45,9 @@ func (g *Goal) Live() bool {
 	return g != nil && (g.Status == GoalActive || g.Status == GoalChecking)
 }
 
-// CreateGoalReviewer creates the worker that reviews a goal claim in cwd.
-func (db *DB) CreateGoalReviewer(ctx context.Context, parentID, cwd, model, reasoning string) (*generated.Conversation, error) {
+// CreateGoalReviewer creates the worker that reviews a goal claim in cwd,
+// with only the tools named on in tools.
+func (db *DB) CreateGoalReviewer(ctx context.Context, parentID, cwd, model, reasoning string, tools map[string]string) (*generated.Conversation, error) {
 	conversationID, err := GenerateConversationID()
 	if err != nil {
 		return nil, fmt.Errorf("generate goal reviewer id: %w", err)
@@ -56,6 +57,8 @@ func (db *DB) CreateGoalReviewer(ctx context.Context, parentID, cwd, model, reas
 		Kind:                 GoalReviewKind,
 		ThinkingLevel:        reasoning,
 		DisableNotifications: true,
+		DisableAllTools:      true,
+		ToolOverrides:        tools,
 	})
 }
 

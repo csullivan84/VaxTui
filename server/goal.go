@@ -587,7 +587,12 @@ func (s *Server) checkGoal(ctx context.Context, cm *ConversationManager, g db.Go
 func (s *Server) reviewGoal(ctx context.Context, parentID, cwd, modelID, reasoning string, g db.Goal) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, goalReviewTimeout)
 	defer cancel()
-	child, err := s.db.CreateGoalReviewer(ctx, parentID, cwd, modelID, reasoning)
+	parent, err := s.db.GetConversationByID(ctx, parentID)
+	if err != nil {
+		return "", fmt.Errorf("load the conversation: %w", err)
+	}
+	tools := goalReviewerTools(db.ParseConversationOptions(parent.ConversationOptions))
+	child, err := s.db.CreateGoalReviewer(ctx, parentID, cwd, modelID, reasoning, tools)
 	if err != nil {
 		return "", fmt.Errorf("create the reviewer: %w", err)
 	}
@@ -615,6 +620,19 @@ func (s *Server) reviewGoal(ctx context.Context, parentID, cwd, modelID, reasoni
 		return "", errors.New("it gave no answer")
 	}
 	return reply, nil
+}
+
+// goalReviewerTools are a goal reviewer's tools: it runs checks and reads
+// the work, without Shelley's edit tools, and gets no tool its conversation
+// may not use.
+func goalReviewerTools(parent db.ConversationOptions) map[string]string {
+	tools := map[string]string{}
+	for _, name := range []string{"bash", "read_code", "read_image"} {
+		if claudetool.IsToolEnabled(name, parent.ToolOverrides, parent.DisableAllTools) {
+			tools[name] = "on"
+		}
+	}
+	return tools
 }
 
 // goalAccepted reports whether a reviewer's reply ends with VERDICT: DONE.
@@ -664,7 +682,7 @@ func goalReviewPrompt(g db.Goal, cwd string) string {
 		check = fmt.Sprintf("The verify command `%s` passed.", g.Verify)
 	}
 	return llm.GoalReviewPrefix + " Another agent did the work and claims it is done; you did not see that work. Check it yourself in the working directory " + cwd +
-		": read the code and run commands, but change nothing.\n\nObjective:\n" + g.Objective +
+		": read the code and run commands, but change nothing. Run every command in the foreground and wait for it, however long it takes.\n\nObjective:\n" + g.Objective +
 		"\n\nThe agent's evidence:\n" + g.Evidence + "\n\n" + check +
 		"\n\nGive your findings, then end your reply with one line: \"VERDICT: DONE\" if the objective is fully met, or \"VERDICT: NOT DONE\" with the reasons above it."
 }

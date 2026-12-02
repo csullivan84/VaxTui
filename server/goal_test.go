@@ -342,3 +342,58 @@ func TestForkDropsTheGoal(t *testing.T) {
 		t.Fatalf("source goal = %+v, want it still active", g)
 	}
 }
+
+// reviewerTools returns the tool names of the goal reviewer's request.
+func reviewerTools(t *testing.T, ps *predictable.Service) []string {
+	t.Helper()
+	for _, req := range ps.GetRecentRequests() {
+		for _, m := range req.Messages {
+			for _, c := range m.Content {
+				if strings.Contains(c.Text, llm.GoalReviewPrefix) {
+					var names []string
+					for _, tool := range req.Tools {
+						names = append(names, tool.Name)
+					}
+					slices.Sort(names)
+					return names
+				}
+			}
+		}
+	}
+	t.Fatal("no reviewer request")
+	return nil
+}
+
+// The reviewer runs checks and reads the work, without edit tools, and
+// gets no tool its conversation may not use.
+func TestGoalReviewerHasNoEditTools(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		overrides map[string]string
+		bash      bool
+	}{
+		{"default tools", nil, true},
+		{"bash off", map[string]string{"bash": "off"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, database, ps := newTestServer(t)
+			cwd := t.TempDir()
+			conversation, err := database.CreateConversation(t.Context(), nil, true, &cwd, nil, db.ConversationOptions{ToolOverrides: tc.overrides})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := conversation.ConversationID
+			postChatMessage(t, server, id, "/goal goal_done: the tests pass")
+			waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalDone })
+			tools := reviewerTools(t, ps)
+			if slices.Contains(tools, "patch") || slices.Contains(tools, "bash") != tc.bash {
+				t.Fatalf("reviewer tools = %v, want no patch and bash %v", tools, tc.bash)
+			}
+			for _, name := range tools {
+				if name != "bash" && name != "read_code" && name != "read_image" {
+					t.Fatalf("reviewer tools = %v, want only bash, read_code and read_image", tools)
+				}
+			}
+		})
+	}
+}
