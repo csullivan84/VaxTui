@@ -527,7 +527,7 @@ func TestScreencastStartFailureRollsBackPublishedResources(t *testing.T) {
 	b.screencast.mu.Lock()
 	defer b.screencast.mu.Unlock()
 	if b.screencast.active || b.screencast.starting || b.screencast.sessionID != "" || b.screencast.outputPath != "" || b.screencast.frameCount != 0 || !b.screencast.startTime.IsZero() || b.screencast.encoder != nil || b.screencast.ffmpegIn != nil || b.screencast.ackCh != nil || b.screencast.stopCh != nil || b.screencast.stopped != nil {
-		t.Fatalf("rollback left published state: %+v", b.screencast)
+		t.Fatalf("rollback left published state: %+v", &b.screencast)
 	}
 }
 
@@ -572,7 +572,7 @@ func TestScreencastStopWaitsForPublishedStart(t *testing.T) {
 	b.screencast.mu.Lock()
 	if !b.screencast.active || b.screencast.stop != nil {
 		b.screencast.mu.Unlock()
-		t.Fatalf("stop claimed a starting screencast: %+v", b.screencast)
+		t.Fatalf("stop claimed a starting screencast: %+v", &b.screencast)
 	}
 	b.screencast.mu.Unlock()
 	close(releaseStart)
