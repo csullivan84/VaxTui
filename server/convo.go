@@ -2942,16 +2942,16 @@ func (cm *ConversationManager) ApplyModelSettings(ctx context.Context, ch ModelS
 	// Persist the reasoning level into the conversation options and mirror it
 	// in memory. The loop reset below marks the manager unhydrated, so the next
 	// turn re-reads options from the DB anyway; the in-memory update keeps state
-	// consistent for any reader that runs before rehydration.
+	// consistent for any reader that runs before rehydration. Only the level is
+	// written, so a concurrent goal_done claim is not overwritten.
 	if ch.ReasoningSet {
-		cm.mu.Lock()
-		opts := cm.conversationOptions
-		opts.ThinkingLevel = ch.NewReasoning
-		cm.conversationOptions = opts
-		cm.mu.Unlock()
-		if err := cm.db.UpdateConversationOptions(ctx, cm.conversationID, opts); err != nil {
+		opts, err := cm.db.SetConversationThinkingLevel(ctx, cm.conversationID, ch.NewReasoning)
+		if err != nil {
 			return fmt.Errorf("failed to persist reasoning level: %w", err)
 		}
+		cm.mu.Lock()
+		cm.conversationOptions = opts
+		cm.mu.Unlock()
 	}
 
 	// Persist the new model. ForceUpdateConversationModel overwrites the
