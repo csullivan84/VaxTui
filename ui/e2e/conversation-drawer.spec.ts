@@ -85,6 +85,16 @@ test("right-clicking a conversation row opens its actions at the pointer", async
   await expect(menu).toHaveCount(0);
   await expect(firstRow).not.toHaveClass(/context-menu-target/);
 
+  // The menu takes focus when it opens (VoiceOver's VO+Shift+M and Shift+F10
+  // fire contextmenu on the focused row); Escape hands it back to the row.
+  await secondRow.focus();
+  await secondRow.dispatchEvent("contextmenu");
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menubar")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(secondRow).toBeFocused();
+
   // A right-click anywhere else closes it.
   await firstRow.click({ button: "right" });
   await expect(menu).toBeVisible();

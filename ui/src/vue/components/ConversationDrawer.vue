@@ -1131,20 +1131,36 @@ const contextMenuRef = ref<InstanceType<typeof ContextMenu> | null>(null);
 const contextMenuId = ref<string | null>(null);
 // Kept after hiding so the items don't vanish while the menu fades out.
 const contextMenuItems = shallowRef<MenuItem[]>([]);
+// The row the menu was opened on. show() moves focus into the menu, and
+// PrimeVue's ContextMenu never gives it back (Escape and Tab only hide it), so
+// VoiceOver (VO+Shift+M) and Shift+F10 users would land on <body>.
+let contextMenuRow: HTMLElement | null = null;
 function openContextMenu(e: MouseEvent, conversation: Conversation) {
   // PrimeVue closes it only on a click. A right-click elsewhere should too;
   // one on a row never gets here, as show() stops its propagation.
   document.addEventListener("contextmenu", hideContextMenu);
   contextMenuItems.value = conversationActions(conversation);
   contextMenuId.value = conversation.conversation_id;
+  contextMenuRow = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
   contextMenuRef.value?.show(e);
 }
 function hideContextMenu() {
   if (contextMenuId.value !== null) contextMenuRef.value?.hide();
 }
 function onContextMenuHide() {
+  const id = contextMenuId.value;
+  const row = contextMenuRow;
   contextMenuId.value = null;
+  contextMenuRow = null;
   document.removeEventListener("contextmenu", hideContextMenu);
+  // Rename and Edit tags run before the menu hides and focus their own field.
+  if (id !== null && (editingId.value === id || tagEditorId.value === id)) return;
+  const active = document.activeElement;
+  const focusLost =
+    active === null ||
+    active === document.body ||
+    active.closest('[data-testid="conversation-context-menu"]') !== null;
+  if (focusLost && row?.isConnected) row.focus();
 }
 
 // --- Rename ---
