@@ -306,6 +306,14 @@ func cmdChat(cc *clientConfig, args []string) {
 		}
 	}
 
+	// What -wait waits for starts after the conversation's last row now.
+	var sentAfter int64
+	if *convID != "" && (*wait || *ephemeral) {
+		if sentAfter, err = lastSequenceID(cc, client, baseURL, *convID); err != nil {
+			fatalf("Error: %v", err)
+		}
+	}
+
 	reqBody := buildChatRequestBody(*prompt, *model, effectiveCwd, *noNotify, *convID)
 	if conversationOptions != nil {
 		reqBody["conversation_options"] = conversationOptions
@@ -371,7 +379,24 @@ func cmdChat(cc *clientConfig, args []string) {
 	if cidStr == "" {
 		fatalf("Error: -wait and -ephemeral could not determine conversation ID")
 	}
-	end, err := waitForEndOfTurn(cc, client, baseURL, cidStr)
+	// A /goal command that only reads or stops the goal starts no turn: its
+	// reply is the row it recorded, and there is nothing to wait for.
+	if respBody["status"] == "goal-command" {
+		var result chatResult
+		if *wait {
+			if result, err = goalCommandResult(cc, client, baseURL, cidStr, sentAfter); err != nil {
+				fatalf("Error: %v", err)
+			}
+			if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+				fatalf("Error writing result: %v", err)
+			}
+		}
+		if *ephemeral {
+			archiveConversation(cc, client, baseURL, cidStr)
+		}
+		return
+	}
+	end, err := waitForEndOfTurn(cc, client, baseURL, cidStr, sentAfter)
 	if err != nil {
 		fatalf("Error: %v", err)
 	}
@@ -425,13 +450,39 @@ func turnResult(cc *clientConfig, client *http.Client, baseURL, conversationID s
 	return result, nil
 }
 
+// lastSequenceID is the sequence id of the conversation's last row, 0 if it
+// has none.
+func lastSequenceID(cc *clientConfig, client *http.Client, baseURL, conversationID string) (int64, error) {
+	snapshot, err := fetchConversationSnapshot(cc, client, baseURL, conversationID)
+	var last int64
+	for _, msg := range snapshot.Messages {
+		last = max(last, msg.SequenceID)
+	}
+	return last, err
+}
+
+// goalCommandResult describes the reply a /goal command recorded after row
+// sentAfter, with the conversation's cost.
+func goalCommandResult(cc *clientConfig, client *http.Client, baseURL, conversationID string, sentAfter int64) (chatResult, error) {
+	var snapshot streamResponseWire
+	url := fmt.Sprintf("%s/api/conversation/%s?last_sequence_id=%d", baseURL, conversationID, sentAfter)
+	if err := cc.doJSON(client, http.MethodGet, url, nil, &snapshot); err != nil {
+		return chatResult{}, err
+	}
+	if len(snapshot.Messages) == 0 {
+		return chatResult{}, fmt.Errorf("the /goal command recorded no reply")
+	}
+	return turnResult(cc, client, baseURL, conversationID, snapshot.Messages[len(snapshot.Messages)-1])
+}
+
 // waitForEndOfTurn streams the conversation until the agent's turn ends and
-// returns the message that ended it.
-func waitForEndOfTurn(cc *clientConfig, client *http.Client, baseURL, conversationID string) (messageWire, error) {
+// returns the message that ended it. Rows at or before sentAfter belong to
+// earlier turns and are skipped.
+func waitForEndOfTurn(cc *clientConfig, client *http.Client, baseURL, conversationID string, sentAfter int64) (messageWire, error) {
 	var end messageWire
 	err := streamConversation(cc, client, baseURL, conversationID, func(sr streamResponseWire) bool {
 		for _, msg := range sr.Messages {
-			if endsTurn(msg) {
+			if msg.SequenceID > sentAfter && endsTurn(msg) {
 				end = msg
 				return true
 			}
