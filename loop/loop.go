@@ -103,8 +103,6 @@ type Injection struct {
 	Messages []llm.Message
 }
 
-// Loop manages a conversation turn with an LLM including tool execution and message recording.
-// Notably, when the turn ends, the "Loop" is over. TODO: maybe rename to Turn?
 // ContextParts splits the prompt of the loop's last model request: the system
 // prompt and tool definitions by size in bytes, and the input tokens the
 // provider counted for the whole prompt.
@@ -115,6 +113,8 @@ type ContextParts struct {
 	InputTokens uint64
 }
 
+// Loop manages a conversation turn with an LLM including tool execution and message recording.
+// Notably, when the turn ends, the "Loop" is over. TODO: maybe rename to Turn?
 type Loop struct {
 	llm                   llm.Service
 	modelID               string
