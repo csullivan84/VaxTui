@@ -409,7 +409,6 @@
             ref="textareaRef"
             :value="message"
             :placeholder="suggestion ? undefined : placeholderText"
-            :aria-keyshortcuts="suggestion ? 'Tab' : undefined"
             :aria-describedby="suggestion ? 'next-prompt-suggestion' : undefined"
             class="message-textarea"
             :disabled="isDisabled"
@@ -438,7 +437,7 @@
           <!-- The suggested next message stands in for the placeholder,
                laid out as the typed text would be, so taking it doesn't
                shift the box. Taps fall through to the text box; its
-               button (Tab on a keyboard) takes it. Screen readers get it
+               button takes it. Screen readers get it
                from the text box's description and the button's, not twice
                as page text. -->
           <div
@@ -460,10 +459,7 @@
               @mousedown.prevent
               @click="acceptSuggestion"
             >
-              <span class="next-prompt-suggestion-key" aria-hidden="true">Tab</span>
-              <span class="next-prompt-suggestion-tap" aria-hidden="true">{{
-                t("useSuggestion")
-              }}</span>
+              <span aria-hidden="true">{{ t("useSuggestion") }}</span>
             </button>
           </div>
         </div>
@@ -774,8 +770,8 @@ const props = withDefaults(
     cwd?: string;
     /** Child conversations cannot start nested BTW readers. */
     isChildConversation?: boolean;
-    /** Suggested next message, shown in the empty text box; Tab or its
-     * button takes it. */
+    /** Suggested next message, shown in the empty text box; its button
+     * takes it. */
     nextPromptSuggestion?: string | null;
   }>(),
   {
@@ -905,8 +901,8 @@ watch(isSmallScreen, (small) => {
 
 // The suggested next message shows in full in the empty text box, in place
 // of the placeholder, while the composer could take it: not replaced by a
-// recording, and empty (no text or attachments). Typing hides it; Tab or its
-// button takes it.
+// recording, and empty (no text or attachments). Typing hides it; its button
+// takes it.
 const suggestion = computed(() =>
   (!recordingActive.value || recordingFloating.value) &&
   message.value === "" &&
@@ -2043,11 +2039,6 @@ function handleKeyDown(e: KeyboardEvent) {
       chooseModelArg(slashMenuSelectedIndex.value);
       return;
     }
-  }
-  if (suggestion.value && e.key === "Tab" && !e.shiftKey && !e.altKey && !isModEvent(e)) {
-    e.preventDefault();
-    acceptSuggestion();
-    return;
   }
   // Escape blurs the textarea so follow-up shortcuts work.
   if (e.key === "Escape") {

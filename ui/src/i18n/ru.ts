@@ -150,8 +150,9 @@ export const ru: TranslationKeys = {
   sendMessage: "Отправить сообщение",
   suggestionLabel: "Предложение",
   useSuggestion: "Вставить",
-  useSuggestionTitle: "Вставить это предложение в поле ввода, чтобы изменить или отправить (Tab)",
-  useSuggestionHint: "Нажмите Tab в поле ввода, чтобы использовать его.",
+  useSuggestionTitle: "Вставить это предложение в поле ввода, чтобы изменить или отправить",
+  useSuggestionHint:
+    "Перейдите клавишей Tab к кнопке «Вставить» после поля ввода, чтобы использовать его.",
   suggestionUsed: "Предложение вставлено в поле ввода.",
   recordingTitle: "Запись медиа",
   recordingReturn: "Вернуться к записи",

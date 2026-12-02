@@ -153,8 +153,9 @@ export const fr: TranslationKeys = {
   suggestionLabel: "Suggestion",
   useSuggestion: "Utiliser",
   useSuggestionTitle:
-    "Mettre cette suggestion dans la zone de saisie pour la modifier ou l’envoyer (Tab)",
-  useSuggestionHint: "Appuyez sur Tab dans la zone de message pour l’utiliser.",
+    "Mettre cette suggestion dans la zone de saisie pour la modifier ou l’envoyer",
+  useSuggestionHint:
+    "Allez avec Tab au bouton Utiliser, après la zone de message, pour l’utiliser.",
   suggestionUsed: "Suggestion placée dans la zone de message.",
   recordingTitle: "Enregistrer un média",
   recordingReturn: "Retour à l’enregistrement",

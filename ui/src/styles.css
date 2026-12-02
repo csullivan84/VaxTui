@@ -4149,14 +4149,8 @@ diffs-container {
 
 /* Touch devices have no keyboard to use the hints with. */
 @media (hover: none) {
-  .record-menu .overflow-menu-shortcut,
-  .next-prompt-suggestion-key {
+  .record-menu .overflow-menu-shortcut {
     display: none;
-  }
-
-  /* No Tab to press: the suggestion's button says what it does. */
-  .next-prompt-suggestion-use .next-prompt-suggestion-tap {
-    display: inline;
   }
 }
 
@@ -13765,8 +13759,7 @@ kbd {
     align-self: flex-end;
   }
 }
-.message-input-hidden,
-.next-prompt-suggestion-tap {
+.message-input-hidden {
   display: none;
 }
 
