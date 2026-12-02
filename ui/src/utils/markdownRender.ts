@@ -50,6 +50,10 @@ export function classifyImageSrc(src: string): ImageKind {
 export function linkedFilePath(href: string): string | undefined {
   if (href.startsWith(SANDBOX_SCHEME)) return href.slice(SANDBOX_SCHEME.length);
   if (["#", "?", "//", "/c/", "/api/"].some((prefix) => href.startsWith(prefix))) return undefined;
+  // The SPA routes of isSPARoute in server/handlers.go.
+  const page = href.split(/[?#]/, 1)[0];
+  if (["/new", "/herds"].includes(page) || ["/export/", "/herds/"].some((p) => page.startsWith(p)))
+    return undefined;
   if (href === "" || /^[a-z][a-z0-9+.-]*:/i.test(href)) return undefined;
   return href;
 }

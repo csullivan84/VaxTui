@@ -289,7 +289,8 @@ assert(!withoutId.includes("<img"), "local image dropped with no messageId to au
   // image opens in the image view; URLs and Shelley's pages stay links.
   root.innerHTML = renderMarkdownToSafeHTML(
     "[a](/tmp/sbx/a.png) [b](out/b.csv) [c](report.md) [d](sandbox:/tmp/d.png) " +
-      "[e](https://x.test/e.png) [f](/c/abc?message_id=1) [g](#top) [h](mailto:h@x.test)",
+      "[e](https://x.test/e.png) [f](/c/abc?message_id=1) [g](#top) [h](mailto:h@x.test) " +
+      "[i](/herds/abc) [j](/new) [k](/export/abc) [l](/newfile.txt)",
     "msg-1",
   );
   const hrefs = [...root.querySelectorAll("a")].map((a) => a.getAttribute("href"));
@@ -302,6 +303,10 @@ assert(!withoutId.includes("<img"), "local image dropped with no messageId to au
     "/c/abc?message_id=1",
     "#top",
     "mailto:h@x.test",
+    "/herds/abc",
+    "/new",
+    "/export/abc",
+    "/api/message/msg-1/download?path=%2Fnewfile.txt",
   ];
   assert(
     JSON.stringify(hrefs) === JSON.stringify(want),

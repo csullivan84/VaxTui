@@ -110,6 +110,12 @@ func linkedFilePath(dest string) (string, bool) {
 			return "", false
 		}
 	}
+	// The SPA routes of isSPARoute.
+	page, _, _ := strings.Cut(dest, "?")
+	page, _, _ = strings.Cut(page, "#")
+	if isSPARoute(page) {
+		return "", false
+	}
 	if dest == "" || urlScheme.MatchString(dest) {
 		return "", false
 	}
