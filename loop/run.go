@@ -49,11 +49,6 @@ type Hooks struct {
 	// OnOutputLimitNote persists the note that tells the model its reply hit
 	// the output limit and was discarded. A failure ends the run.
 	OnOutputLimitNote func(context.Context, llm.Message) error
-	// RewriteFinalReply may turn a reply that would end the turn into tool
-	// calls, which then run as if the model had made them. It is consulted
-	// at most once per turn. A turn that ends with an error offers the
-	// error message, once it is recorded.
-	RewriteFinalReply func(context.Context, llm.Message) (llm.Message, bool)
 }
 
 // RunConfig describes one agent turn. It is separate from the long-lived
@@ -120,7 +115,6 @@ func cloneContents(contents []llm.Content) []llm.Content {
 func (l *RunConfig) run(ctx context.Context) error {
 	messages := cloneMessages(l.Messages)
 	iterations := 0
-	rewritten := false
 	cutOffs := 0
 	for {
 		if l.MaxIterations > 0 && iterations >= l.MaxIterations {
@@ -234,7 +228,7 @@ func (l *RunConfig) run(ctx context.Context) error {
 				ErrorType:      llm.ErrorTypeLLMRequest,
 				ErrorRetryable: IsRetryableLLMError(err),
 			}
-			l.failTurn(ctx, errorMessage, &messages, &rewritten)
+			l.failTurn(ctx, errorMessage)
 			return fmt.Errorf("LLM request failed: %w", err)
 		}
 
@@ -250,7 +244,7 @@ func (l *RunConfig) run(ctx context.Context) error {
 			cutOffs++
 			if cutOffs > maxOutputLimitContinues {
 				l.Logger.Warn("LLM response hit the output limit too many times in a row", "count", cutOffs)
-				l.failTurn(ctx, truncationError(), &messages, &rewritten)
+				l.failTurn(ctx, truncationError())
 				return nil
 			}
 			l.Logger.Warn("LLM response hit the output limit; asking the model to continue", "count", cutOffs)
@@ -273,7 +267,7 @@ func (l *RunConfig) run(ctx context.Context) error {
 		// endless string of blank turns. Surface it as a visible error instead.
 		if resp.StopReason == llm.StopReasonRefusal {
 			l.Logger.Warn("LLM declined to continue (stop_reason=refusal)")
-			l.failTurn(ctx, l.refusalError(ctx, resp), &messages, &rewritten)
+			l.failTurn(ctx, l.refusalError(ctx, resp))
 			return nil
 		}
 
@@ -286,11 +280,6 @@ func (l *RunConfig) run(ctx context.Context) error {
 		// and retain it for the next model request.
 		assistantMessage := resp.ToMessage()
 		toolUse := resp.StopReason == llm.StopReasonToolUse
-		if !toolUse && !rewritten && l.Hooks.RewriteFinalReply != nil {
-			if m, ok := l.Hooks.RewriteFinalReply(ctx, assistantMessage); ok {
-				assistantMessage, toolUse, rewritten = m, true, true
-			}
-		}
 		calls, assistantMessage := l.toolInputs(assistantMessage)
 		if toolUse {
 			if err := ctx.Err(); err != nil {
@@ -564,27 +553,12 @@ func (l *RunConfig) retryWarningHook(ctx context.Context) func(llm.RetryEvent) {
 	}
 }
 
-// failTurn records the error message that ends the turn. If
-// RewriteFinalReply turns it into tool calls, they run as the model's own: a
-// delegated subagent reports the error to its parent as it would a reply.
-func (l *RunConfig) failTurn(ctx context.Context, errorMessage llm.Message, messages *[]llm.Message, rewritten *bool) {
+// failTurn records the error message that ends the turn.
+func (l *RunConfig) failTurn(ctx context.Context, errorMessage llm.Message) {
 	// Persist genuine failures even if the run context expired. This
 	// terminal row clears the durable agent-working state and provides the
 	// user-visible error and Retry affordance.
 	l.emitResponse(context.WithoutCancel(ctx), errorMessage, llm.Usage{}, "failed to record error message")
-	if *rewritten || l.Hooks.RewriteFinalReply == nil {
-		return
-	}
-	report, ok := l.Hooks.RewriteFinalReply(ctx, errorMessage)
-	if !ok {
-		return
-	}
-	*rewritten = true
-	if err := l.emitResponse(context.WithoutCancel(ctx), report, llm.Usage{}, "failed to record error report"); err != nil {
-		return
-	}
-	*messages = append(*messages, report)
-	l.executeToolCalls(ctx, report.Content, messages)
 }
 
 // maxOutputLimitContinues is how many replies in a row may hit the output

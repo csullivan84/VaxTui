@@ -86,9 +86,6 @@ type Config struct {
 	// must record the messages before returning them, so the DB sequence
 	// order matches the in-memory splice point. An error ends the turn.
 	InjectMessages func(ctx context.Context) (Injection, error)
-	// RewriteFinalReply, if set, may turn a reply that would end the turn
-	// into tool calls, at most once per turn. See Hooks.RewriteFinalReply.
-	RewriteFinalReply func(context.Context, llm.Message) (llm.Message, bool)
 	// OnTurnStart, if set, is called before each turn Go runs, including one
 	// for messages that arrived too late to join the turn before it.
 	// Meanwhile WillRunTurn reports true.
@@ -142,7 +139,6 @@ type Loop struct {
 	onStreamDone     func()
 	onSuccess        func(*llm.Request)
 	injectMessages   func(ctx context.Context) (Injection, error)
-	rewriteReply     func(context.Context, llm.Message) (llm.Message, bool)
 	onTurnStart      func()
 	thinkingLevel    llm.ThinkingLevel
 	promptCacheKey   string
@@ -176,7 +172,6 @@ func NewLoop(config Config) *Loop {
 		onStreamDone:          config.OnStreamDone,
 		onSuccess:             config.OnSuccessfulRequest,
 		injectMessages:        config.InjectMessages,
-		rewriteReply:          config.RewriteFinalReply,
 		onTurnStart:           config.OnTurnStart,
 		thinkingLevel:         config.ThinkingLevel,
 		promptCacheKey:        config.PromptCacheKey,
@@ -457,8 +452,7 @@ func (l *Loop) ContextParts() (ContextParts, bool) {
 
 func (l *Loop) hooks() Hooks {
 	h := Hooks{
-		OnStreamDone:      l.onStreamDone,
-		RewriteFinalReply: l.rewriteReply,
+		OnStreamDone: l.onStreamDone,
 		OnSuccessfulRequest: func(req *llm.Request) {
 			parts := ContextParts{Tools: len(req.Tools)}
 			for _, s := range req.System {
