@@ -51,6 +51,9 @@ func Capabilities() []string {
 		// conversation unread for the user until a read receipt reaches
 		// its unread_at.
 		"mark-unread",
+		// "conversation-tail": GET /api/conversation/<id> pages from the
+		// newest end with ?tail=N and ?before_sequence_id=S&tail=N.
+		"conversation-tail",
 	}
 }
 
