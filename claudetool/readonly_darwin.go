@@ -43,8 +43,10 @@ func darwinReadOnlyProfile(writable []string, wd, exitPath string, env ShelleyEn
 }
 
 // treeInWritable returns the entry, of the innermost writable directory
-// holding wd, that wd lies in (wd's top directory there), wd itself if it
-// is that writable directory, or "" if no writable directory holds wd.
+// holding wd, that wd lies in (wd's top directory there), or "" if no
+// writable directory holds wd. It returns wd itself when wd is that
+// writable directory, or when the entry holds another writable directory
+// (wd under /private/var/folders beside $TMPDIR), which must stay writable.
 func treeInWritable(writable []string, wd string) string {
 	inner := ""
 	for _, d := range writable {
@@ -60,7 +62,13 @@ func treeInWritable(writable []string, wd string) string {
 		return wd
 	}
 	top, _, _ := strings.Cut(rel, string(filepath.Separator))
-	return filepath.Join(inner, top)
+	tree := filepath.Join(inner, top)
+	for _, d := range writable {
+		if within(d, tree) {
+			return wd
+		}
+	}
+	return tree
 }
 
 // ReadOnlyHelperMain is the Linux sandbox's re-exec entry point; macOS

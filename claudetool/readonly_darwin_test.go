@@ -144,3 +144,20 @@ func TestReadOnlyBashKeepsTheTreeAroundATempWorkingDir(t *testing.T) {
 		t.Fatalf("outside exists after a read-only touch: %v", err)
 	}
 }
+
+// A working directory beside the temp directory in a writable folder keeps
+// only itself read-only, so temp stays writable.
+func TestReadOnlyTreeLeavesOtherWritableDirs(t *testing.T) {
+	writable := []string{"/private/var/folders", "/private/var/folders/ab/cd/T", "/tmp"}
+	for wd, want := range map[string]string{
+		"/tmp/wt/server":                     "/tmp/wt",
+		"/tmp":                               "/tmp",
+		"/private/var/folders/ab/cd/T/wt/ui": "/private/var/folders/ab/cd/T/wt",
+		"/private/var/folders/ab/cd/C/repo":  "/private/var/folders/ab/cd/C/repo",
+		"/Users/me/repo":                     "",
+	} {
+		if got := treeInWritable(writable, wd); got != want {
+			t.Errorf("treeInWritable(%s) = %q, want %q", wd, got, want)
+		}
+	}
+}
