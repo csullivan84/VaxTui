@@ -412,7 +412,7 @@ type Server struct {
 	// restart a parent whose queue was just cleared.
 	stoppedParents           map[string]bool        // guarded by mu
 	stoppingParents          map[string]bool        // guarded by mu; a send during Stop must not reopen the fence
-	owedTurnEnds             map[string]owedTurnEnd // guarded by mu; see announceTurnEnd
+	owedTurnEnds             map[string]owedTurnEnd // guarded by mu; see oweTurnEnd
 	owedTurnEndSeq           uint64                 // guarded by mu
 	searchChatMu             sync.Mutex             // one Ask Shelley chat setup at a time
 	mu                       sync.Mutex
@@ -1874,8 +1874,9 @@ func (s *Server) willWorkAgain(ctx context.Context, conversationID string) (bool
 type owedTurnEnd struct {
 	model string
 	seq   uint64 // tells apart turns of one conversation
-	// waiting: a goal paused for the user while this turn end was owed.
-	waiting bool
+	// goalLive: the conversation's goal was live when the turn ended, so a
+	// pause since leaves the user something to do.
+	goalLive bool
 }
 
 // publishConversationState broadcasts a conversation state update to ALL active
@@ -1892,8 +1893,14 @@ func (s *Server) publishConversationState(state ConversationState) {
 		delete(s.owedTurnEnds, state.ConversationID)
 		s.mu.Unlock()
 	} else {
+		// Owed before the goal step runs, so a goal it pauses finds the turn
+		// end and marks it waiting on the user; and before checking for
+		// pending work, so whatever ends that work and settles finds it.
+		owed := s.oweTurnEnd(state.ConversationID, state.Model)
 		go s.afterGoalTurn(state.ConversationID)
-		notifEvent = s.announceTurnEnd(state.ConversationID, state.Model)
+		if owed {
+			notifEvent = s.takeOwedTurnEnd(context.Background(), state.ConversationID)
+		}
 	}
 	s.broadcast(StreamResponse{
 		ConversationID:    state.ConversationID,
@@ -1902,35 +1909,35 @@ func (s *Server) publishConversationState(state ConversationState) {
 	})
 }
 
-// announceTurnEnd sends the notifications for the turn of conversationID that
-// just ended, and returns the event the UI raises a browser notification from,
-// or nil if nothing was sent. Only an idle conversation is announced: one that
-// will work again owes the announcement until it goes idle (see
-// settleTurnEnds), since a later turn may be the one worth announcing.
-func (s *Server) announceTurnEnd(conversationID, model string) *notifications.Event {
-	ctx := context.Background()
-	conv, err := s.db.GetConversationByID(ctx, conversationID)
+// oweTurnEnd records that conversationID's turn just ended and reports
+// whether its end is to be announced. The announcement waits for the
+// conversation to go idle (see takeOwedTurnEnd and settleTurnEnds), since a
+// later turn may be the one worth announcing.
+func (s *Server) oweTurnEnd(conversationID, model string) bool {
+	conv, err := s.db.GetConversationByID(context.Background(), conversationID)
 	if err != nil {
 		s.logger.Error("Failed to load conversation for end-of-turn notification", "conversationID", conversationID, "error", err)
-		return nil
+		return false
 	}
 	// Its ancestors may have been waiting on this subagent.
 	if isManagedChild(*conv) {
 		if conv.ParentConversationID != nil {
 			go s.settleTurnEnds(*conv.ParentConversationID)
 		}
-		return nil
+		return false
 	}
 	if !announcesTurnEnds(conv) {
-		return nil
+		return false
 	}
-	// Owe the announcement before checking for pending work, so whatever
-	// ends that work and settles finds it.
 	s.mu.Lock()
 	s.owedTurnEndSeq++
-	s.owedTurnEnds[conversationID] = owedTurnEnd{model: model, seq: s.owedTurnEndSeq}
+	s.owedTurnEnds[conversationID] = owedTurnEnd{
+		model:    model,
+		seq:      s.owedTurnEndSeq,
+		goalLive: db.ParseConversationOptions(conv.ConversationOptions).Goal.Live(),
+	}
 	s.mu.Unlock()
-	return s.takeOwedTurnEnd(ctx, conversationID)
+	return true
 }
 
 // announcesTurnEnds reports whether conv's turn ends are announced at all.
@@ -1999,18 +2006,16 @@ func (s *Server) takeOwedTurnEnd(ctx context.Context, conversationID string) *no
 	if busy || err != nil || !s.dropOwedTurnEnd(conversationID, owed) {
 		return nil
 	}
-	return s.sendTurnEnd(ctx, conv, owed.model, owed.waiting)
-}
-
-// markTurnEndWaiting makes conversationID's owed turn end, if any, say the
-// turn left the user something to do (a paused goal).
-func (s *Server) markTurnEndWaiting(conversationID string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if owed, ok := s.owedTurnEnds[conversationID]; ok {
-		owed.waiting = true
-		s.owedTurnEnds[conversationID] = owed
+	// Read again: a goal paused after the read above is what made it idle.
+	if conv, err = s.db.GetConversationByID(ctx, conversationID); err != nil {
+		s.logger.Error("Failed to load conversation for end-of-turn notification", "conversationID", conversationID, "error", err)
+		return nil
 	}
+	// A goal paused for the user since the turn ended leaves them something
+	// to do; one the user stopped does not.
+	goal := db.ParseConversationOptions(conv.ConversationOptions).Goal
+	waiting := owed.goalLive && goal != nil && goal.Status == db.GoalPaused && goal.Reason != goalStoppedByYou
+	return s.sendTurnEnd(ctx, conv, owed.model, waiting)
 }
 
 // dropOwedTurnEnd forgets owed and reports whether it was still owed: it

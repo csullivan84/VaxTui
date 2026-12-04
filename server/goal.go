@@ -502,10 +502,7 @@ func (s *Server) pauseGoal(ctx context.Context, cm *ConversationManager, generat
 	if changed {
 		s.disarmGoal(cm.conversationID)
 		// A turn end held back for the goal is announced now, as waiting on
-		// the user unless the user stopped it.
-		if reason != goalStoppedByYou {
-			s.markTurnEndWaiting(cm.conversationID)
-		}
+		// the user unless the user stopped it (see takeOwedTurnEnd).
 		s.announceSettledTurnEnds(cm.conversationID)
 	}
 	return changed
