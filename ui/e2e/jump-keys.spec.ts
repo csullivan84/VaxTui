@@ -77,7 +77,7 @@ test("a conversation without errors says so", async ({ page, request }) => {
   await expect(input).toBeFocused();
 });
 
-test("Ctrl+M then P walks back one message at a time", async ({ page, request }) => {
+test("Ctrl+M then P and N walk one message at a time", async ({ page, request }) => {
   await page.setViewportSize({ width: 1280, height: 420 });
   const spoken = await captureAnnouncements(page);
   const { conversationId } = await createConversationViaAPIWithDetails(request, "echo message 1");
@@ -99,6 +99,12 @@ test("Ctrl+M then P walks back one message at a time", async ({ page, request })
   // Each press moves on from the message the last one reached.
   for (let n = first - 1; n >= 1; n--) {
     await chord(page, "p");
+    await expect.poll(said).toBe(`Your message ${n} of 6 shown.`);
+    await expect(page.locator(".message-user:focus")).toContainText(`echo message ${n}`);
+  }
+  // And forward again from the first, which sits below the top of the list.
+  for (let n = 2; n <= 6; n++) {
+    await chord(page, "n");
     await expect.poll(said).toBe(`Your message ${n} of 6 shown.`);
     await expect(page.locator(".message-user:focus")).toContainText(`echo message ${n}`);
   }

@@ -6213,22 +6213,25 @@ watch(
     const userMessageEls = container.querySelectorAll(".message-user");
     if (userMessageEls.length === 0) return;
     const direction = trigger > 0 ? 1 : -1;
-    const containerRect = container.getBoundingClientRect();
-    const viewportTop = containerRect.top;
-    let closestIdx = -1;
-    let closestDist = Infinity;
-    userMessageEls.forEach((el, i) => {
-      const rect = el.getBoundingClientRect();
-      const dist = Math.abs(rect.top - viewportTop);
-      if (dist < closestDist) {
-        closestDist = dist;
-        closestIdx = i;
+    // From the message the last press focused; otherwise from the view.
+    const focused = Array.prototype.indexOf.call(userMessageEls, document.activeElement);
+    let targetIdx = focused + direction;
+    if (focused < 0) {
+      const viewportTop = container.getBoundingClientRect().top;
+      let closestIdx = -1;
+      let closestDist = Infinity;
+      userMessageEls.forEach((el, i) => {
+        const dist = Math.abs(el.getBoundingClientRect().top - viewportTop);
+        if (dist < closestDist) {
+          closestDist = dist;
+          closestIdx = i;
+        }
+      });
+      targetIdx = closestIdx + direction;
+      if (direction === 1 && closestIdx >= 0) {
+        const rect = userMessageEls[closestIdx].getBoundingClientRect();
+        if (rect.top > viewportTop + 50) targetIdx = closestIdx;
       }
-    });
-    let targetIdx = closestIdx + direction;
-    if (direction === 1 && closestIdx >= 0) {
-      const rect = userMessageEls[closestIdx].getBoundingClientRect();
-      if (rect.top > viewportTop + 50) targetIdx = closestIdx;
     }
     targetIdx = Math.max(0, Math.min(targetIdx, userMessageEls.length - 1));
     const targetEl = userMessageEls[targetIdx] as HTMLElement;
