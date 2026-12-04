@@ -772,14 +772,16 @@ func goalWaitingWhat(jobs []generated.BackgroundJob, children []generated.Conver
 }
 
 // setGoalWaiting records what the active goal waits on. When it starts
-// waiting with a wait limit, it checks the goal again once the limit passes.
+// waiting, or starts waiting on work it did not wait on before, the wait
+// limit starts again, and with a limit it checks the goal once that passes.
 func (s *Server) setGoalWaiting(ctx context.Context, cm *ConversationManager, waiting string, ids []string) {
 	started := false
 	opts, _, err := cm.writeGoal(ctx, func(o *db.ConversationOptions) bool {
 		if o.Goal == nil || o.Goal.Status != db.GoalActive || (o.Goal.Waiting == waiting && slices.Equal(o.Goal.WaitingIDs, ids)) {
 			return false
 		}
-		if o.Goal.Waiting == "" {
+		newWork := slices.ContainsFunc(ids, func(id string) bool { return !slices.Contains(o.Goal.WaitingIDs, id) })
+		if o.Goal.Waiting == "" || newWork {
 			o.Goal.WaitingSince = time.Now()
 			started = true
 		}

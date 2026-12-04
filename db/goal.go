@@ -38,7 +38,8 @@ type Goal struct {
 	Evidence string `json:"evidence,omitempty"`
 	// Waiting names the delegated work an active goal waits for before its
 	// next step: a background job or a subagent. WaitingIDs are its job and
-	// conversation IDs, and WaitingSince is when the goal started waiting.
+	// conversation IDs, and WaitingSince is when the goal started waiting on
+	// the newest of them.
 	Waiting      string    `json:"waiting,omitempty"`
 	WaitingIDs   []string  `json:"waiting_ids,omitempty"`
 	WaitingSince time.Time `json:"waiting_since,omitzero"`
