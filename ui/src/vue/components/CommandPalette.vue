@@ -27,6 +27,7 @@
          (e: "open-integrations-modal"): void                 // onOpenIntegrationsModal
          (e: "open-notifications-modal"): void                // onOpenNotificationsModal
          (e: "open-feature-flags-modal"): void                // onOpenFeatureFlagsModal
+         (e: "open-secrets-modal"): void                      // onOpenSecretsModal
          (e: "open-herds"): void                              // onOpenHerds
          (e: "open-favicon-emoji-picker"): void                // onOpenFaviconEmojiPicker
          (e: "next-conversation"): void                       // onNextConversation
@@ -205,6 +206,7 @@ const emit = defineEmits<{
   (e: "open-integrations-modal"): void;
   (e: "open-notifications-modal"): void;
   (e: "open-feature-flags-modal"): void;
+  (e: "open-secrets-modal"): void;
   (e: "open-favicon-emoji-picker"): void;
   (e: "next-conversation"): void;
   (e: "previous-conversation"): void;
@@ -253,6 +255,7 @@ const ICON_SERVER = `${SVG_OPEN}<path stroke-linecap="round" stroke-linejoin="ro
 const ICON_BELL = `${SVG_OPEN}<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" /></svg>`;
 const ICON_SMILE = `${SVG_OPEN}<circle cx="12" cy="12" r="9" stroke-width="2" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8.5 14a4 4 0 007 0M9 9.5h.01M15 9.5h.01" /></svg>`;
 const ICON_FLAG = `${SVG_OPEN}<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 21V5a2 2 0 012-2h11l-2 4 2 4H5v10" /></svg>`;
+const ICON_LOCK = `${SVG_OPEN}<rect x="5" y="11" width="14" height="10" rx="2" stroke-width="2" /><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 11V7a4 4 0 018 0v4" /></svg>`;
 const ICON_MARKDOWN = `${SVG_OPEN}<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h8m-8 6h16" /></svg>`;
 // The overflow menu's Brevity icon (a list), redrawn for the palette's 16px box:
 // the menu version's hairline strokes and 1.4r dots vanish at this size.
@@ -592,6 +595,19 @@ const actionItems = computed<CommandItem[]>(() => {
       emit("close");
     },
     keywords: ["favicon", "emoji", "icon", "tab", "change", "edit", "customize"],
+  });
+
+  items.push({
+    id: "secrets",
+    type: "action",
+    title: "Secrets",
+    subtitle: "View captured secrets",
+    icon: ICON_LOCK,
+    action: () => {
+      emit("open-secrets-modal");
+      emit("close");
+    },
+    keywords: ["secret", "password", "key", "token", "credential"],
   });
 
   items.push({

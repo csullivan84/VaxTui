@@ -159,6 +159,9 @@ export interface ChatRequest {
   queue?: boolean;
   /** Composer-selected skill names; the server prefixes mentions to the message. */
   skills?: string[];
+  /** Send what secret detection finds as typed: the user said it holds no
+   *  secret. Stored values and marks are still extracted (server/secrets.go). */
+  keep_found_secrets?: boolean;
 }
 // Notification event types
 export type NotificationEventType = "agent_done" | "agent_error";

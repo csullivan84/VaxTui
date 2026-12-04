@@ -259,6 +259,12 @@
             commandPaletteOpen = false;
           }
         "
+        @open-secrets-modal="
+          () => {
+            secretsModal = { target: null };
+            commandPaletteOpen = false;
+          }
+        "
         @open-favicon-emoji-picker="
           () => {
             faviconEmojiPickerOpen = true;
@@ -331,6 +337,12 @@
         "
       />
 
+      <SecretsModal
+        :is-open="secretsModal !== null"
+        :target="secretsModal?.target"
+        @close="closeSecretsModal"
+      />
+
       <FaviconEmojiPicker
         :is-open="faviconEmojiPickerOpen"
         @close="
@@ -370,6 +382,7 @@ import McpServersModal from "./components/McpServersModal.vue";
 import IntegrationsModal from "./components/IntegrationsModal.vue";
 import NotificationsModal from "./components/NotificationsModal.vue";
 import FeatureFlagsModal from "./components/FeatureFlagsModal.vue";
+import SecretsModal from "./components/SecretsModal.vue";
 import FaviconEmojiPicker from "./components/FaviconEmojiPicker.vue";
 import FileFinderModal from "./components/FileFinderModal.vue";
 import OnboardingPage from "./components/OnboardingPage.vue";
@@ -599,6 +612,38 @@ function takeMcpLoginResult() {
 const integrationsModalOpen = ref(false);
 const notificationsModalOpen = ref(false);
 const featureFlagsModalOpen = ref(false);
+// Open, on the secret whose pill was activated if any.
+const secretsModal = ref<{ target: string | null } | null>(null);
+// The pill that opened it, which gets focus back on close.
+let secretPillOrigin: HTMLElement | null = null;
+// Secret pills (SecretPill.vue, markdownRender.ts) are in rendered HTML too.
+// A pill is a button, so Enter and Space reach here as clicks.
+function openSecretPill(event: MouseEvent) {
+  const pill = (event.target as Element | null)?.closest?.<HTMLElement>(".secret-pill");
+  if (!pill?.dataset.secretId) return;
+  event.preventDefault();
+  secretPillOrigin = pill;
+  secretsModal.value = { target: pill.dataset.secretId };
+}
+// Focus goes back to the pill, or one for the same secret if the message
+// re-rendered meanwhile; opened from the palette, to the composer.
+function closeSecretsModal() {
+  const target = secretsModal.value?.target;
+  const origin = secretPillOrigin;
+  secretsModal.value = null;
+  secretPillOrigin = null;
+  setTimeout(() => {
+    const pill = origin?.isConnected
+      ? origin
+      : target
+        ? document.querySelector<HTMLElement>(
+            `.secret-pill[data-secret-id="${CSS.escape(target)}"]`,
+          )
+        : null;
+    if (pill) pill.focus();
+    else focusMessageInputIfUnfocused();
+  }, 0);
+}
 const faviconEmojiPickerOpen = ref(false);
 // Fuzzy file finder (Cmd/Ctrl+P) + the generic editor it opens.
 const fileFinderOpen = ref(false);
@@ -1203,6 +1248,7 @@ async function handleFirstMessage(
   cwd?: string,
   conversationOptions?: ChatRequest["conversation_options"],
   skills?: string[],
+  keepFoundSecrets?: boolean,
 ) {
   try {
     const response = await api.sendMessageWithNewConversation({
@@ -1211,6 +1257,7 @@ async function handleFirstMessage(
       cwd,
       conversation_options: conversationOptions,
       skills,
+      keep_found_secrets: keepFoundSecrets || undefined,
     });
     const newConversationId = response.conversation_id;
     // The conversation list's patches can beat the response: a first turn
@@ -1474,6 +1521,7 @@ onMounted(() => {
   });
 
   document.addEventListener("keydown", handleKeyDown);
+  document.addEventListener("click", openSecretPill);
   window.addEventListener("popstate", handlePopState);
 });
 
@@ -1486,6 +1534,7 @@ onUnmounted(() => {
   globalStreamHandle?.close();
   globalStreamHandle = null;
   document.removeEventListener("keydown", handleKeyDown);
+  document.removeEventListener("click", openSecretPill);
   window.removeEventListener("popstate", handlePopState);
   clearChord();
 });

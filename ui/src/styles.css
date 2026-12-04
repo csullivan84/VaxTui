@@ -264,7 +264,8 @@ body {
   font-weight: 500;
 }
 
-.font-semibold {
+.font-semibold,
+.secret-bar-action[aria-pressed="true"] {
   font-weight: 600;
 }
 
@@ -328,7 +329,8 @@ body {
   background: var(--bg-base);
 }
 
-.bg-secondary {
+.bg-secondary,
+.secrets-table tr.secrets-target {
   background: var(--bg-secondary);
 }
 
@@ -1949,7 +1951,8 @@ body {
   opacity: 0.25;
 }
 
-.message-day-separator span {
+.message-day-separator span,
+.secrets-table :is(th code, td:nth-child(3)) {
   white-space: nowrap;
 }
 
@@ -2377,7 +2380,9 @@ body {
   align-self: flex-start;
 }
 
-.generic-tool-warning:hover {
+.generic-tool-warning:hover,
+.secret-bar-action:hover,
+.secrets-table a:hover {
   text-decoration: underline;
 }
 
@@ -3063,7 +3068,8 @@ diffs-container {
   border-bottom: 1px solid var(--border);
 }
 
-.patch-file-diff:last-child {
+.patch-file-diff:last-child,
+.secrets-table tr:has(+ .secrets-value) > * {
   border-bottom: 0;
 }
 
@@ -3551,7 +3557,8 @@ diffs-container {
   align-items: center;
 }
 
-.output-iframe-tool-time {
+.output-iframe-tool-time,
+.secret-chip code {
   font-family: var(--font-mono);
   font-size: var(--font-size-12);
   color: var(--text-tertiary);
@@ -5335,7 +5342,8 @@ select:disabled {
   padding: 0.25rem;
 }
 
-.status-button-text:hover {
+.status-button-text:hover,
+.secret-chip:hover {
   background: var(--bg-tertiary);
   color: var(--text-primary);
 }
@@ -5847,7 +5855,8 @@ svg {
   color: var(--text-tertiary);
 }
 .toc-entry-eot .toc-entry-icon,
-.toc-entry-image .toc-entry-icon {
+.toc-entry-image .toc-entry-icon,
+.secret-chip .pi {
   font-size: var(--font-size-12);
 }
 .toc-entry-label {
@@ -10343,7 +10352,8 @@ button.tour-visibility-control:focus-visible,
   text-align: left;
   vertical-align: top;
 }
-.integrations-table thead th {
+.integrations-table thead th,
+.secrets-table thead th {
   color: var(--text-tertiary);
   font-size: var(--font-size-11);
   font-weight: 600;
@@ -12244,7 +12254,8 @@ kbd {
   white-space: nowrap;
 }
 
-.system-prompt-tool-param-name code {
+.system-prompt-tool-param-name code,
+.secrets-table code {
   font-family: var(--font-mono);
   font-size: var(--font-size-12);
 }
@@ -13152,7 +13163,8 @@ kbd {
   white-space: normal;
 }
 
-.token-cost-table .token-cost-legend-row th {
+.token-cost-table .token-cost-legend-row th,
+.secrets-table tbody th {
   font-weight: normal;
 }
 
@@ -13983,7 +13995,10 @@ kbd {
   opacity: 1;
 }
 
-.drawer-actions-trigger.btn-icon-sm:focus-visible {
+.drawer-actions-trigger.btn-icon-sm:focus-visible,
+.secret-pill:focus-visible,
+.secret-chip:focus-visible,
+.secret-bar-action:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -17684,4 +17699,123 @@ kbd {
     align-items: flex-start;
     padding: 12px;
   }
+}
+
+/* Secrets (server/secrets.go): the pill in messages, the composer's row, and
+   the secrets modal. */
+.secret-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-12);
+  line-height: 1.5;
+  vertical-align: baseline;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.secret-pill:hover {
+  border-color: var(--primary);
+  background: var(--bg-secondary);
+  color: var(--primary);
+}
+.secret-pill-filler {
+  filter: blur(3.5px);
+  user-select: none;
+  color: var(--text-secondary);
+}
+.export-page .secret-pill {
+  pointer-events: none;
+  cursor: inherit;
+}
+
+/* Above the text box: what sending will capture. */
+.secret-bar {
+  flex: 0 0 100%;
+  order: -1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.5rem;
+  padding: 0.125rem 0.5rem;
+  font-size: var(--font-size-14);
+  color: var(--text-secondary);
+}
+.secret-bar-label {
+  flex: none;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+.secret-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  padding: 0 0.25rem;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.secret-bar-action {
+  margin-left: auto;
+  padding: 0 0.25rem;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.secrets-intro {
+  margin: 0 0 0.75rem;
+  color: var(--text-secondary);
+  font-size: var(--font-size-14);
+}
+.secrets-status {
+  padding: 1rem 0;
+  color: var(--text-secondary);
+  font-size: var(--font-size-14);
+}
+.secrets-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--font-size-13);
+}
+.secrets-table :is(th, td) {
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+.secrets-table a {
+  color: var(--primary);
+  text-decoration: none;
+}
+.secrets-table .secrets-actions {
+  width: 1%;
+  padding: 0.25rem 0;
+  text-align: right;
+  white-space: nowrap;
+}
+.secrets-narrow {
+  color: var(--text-secondary);
+  font-size: var(--font-size-12);
+}
+.secrets-value code {
+  display: block;
+  padding: 0.5rem;
+  border-radius: 6px;
+  background: var(--bg-secondary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }

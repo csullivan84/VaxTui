@@ -97,6 +97,37 @@
         @change="handleFileSelect"
       />
       <div
+        v-if="secretChips.length > 0"
+        class="secret-bar"
+        role="group"
+        aria-label="Secrets in this message"
+        data-testid="secret-bar"
+      >
+        <span class="secret-bar-label">{{ secretsKept ? "Sent as text" : "Captured on send" }}</span>
+        <button
+          v-for="(c, i) in secretChips"
+          :key="i"
+          type="button"
+          class="secret-chip"
+          :aria-label="`${c.label}: select it in the message`"
+          @mousedown.prevent
+          @click="selectSpan(c)"
+        >
+          <i v-if="!secretsKept" class="pi pi-lock" aria-hidden="true" />{{ c.label }}
+          <code aria-hidden="true">{{ c.preview }}</code>
+        </button>
+        <button
+          type="button"
+          class="secret-bar-action"
+          :aria-pressed="secretsKept"
+          data-testid="secret-bar-action"
+          @mousedown.prevent
+          @click="toggleNotSecrets"
+        >
+          Don't capture
+        </button>
+      </div>
+      <div
         v-if="attachments.length > 0 || selectedSkills.length > 0"
         class="message-attachments"
         data-testid="message-attachments"
@@ -682,7 +713,9 @@ import {
 import { useFileCompletion } from "../composables/fileCompletion";
 import { useSkillCompletion } from "../composables/skillCompletion";
 import { announceA11y } from "../../services/a11yAnnouncer";
-import type { SkillDescriptor } from "../../services/api";
+import type { SecretSpan, SkillDescriptor } from "../../services/api";
+import { useFeatureFlag } from "../composables/featureFlags";
+import { useSecretPreview } from "../composables/secretPreview";
 import { useI18n } from "../composables/i18n";
 import { pickPlaceholderHint } from "../../utils/placeholderHints";
 import HighlightedText from "./HighlightedText.vue";
@@ -730,19 +763,31 @@ interface AttachmentSession {
 const props = withDefaults(
   defineProps<{
     /** Async send handler (awaited). Mirrors React's onSend prop. */
-    onSend: (message: string, skills?: string[]) => Promise<void> | void;
+    onSend: (
+      message: string,
+      skills?: string[],
+      keepFoundSecrets?: boolean,
+    ) => Promise<void> | void;
     /** Bind the original destination; the recorder starts while it resolves. */
     onStartRecording: (text: string) => RecordingPreparation;
     /** Archived conversations hide the composer, but not an active recording. */
     recordingInlineAvailable?: boolean;
     /** Async queue handler (awaited). Mirrors React's onQueue prop. */
-    onQueue?: (message: string, skills?: string[]) => Promise<void> | void;
+    onQueue?: (
+      message: string,
+      skills?: string[],
+      keepFoundSecrets?: boolean,
+    ) => Promise<void> | void;
     /** Async compact-and-queue handler (awaited). When provided, the
      * send-options menu offers "Compact and send": it compacts the
      * conversation and then queues the composed message so it runs once
      * compaction finishes. One handler, so the parent can pin both halves to
      * the same conversation even if the user navigates away mid-compaction. */
-    onCompactAndQueue?: (message: string, skills?: string[]) => Promise<void> | void;
+    onCompactAndQueue?: (
+      message: string,
+      skills?: string[],
+      keepFoundSecrets?: boolean,
+    ) => Promise<void> | void;
     /** Show the split send button with queue chevron (e.g. when in a conversation) */
     showQueueOption?: boolean;
     /** Whether queuing is available right now (agent is working) */
@@ -760,8 +805,9 @@ const props = withDefaults(
      * re-seeding the same string still fires the watch. Deliberately NOT the
      * live keystroke value: the parent must not re-render per keystroke (that
      * made typing crawl in huge conversations); it tracks live text via the
-     * draft-change emit instead. */
-    draftSeed?: { value: string } | null;
+     * draft-change emit instead. saved is what the parent's draft holds of
+     * value, when that waits for a secret check (see savableDraft). */
+    draftSeed?: { value: string; saved?: string } | null;
     initialRows?: number;
     /** Id of the focused conversation, used to scope pending attachments. */
     conversationId?: string | null;
@@ -799,6 +845,8 @@ const emit = defineEmits<{
   (e: "open-terminal"): void;
   (e: "clear-injected-text"): void;
   (e: "draft-change", value: string): void;
+  /** Every change of the text box, saved or not. */
+  (e: "text-change", value: string): void;
   (e: "draft-send-started"): void;
   (e: "draft-cleared"): void;
   (e: "recording-unsent", path: string, error: unknown): void;
@@ -844,19 +892,132 @@ const recordingFloating = computed(() => {
   return (props.conversationId ?? null) !== target;
 });
 // setMessage mirrors the React controlled-value path: surfaces every change via
-// draft-change so the parent can persist it.
-function setMessage(next: string | ((prev: string) => string)) {
+// draft-change so the parent can persist it, unless it may hold a secret
+// (savableDraft). Only typing is known to bring none.
+function setMessage(next: string | ((prev: string) => string), typed = false) {
   const prev = message.value;
   const value = typeof next === "function" ? next(prev) : next;
-  if (value !== prev) emit("draft-change", value);
   message.value = value;
+  if (value === prev) return;
+  if (!typed) unchecked = true;
+  emit("text-change", value);
+  saveDraft();
+}
+
+// Secrets (server/secrets.go): the server says which spans of the message
+// sending will capture; the draft is held back while it may hold one.
+const secretsOn = useFeatureFlag("secrets", true);
+const secretPreview = useSecretPreview(() => message.value, secretsOn);
+// The parent's draft, which seeds set too.
+let savedDraft = props.draftSeed?.saved ?? message.value;
+// Text that wasn't typed waits for the server's check.
+let unchecked = savedDraft !== message.value;
+function saveDraft() {
+  const value = savableDraft();
+  if (value === undefined || value === savedDraft) return;
+  savedDraft = value;
+  emit("draft-change", value);
+}
+watch(secretPreview.preview, (p) => {
+  if (p.text === message.value) unchecked = false;
+  saveDraft();
+});
+/** The draft, or undefined while it may hold a secret: until the server
+ *  has checked text that wasn't typed, and while its last check found any. */
+function savableDraft(): string | undefined {
+  const held = unchecked || secretPreview.preview.value.spans.length > 0;
+  return held && message.value.trim() ? undefined : message.value;
+}
+
+// What the server would find in the message, while the text it was found in
+// is still in it. The user's own marks and values stored already aren't
+// listed: they go anyway.
+const secretChips = computed(() => {
+  const { text, spans } = secretPreview.preview.value;
+  if (!message.value.includes(text)) return [];
+  const offset = message.value.indexOf(text);
+  return found(spans).map((s) => {
+    const value = text.slice(s.start, s.end);
+    return {
+      value,
+      label: s.label,
+      start: offset + s.start,
+      end: offset + s.end,
+      preview: value.length > 12 ? `${value.slice(0, 4)}…` : "…",
+    };
+  });
+});
+
+// Values the user said hold no secret. The message goes with
+// keep_found_secrets only while all the spans found in exactly its text are
+// among them; otherwise everything found is extracted.
+const notSecrets = ref(new Set<string>());
+const secretsKept = computed(
+  () =>
+    secretChips.value.length > 0 && secretChips.value.every((c) => notSecrets.value.has(c.value)),
+);
+function toggleNotSecrets() {
+  notSecrets.value = secretsKept.value ? new Set() : new Set(secretChips.value.map((c) => c.value));
+  announceA11y(secretsKept.value ? "Will send as typed." : "Will capture on send.");
+}
+function keepFoundSecrets(value: string): boolean {
+  const { text, spans } = secretPreview.preview.value;
+  const unmarked = found(spans);
+  return (
+    text === value &&
+    unmarked.length > 0 &&
+    unmarked.every((s) => notSecrets.value.has(text.slice(s.start, s.end)))
+  );
+}
+function found(spans: SecretSpan[]): SecretSpan[] {
+  return spans.filter((s) => !s.manual && !s.stored);
+}
+watch(message, (value) => {
+  if (!value.trim()) notSecrets.value = new Set();
+});
+// VoiceOver hears the row once per change of what it lists, never per
+// keystroke: the check's answer, not the text, keys it.
+let announcedFindings = "";
+watch(
+  () => found(secretPreview.preview.value.spans).map((s) => s.label),
+  (labels) => {
+    const key = labels.join("\n");
+    if (key === announcedFindings) return;
+    announcedFindings = key;
+    if (labels.length === 0) return;
+    const what = [...new Set(labels)].join(", ");
+    announceA11y(
+      labels.length === 1
+        ? `Secret found: ${what}. It will be captured on send. Don't capture is above the message box.`
+        : `${labels.length} secrets found: ${what}. They will be captured on send. Don't capture is above the message box.`,
+    );
+  },
+);
+/** How many secrets sending value captures, as far as the last check knows. */
+function capturedOnSend(value: string, keep: boolean): number {
+  const { text, spans } = secretPreview.preview.value;
+  if (text !== value) return 0;
+  return keep ? spans.length - found(spans).length : spans.length;
+}
+function announceCaptured(count: number) {
+  if (count > 0) announceA11y(count === 1 ? "1 secret captured." : `${count} secrets captured.`);
+}
+
+function selectSpan(c: { start: number; end: number }) {
+  const textarea = textareaRef.value;
+  if (!textarea || message.value.slice(c.start, c.end) === "") return;
+  textarea.focus();
+  textarea.setSelectionRange(c.start, c.end);
 }
 
 // Sync programmatic seeds (e.g. switching between draft conversations).
 watch(
   () => props.draftSeed,
   (seed) => {
-    if (seed != null) message.value = seed.value;
+    if (seed == null) return;
+    message.value = seed.value;
+    savedDraft = seed.saved ?? seed.value;
+    if (savedDraft !== seed.value) unchecked = true;
   },
 );
 
@@ -983,8 +1144,10 @@ function beginRecording(mode: RecordingMode) {
       : undefined;
   void microphone?.catch(() => {});
   void screen?.catch(() => {});
+  // The recording's destination may be a new draft, which must not hold a
+  // secret; the message itself goes through the chat API with it.
   // The recorder starts while the destination is still being created.
-  const preparation = props.onStartRecording(message.value);
+  const preparation = props.onStartRecording(savableDraft() ?? "");
   const submission = shallowReactive<RecordingSubmission>({
     mode,
     microphone,
@@ -1785,12 +1948,15 @@ async function handleSubmit(e: Event) {
     const dispatch = composerDispatch(message.value, { intent });
     if (dispatch.route === "queue" && props.onQueue) {
       const messageToQueue = composeMessageWithAttachments(message.value).trim();
+      const keep = keepFoundSecrets(message.value);
+      const captured = capturedOnSend(message.value, keep);
       const origin = composerOrigin();
       setMessage("");
       clearAttachments();
       emit("draft-cleared");
       try {
-        await props.onQueue(messageToQueue);
+        await props.onQueue(messageToQueue, undefined, keep);
+        announceCaptured(captured);
       } catch {
         guardComposerClear(origin, composerOrigin, () => setMessage(messageToQueue));
       }
@@ -1798,6 +1964,8 @@ async function handleSubmit(e: Event) {
     }
 
     const messageToSend = composeMessageWithAttachments(message.value);
+    const keep = keepFoundSecrets(message.value);
+    const captured = capturedOnSend(message.value, keep);
     const attachmentSession = activeAttachmentSession;
     // Pause autosave before awaiting onSend so a trailing PUT can't race the
     // chat POST. Don't clear the draft yet — if send fails the textarea stays.
@@ -1806,7 +1974,8 @@ async function handleSubmit(e: Event) {
     const origin = composerOrigin();
     submitting.value = true;
     try {
-      await props.onSend(messageToSend, selectedSkillNames());
+      await props.onSend(messageToSend, selectedSkillNames(), keep);
+      announceCaptured(captured);
       clearAttachments(attachmentSession);
       guardComposerClear(origin, composerOrigin, () => {
         selectedSkills.value = [];
@@ -1834,6 +2003,8 @@ async function handleQueueMessage() {
   }
   if (hasContent.value && props.onQueue) {
     const messageToQueue = composeMessageWithAttachments(message.value).trim();
+    const keep = keepFoundSecrets(message.value);
+    const captured = capturedOnSend(message.value, keep);
     const skillsToQueue = selectedSkills.value;
     const origin = composerOrigin();
     setMessage("");
@@ -1846,7 +2017,9 @@ async function handleQueueMessage() {
       await props.onQueue(
         messageToQueue,
         skillsToQueue.map((s) => s.name),
+        keep,
       );
+      announceCaptured(captured);
     } catch {
       guardComposerClear(origin, composerOrigin, () => {
         selectedSkills.value = skillsToQueue;
@@ -1873,6 +2046,8 @@ async function handleCompactAndSend() {
   }
   if (hasContent.value && props.onCompactAndQueue) {
     const messageToQueue = composeMessageWithAttachments(message.value).trim();
+    const keep = keepFoundSecrets(message.value);
+    const captured = capturedOnSend(message.value, keep);
     const skillsToQueue = selectedSkills.value;
     const origin = composerOrigin();
     setMessage("");
@@ -1885,7 +2060,9 @@ async function handleCompactAndSend() {
       await props.onCompactAndQueue(
         messageToQueue,
         skillsToQueue.map((s) => s.name),
+        keep,
       );
+      announceCaptured(captured);
     } catch {
       guardComposerClear(origin, composerOrigin, () => {
         selectedSkills.value = skillsToQueue;
@@ -1903,6 +2080,8 @@ async function handleSendNow() {
     if (openTerminalIfRequested(dispatch)) return;
     const composed = composeMessageWithAttachments(message.value);
     const messageToSend = dispatch.route === "btw" ? composed : composed.trim();
+    const keep = keepFoundSecrets(message.value);
+    const captured = capturedOnSend(message.value, keep);
     const skillsToSend = selectedSkills.value;
     setMessage("");
     clearAttachments();
@@ -1917,7 +2096,9 @@ async function handleSendNow() {
       await props.onSend(
         messageToSend,
         skillsToSend.map((s) => s.name),
+        keep,
       );
+      announceCaptured(captured);
     } catch {
       guardComposerClear(origin, composerOrigin, () => {
         selectedSkills.value = skillsToSend;
@@ -1938,8 +2119,17 @@ function openTerminalIfRequested(dispatch: ReturnType<typeof composerDispatch>):
   return true;
 }
 
+// Input types of typing, as opposed to pasting, dropping or undoing. A
+// keyboard's clipboard suggestion comes as insertText too, so inserted text
+// with a long run without spaces, as secrets have, waits for the check; so
+// does such text set by a script (its input event has no type).
+const TYPED = /^(insert(Text|LineBreak|Paragraph|CompositionText|ReplacementText)$|delete)/;
 function onTextareaInput(e: Event) {
-  setMessage((e.target as HTMLTextAreaElement).value);
+  const textarea = e.target as HTMLTextAreaElement;
+  const { inputType, data } = e as InputEvent;
+  const inserted = inputType ? (data ?? "") : textarea.value;
+  const typed = (!inputType || TYPED.test(inputType)) && !/\S{12}/.test(inserted);
+  setMessage(textarea.value, typed);
   syncFileSelection();
 }
 
@@ -2079,7 +2269,7 @@ function handleKeyDown(e: KeyboardEvent) {
     e.preventDefault();
     const textarea = textareaRef.value!;
     textarea.setRangeText("\n", textarea.selectionStart, textarea.selectionEnd, "end");
-    setMessage(textarea.value);
+    setMessage(textarea.value, true);
     syncFileSelection();
     return;
   }
@@ -2173,5 +2363,6 @@ onUnmounted(() => {
   document.removeEventListener("mousedown", onFileMenuOutside);
   document.removeEventListener("mousedown", onSkillMenuOutside);
   for (const session of sessions) clearAttachments(session);
+  secretPreview.cancel();
 });
 </script>

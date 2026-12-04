@@ -7,6 +7,7 @@ import { Marked } from "marked";
 import DOMPurify from "dompurify";
 import { rewriteLocalhostLink, type LocalhostLinkOptions } from "./linkify";
 import * as markdownMath from "./markdownMath";
+import { mayHoldSecretMarker, secretFiller, splitSecretMarkers } from "./secretMarkers";
 
 // Maximum size (in characters of the data: URI) we are willing to inline.
 // Keeps the DOM and persisted payloads from ballooning when a model emits a
@@ -146,6 +147,45 @@ function linkifyCodeSpans(root: HTMLElement, localhostLinks?: LocalhostLinkOptio
   }
 }
 
+// Renders secret markers as SecretPill.vue does, in code too (a secret
+// pasted in a code block is still one), but not in links.
+function pillSecrets(root: HTMLElement): void {
+  const doc = root.ownerDocument;
+  const walker = doc.createTreeWalker(root, 4 /* NodeFilter.SHOW_TEXT, not a global in tests */);
+  const nodes: Text[] = [];
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    if (mayHoldSecretMarker(n.textContent ?? "") && !n.parentElement?.closest("a"))
+      nodes.push(n as Text);
+  }
+  for (const node of nodes) {
+    const parts = splitSecretMarkers(node.textContent ?? "");
+    if (!parts.some((p) => p.secretId)) continue;
+    node.replaceWith(
+      ...parts.map((p) => {
+        if (!p.secretId) return doc.createTextNode(p.text);
+        const pill = doc.createElement("button");
+        pill.className = "secret-pill";
+        pill.setAttribute("type", "button");
+        pill.dataset.secretId = p.secretId;
+        pill.setAttribute("aria-label", `Secret ${p.secretId}`);
+        pill.setAttribute("aria-haspopup", "dialog");
+        const icon = doc.createElement("i");
+        icon.className = "pi pi-lock";
+        icon.setAttribute("aria-hidden", "true");
+        const id = doc.createElement("span");
+        id.className = "secret-pill-id";
+        id.textContent = p.secretId;
+        const blur = doc.createElement("span");
+        blur.className = "secret-pill-filler";
+        blur.setAttribute("aria-hidden", "true");
+        blur.textContent = secretFiller(p.secretId);
+        pill.append(icon, id, blur);
+        return pill;
+      }),
+    );
+  }
+}
+
 // Make links open in new tabs (downloads stay put), and restrict <input> to
 // checkboxes only.
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
@@ -276,6 +316,7 @@ export function renderMarkdownToSafeHTML(
     .parse(text, { async: false, breaks: !reflow }) as string;
   const root = DOMPurify.sanitize(raw, { ...SANITIZE_OPTS, RETURN_DOM: true }) as HTMLElement;
   linkifyCodeSpans(root, localhostLinks);
+  pillSecrets(root);
   const html = root.innerHTML;
 
   if (cacheKey) {

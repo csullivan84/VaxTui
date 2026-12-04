@@ -1265,6 +1265,59 @@ export const featureFlagsApi = {
   },
 };
 
+// A stored secret, without its value (server Secret, server/secrets.go).
+export interface Secret {
+  id: string;
+  kind: string;
+  conversation_id: string | null;
+  conversation_slug: string | null;
+  expires_at: string;
+}
+
+/** A span of a draft the chat API would take out as a secret, in UTF-16
+ *  code units (server SecretSpan). */
+export interface SecretSpan {
+  start: number;
+  end: number;
+  kind: string;
+  label: string;
+  /** The user's own {{secret=...}} mark, and a value stored already:
+   *  keep_found_secrets keeps neither. */
+  manual?: boolean;
+  stored?: boolean;
+}
+
+async function secretsRequest(
+  method: string,
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<Response> {
+  const r = await fetch(`/api/secrets${path}`, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Shelley-Request": "1" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal,
+  });
+  if (!r.ok) throw new Error(await responseDetail(r));
+  return r;
+}
+
+export const secretsApi = {
+  async list(): Promise<Secret[]> {
+    return (await secretsRequest("GET", "")).json();
+  },
+  async detect(text: string, signal?: AbortSignal): Promise<SecretSpan[]> {
+    return (await secretsRequest("POST", "/detect", { text }, signal)).json();
+  },
+  async remove(id: string): Promise<void> {
+    await secretsRequest("DELETE", `/${encodeURIComponent(id)}`);
+  },
+  async reveal(id: string): Promise<string> {
+    return ((await (await secretsRequest("POST", `/${encodeURIComponent(id)}/reveal`)).json()) as { value: string }).value;
+  },
+};
+
 // The favicon emoji comes from exe.dev when the VM has one; otherwise it is
 // Shelley's own stored emoji, which set() changes. href is the favicon data URI.
 export interface FaviconEmoji {

@@ -456,6 +456,7 @@
           terminalInjectedText = null;
         "
         @draft-change="handleDraftChange"
+        @text-change="handleTextChange"
         @draft-send-started="handleDraftSendStarted"
         @draft-cleared="handleDraftCleared"
         @recording-unsent="handleRecordingUnsent"
@@ -776,6 +777,7 @@ const props = withDefaults(
       cwd?: string,
       conversationOptions?: ChatRequest["conversation_options"],
       skills?: string[],
+      keepFoundSecrets?: boolean,
     ) => Promise<void>;
     onDistillNewGeneration?: (
       sourceConversationId: string,
@@ -885,7 +887,9 @@ defineExpose({
   // "/goal " put in front of whatever is typed so the objective follows.
   sendMessage: (message: string) => sendMessage(message),
   draftGoalCommand: () => {
-    if (!/^\s*\/goal(\s|$)/.test(draftText)) seedComposer(`/goal ${draftText}`);
+    if (/^\s*\/goal(\s|$)/.test(composerText)) return;
+    const value = `/goal ${composerText}`;
+    seedComposer(value, composerText === draftText ? value : draftText);
   },
 });
 
@@ -3152,9 +3156,15 @@ function rejectSkillsOnCommand(message: string, skills: string[]) {
   throw err;
 }
 
-async function queueMessage(message: string, skills: string[] = []) {
+async function queueMessage(message: string, skills: string[] = [], keepFoundSecrets = false) {
   if (!props.conversationId) return;
-  await queueMessageTo(props.conversationId, selectedModel.value, message, skills);
+  await queueMessageTo(
+    props.conversationId,
+    selectedModel.value,
+    message,
+    skills,
+    keepFoundSecrets,
+  );
 }
 
 async function queueMessageTo(
@@ -3162,6 +3172,7 @@ async function queueMessageTo(
   model: string,
   message: string,
   skills: string[] = [],
+  keepFoundSecrets = false,
 ) {
   if (!message.trim()) return;
   rejectSkillsOnCommand(message, skills);
@@ -3187,6 +3198,7 @@ async function queueMessageTo(
         model,
         queue: true,
         skills,
+        keep_found_secrets: keepFoundSecrets || undefined,
       },
       pending.controller.signal,
     );
@@ -3250,7 +3262,7 @@ async function cancelQueuedMessage(queuedId: string) {
   try {
     await api.cancelQueuedMessage(props.conversationId, queuedId);
     announceA11y("Queued message cancelled.");
-    if (!draftText && text) seedComposer(text);
+    if (!composerText && text) seedComposer(text);
     // The cancelled text is back in the message box.
     await nextTick();
     document.getElementById("shelley-message-input")?.focus();
@@ -3348,7 +3360,7 @@ function followReviewConversation() {
   };
 }
 
-async function sendFirstMessage(prompt: string, skills: string[] = []) {
+async function sendFirstMessage(prompt: string, skills: string[] = [], keepFoundSecrets = false) {
   if (!props.onFirstMessage) return;
   if (!canSendWithModel(selectedModel.value, readyModelIds.value)) {
     throw new Error(noModelErrorMessage());
@@ -3366,6 +3378,7 @@ async function sendFirstMessage(prompt: string, skills: string[] = []) {
     selectedCwd.value || undefined,
     buildConversationOptions(),
     skills,
+    keepFoundSecrets,
   );
 }
 
@@ -3513,7 +3526,7 @@ function clearSubmittedDraft(conversationId: string, text: string) {
   // Acceptance belongs to the submitted composer even if it is now offscreen.
   // Leave subsequent edits, and the newly selected conversation, untouched.
   if (loadCachedDraft(conversationId)?.value === text) clearCachedDraft(conversationId);
-  if (props.conversationId === conversationId && draftText === text) {
+  if (props.conversationId === conversationId && draftText === text && composerText === text) {
     draftAutosave.cancel();
     seedComposer("");
     lastSeededValue = "";
@@ -3532,7 +3545,7 @@ watch(
   },
 );
 
-async function sendMessage(message: string, skills: string[] = []) {
+async function sendMessage(message: string, skills: string[] = [], keepFoundSecrets = false) {
   if (!message.trim() || sending.value) return;
   const trimmedMessage = message.trim();
   const transcriptionCommand =
@@ -3546,7 +3559,7 @@ async function sendMessage(message: string, skills: string[] = []) {
   });
   rejectSkillsOnCommand(trimmedMessage, skills);
   if (dispatch.route === "queue" && !transcriptionCommand && !tourCommand) {
-    await queueMessage(trimmedMessage, skills);
+    await queueMessage(trimmedMessage, skills, keepFoundSecrets);
     return;
   }
   if (dispatch.route === "btw-blocked") {
@@ -3600,6 +3613,7 @@ async function sendMessage(message: string, skills: string[] = []) {
       const accepted = await api.sendMessage(originID, {
         message,
         model: selectedModel.value,
+        keep_found_secrets: keepFoundSecrets || undefined,
       });
       if (accepted.btw) {
         btwStore.upsert(accepted.btw);
@@ -3753,7 +3767,7 @@ async function sendMessage(message: string, skills: string[] = []) {
       agentWorking.value = true;
       streamingText.value = "";
       streamingThinking.value = "";
-      await sendFirstMessage(prompt);
+      await sendFirstMessage(prompt, [], keepFoundSecrets);
     } catch (err) {
       console.error("Failed to send /new message:", err);
       error.value = err instanceof Error ? err.message : "Unknown error";
@@ -3801,6 +3815,8 @@ async function sendMessage(message: string, skills: string[] = []) {
     // A pending autosave now finishes without pulling navigation back to its
     // origin. Bind normal sends just like recordings before waiting for it.
     const submittedDraft = inflightDraft?.text ?? draftText;
+    const session = props.conversationId ?? null;
+    const sent = composerText;
     const isDraft = !props.conversationId || !!props.currentConversation?.is_draft;
     const request: ChatRequest = {
       message: message.trim(),
@@ -3808,11 +3824,12 @@ async function sendMessage(message: string, skills: string[] = []) {
       cwd: isDraft ? selectedCwd.value || undefined : undefined,
       conversation_options: isDraft ? buildConversationOptions() : undefined,
       skills,
+      keep_found_secrets: keepFoundSecrets || undefined,
     };
     let effectiveId = props.conversationId || draftConvId;
     if (!effectiveId && inflightCreate) effectiveId = await inflightCreate;
     if (!effectiveId && props.onFirstMessage) {
-      await sendFirstMessage(message.trim(), skills);
+      await sendFirstMessage(message.trim(), skills, keepFoundSecrets);
     } else if (effectiveId) {
       beginModelHealthRequest();
       const id = effectiveId;
@@ -3826,6 +3843,7 @@ async function sendMessage(message: string, skills: string[] = []) {
         syncTransientFromStore(id);
       }
     }
+    forgetUnsaved(session, sent);
   } catch (err) {
     console.error("Failed to send message:", err);
     error.value = err instanceof Error ? err.message : "Unknown error";
@@ -3872,14 +3890,14 @@ async function handleCancel() {
     toolsCompletedThisTurn.value = toolStatsThisTurn.value.total;
     const result = await api.cancelConversation(props.conversationId);
     cancelledSubagentsThisTurn.value = result.cancelled_subagents;
-    if (!draftText && queuedText) seedComposer(queuedText);
+    if (!composerText && queuedText) seedComposer(queuedText);
     agentWorking.value = false;
   } catch (err) {
     console.error("Failed to cancel conversation:", err);
     error.value = "Failed to cancel. Please try again.";
     turnCancelled.value = false;
     cancelledSubagentsThisTurn.value = 0;
-    if (!draftText && pendingText) seedComposer(pendingText);
+    if (!composerText && pendingText) seedComposer(pendingText);
   } finally {
     cancelling.value = false;
   }
@@ -3900,7 +3918,7 @@ async function handleDistillCompactNewGeneration(instructions?: string) {
  * once distillation ends). The user may switch conversations while the
  * compaction request is in flight, so pin the queue to the conversation and
  * model that were active when they clicked. */
-async function compactAndQueue(message: string, skills: string[] = []) {
+async function compactAndQueue(message: string, skills: string[] = [], keepFoundSecrets = false) {
   // Before compacting, which is a model call that queueMessageTo's check would follow.
   rejectSkillsOnCommand(message, skills);
   const conversationId = props.conversationId;
@@ -3908,7 +3926,7 @@ async function compactAndQueue(message: string, skills: string[] = []) {
   const model = selectedModel.value;
   const cwd = props.currentConversation?.cwd || selectedCwd.value || undefined;
   await props.onDistillNewGeneration(conversationId, model, cwd, "compact");
-  await queueMessageTo(conversationId, model, message, skills);
+  await queueMessageTo(conversationId, model, message, skills, keepFoundSecrets);
 }
 
 /** Asks the agent to compact its context in place. A conversation started
@@ -3992,7 +4010,7 @@ function watchRequestedTour({ conversationId, cwd, hash, path, startedAt }: Comm
       lastUserActivityAt <= startedAt &&
       document.visibilityState === "visible" &&
       !showDiffViewer.value &&
-      !draftText.trim()
+      !composerText.trim()
     ) {
       handleOpenDiffViewer(hash, cwd);
     }
@@ -4146,25 +4164,37 @@ function onNewConversationClick(e: MouseEvent) {
 }
 
 // ---- draft autosave ----
-// The composer's live text. Deliberately NOT a ref: every keystroke flows
-// through handleDraftChange, and making it reactive would re-render
+// The composer's text as saved, which waits while it may hold a secret
+// (MessageInput's savableDraft), and composerText, the text as it is, for
+// deciding what the composer holds. Deliberately NOT refs: every keystroke
+// flows through them, and making them reactive would re-render
 // ChatInterface (and re-run every directive's `updated` hook, including
 // v-tooltip's PrimeVue style reload) per keystroke — which in a huge
 // conversation makes typing crawl in Safari. MessageInput owns the live text;
 // ChatInterface only pushes into the composer via draftSeed (below) when
 // reconciliation decides the text must change.
 let draftText = "";
+let composerText = "";
 // Programmatic seed for the composer. Wrapped in an object so re-seeding with
-// an identical string still triggers MessageInput's watch.
-const draftSeed = ref<{ value: string } | null>(null);
-function seedComposer(value: string) {
-  draftText = value;
-  draftSeed.value = { value };
+// an identical string still triggers MessageInput's watch. saved is what the
+// draft keeps of value.
+const draftSeed = ref<{ value: string; saved: string } | null>(null);
+function seedComposer(value: string, saved = value) {
+  draftText = saved;
+  composerText = value;
+  draftSeed.value = { value, saved };
 }
+// A BTW summary comes from the model, which never sees a secret: it is saved
+// with the composer's text unless that text waits to be saved itself.
 function appendBtwSummaryToComposer(answer: string) {
-  const value = draftText ? `${draftText}\n\n${answer}` : answer;
+  const value = composerText ? `${composerText}\n\n${answer}` : answer;
+  if (composerText !== draftText) {
+    seedComposer(value, draftText);
+    return;
+  }
   handleDraftChange(value);
-  draftSeed.value = { value };
+  composerText = value;
+  draftSeed.value = { value, saved: value };
 }
 const lazyDraftId = ref<string | null>(null);
 let draftConvId: string | null = props.conversationId;
@@ -4269,11 +4299,15 @@ function handleDraftChange(value: string) {
   saveCachedDraft(draftConvId, value, draftSyncedAt);
   draftAutosave.schedule(value);
 }
+function handleTextChange(value: string) {
+  composerText = value;
+}
 function handleDraftSendStarted() {
   draftAutosave.cancel();
 }
 function handleDraftCleared() {
   draftText = "";
+  composerText = "";
   lastSeededValue = "";
   draftAutosave.cancel();
   // Draft is gone (sent or deleted): drop the local mirror so a later visit
@@ -4880,6 +4914,13 @@ let lastSeededSession: string | null | undefined = undefined;
 // reconcile watch tell an untouched seeded composer (safe to re-seed on a
 // server echo) from one the user has since edited (must not clobber).
 let lastSeededValue = "";
+// Composer text that may hold a secret, so isn't saved, by session: kept in
+// this tab only, for coming back to a conversation.
+const unsavedComposers = new Map<string | null, { value: string; saved: string }>();
+// Sent text isn't to come back.
+function forgetUnsaved(session: string | null, text: string) {
+  if (unsavedComposers.get(session)?.value.trim() === text.trim()) unsavedComposers.delete(session);
+}
 
 // Initialize the composer from the conversation row when switching
 // conversations. Drafts and the new-conversation view reconcile the server
@@ -4906,6 +4947,16 @@ watch(
   ([id, isDraft, draft, updatedAt, lazyId], prev) => {
     perfCount("chat.draftReconcileWatch");
     const sessionId = props.conversationId ?? null;
+    // Leaving a session (not just its draft being created) keeps its text
+    // that may hold a secret, for coming back to.
+    if (
+      lastSeededSession !== undefined &&
+      lastSeededSession !== sessionId &&
+      !(sessionId !== null && sessionId === lazyDraftId.value) &&
+      composerText !== draftText
+    ) {
+      unsavedComposers.set(lastSeededSession, { value: composerText, saved: draftText });
+    }
     const cached = loadCachedDraft(sessionId);
     // The row flipping is_draft true->false in place is the draft being sent.
     const [prevId, prevIsDraft, prevDraft, prevUpdatedAt, prevLazyId] = prev ?? [];
@@ -4927,7 +4978,7 @@ watch(
         draft === prevDraft &&
         updatedAt === prevUpdatedAt &&
         lazyId === prevLazyId,
-      composerValue: draftText,
+      composerValue: composerText,
       lastSeededSession,
       lastSeededValue,
     });
@@ -4940,8 +4991,17 @@ watch(
       saveCachedDraft(sessionId, cached.value, cached.basedOn);
     }
     draftSyncedAt = result.draftSyncedAt;
-    seedComposer(result.value);
-    lastSeededValue = result.value;
+    // Keeping the composer's text keeps what isn't saved of it unsaved.
+    let seed = {
+      value: result.value,
+      saved: result.value === composerText ? draftText : result.value,
+    };
+    const kept = lastSeededSession !== sessionId ? unsavedComposers.get(sessionId) : undefined;
+    unsavedComposers.delete(sessionId);
+    if (kept?.saved === result.value) seed = kept;
+    seedComposer(seed.value, seed.saved);
+    // Text not saved counts as an edit, which echoes leave alone.
+    lastSeededValue = seed.saved;
     lastSeededSession = result.seededSession;
   },
   { immediate: true },
