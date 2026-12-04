@@ -3212,6 +3212,10 @@ let pressGestureAt = -Infinity;
 let scrollPointerId: number | null = null;
 let bottomPinFrame: number | null = null;
 let bottomPinActive = false;
+// When scrollToBottom last ran, and whether the sentinel observer has
+// reported since. Its report of the return lags a frame behind.
+let bottomRequestedAt = -Infinity;
+let bottomReportPending = false;
 
 function stopBottomPin() {
   bottomPinActive = false;
@@ -3384,6 +3388,8 @@ function handleScrollTouchEnd() {
 function scrollToBottom() {
   const container = messagesContainerRef.value;
   if (!container) return;
+  bottomRequestedAt = performance.now();
+  bottomReportPending = true;
   // Returning to bottom supersedes even a touch whose end event was lost.
   touchScrolling = false;
   stopBottomPin();
@@ -6495,12 +6501,22 @@ function setupScrollObservers() {
     ([entry]) => {
       const nearBottom = entry?.isIntersecting ?? false;
       sentinelAtBottom = nearBottom;
-      atBottom = nearBottom;
-      showScrollToBottom.value = !nearBottom;
+      // This report can arrive a frame after a gesture that began once
+      // scrollToBottom had already brought the sentinel back. That gesture is
+      // newer: the report must not take it back.
+      const staleReturn =
+        nearBottom && bottomReportPending && lastScrollGestureAt > bottomRequestedAt;
+      bottomReportPending = false;
+      if (!staleReturn) {
+        atBottom = nearBottom;
+        showScrollToBottom.value = !nearBottom;
+      }
       if (nearBottom) {
         // Manual return resumes follow even when touchend was lost or delayed.
-        touchScrolling = false;
-        userScrolled = false;
+        if (!staleReturn) {
+          touchScrolling = false;
+          userScrolled = false;
+        }
         if (savedBottomRestoration === "seeking") savedBottomRestoration = "following";
         clearPendingRestorationScroll();
         suppressExplicitSelectionClamp = false;
