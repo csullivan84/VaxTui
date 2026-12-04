@@ -830,7 +830,10 @@ import {
 } from "../../utils/tagFilter";
 import type { OfferedTag, ParsedQuery } from "../../utils/tagFilter";
 import { perfCount } from "../../utils/perf";
-import { focusMessageInputAfterSelection } from "../../utils/focusMessageInput";
+import {
+  focusMessageInputAfterSelection,
+  focusMessageInputIfUnfocused,
+} from "../../utils/focusMessageInput";
 import { errorMessage } from "../../utils/errorMessage";
 import { focusInPlace } from "../../utils/focusInPlace";
 import { useFeatureFlag } from "../composables/featureFlags";
@@ -1647,11 +1650,12 @@ async function handleConfirmDelete(e: MouseEvent, conversationId: string) {
   const draft =
     conversationId === COMPOSER_ROW_ID ||
     !!props.conversations.find((c) => c.conversation_id === conversationId)?.is_draft;
+  // Before the delete: the list stream can drop the row before it returns.
+  const landing = rowBeside(conversationId);
   try {
     rowError.value = "";
     // The composer's placeholder has nothing saved to delete.
     if (conversationId !== COMPOSER_ROW_ID) await api.deleteConversation(conversationId);
-    const landing = rowBeside(conversationId);
     archivedConversations.value = archivedConversations.value.filter(
       (c) => c.conversation_id !== conversationId,
     );
@@ -1662,7 +1666,7 @@ async function handleConfirmDelete(e: MouseEvent, conversationId: string) {
     await nextTick();
     const row = landing && drawerRef.value?.querySelector<HTMLElement>(rowSelector(landing));
     if (row) row.focus();
-    else document.querySelector<HTMLElement>('[data-testid="message-input"]')?.focus();
+    else focusMessageInputIfUnfocused();
   } catch (err) {
     rowError.value = errorMessage(err);
   }
