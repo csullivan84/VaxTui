@@ -643,6 +643,7 @@ import {
 } from "./autoCompaction";
 import { api, ApiError } from "../../services/api";
 import { announceA11y } from "../../services/a11yAnnouncer";
+import { isToolAnnouncementMuted } from "../../services/a11yPreferences";
 import { conversationGoal, goalAnnouncement } from "../../utils/goalStatus";
 import { btwStore } from "../../services/btwStore";
 import { messageStore } from "../../services/messageStore";
@@ -750,6 +751,7 @@ import MessageInput from "./MessageInput.vue";
 import RunningWorkStrip from "./RunningWorkStrip.vue";
 import { runningWorkCounts, runningWorkPhrase } from "../../utils/runningWork";
 import { watchRunningWorkEnd } from "../composables/runningWorkEnd";
+import { watchJobOutcomeSpeech } from "../composables/jobOutcomeSpeech";
 import { BackgroundJobsKey, useBackgroundJobs } from "../composables/backgroundJobs";
 import { ConversationsListKey } from "../composables/subagentLive";
 import type { RecordingMode, RecordingPreparation } from "./recordingDestination";
@@ -3462,6 +3464,17 @@ const queuedGhosts = computed(() => {
   return parseQueuedMessages(props.currentConversation?.queued_messages);
 });
 const visibleQueuedGhosts = useVisibleQueuedMessages(() => queuedGhosts.value);
+// Background job ends, with their exit status, as they arrive. Held: the end
+// wakes the agent, and "Agent working" follows at once. Muting bash tool
+// announcements mutes these too.
+watchJobOutcomeSpeech(
+  computed(() => props.conversationId),
+  messages,
+  computed(() => queuedGhosts.value),
+  (text, politeness) => {
+    if (!isToolAnnouncementMuted("bash")) announceA11y(text, politeness, { hold: true });
+  },
+);
 
 // Build the conversation_options bundle from the current composer selection
 // (tool overrides, thinking level). "default" omits the

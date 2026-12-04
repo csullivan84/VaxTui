@@ -76,3 +76,20 @@ test("running work is one named landmark that the palette focuses", async ({ pag
     }
   }
 });
+
+test("a background job's end is spoken with its exit status", async ({ page, request }) => {
+  const spoken = await captureSpeech(page);
+  const { slug } = await createConversationViaAPIWithDetails(request, "echo: ready");
+  await page.goto(`/c/${slug}`);
+  await expect(page.getByTestId("message-input")).toBeVisible({ timeout: 30000 });
+  await page.getByTestId("message-input").fill("bash-bg: echo failing; exit 3");
+  await page.getByTestId("send-button").click();
+  await expect
+    .poll(spoken, { timeout: 30000 })
+    .toContain("Background job failed, exit 3: `echo failing; exit 3`");
+  // Once, though the notice is queued, recorded and its card remounted.
+  await page.reload();
+  await expect(page.getByTestId("message-input")).toBeVisible({ timeout: 30000 });
+  await expect(page.getByTestId("bash-tool-finished-job")).toBeVisible({ timeout: 30000 });
+  expect((await spoken()).filter((t) => t.startsWith("Background job"))).toEqual([]);
+});

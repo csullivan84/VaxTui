@@ -242,7 +242,11 @@ watch(
     const wasRunning = prev?.[0];
     if (wasRunning && !running && result !== undefined) {
       const kind = completionKind(props.hasError, isCancelled.value, !!background.value);
-      void announceToolA11y("bash", bashCompletionAnnouncement(command.value, kind));
+      void announceToolA11y(
+        "bash",
+        bashCompletionAnnouncement(command.value, kind, displayData.value?.exitCode),
+        kind === "error" ? "assertive" : "polite",
+      );
     }
   },
 );

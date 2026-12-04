@@ -1,4 +1,5 @@
 import {
+  backgroundJobOutcomeAnnouncement,
   bashCompletionAnnouncement,
   completionKind,
   shortCommand,
@@ -44,6 +45,39 @@ check(
   "background announce",
   bashCompletionAnnouncement("make serve", "background"),
   "Command moved to the background: `make serve`",
+);
+
+check(
+  "error announce says the exit code",
+  bashCompletionAnnouncement("exit 7", "error", 7),
+  "Command failed, exit code 7: `exit 7`",
+);
+check(
+  "success stays short",
+  bashCompletionAnnouncement("true", "success", 0),
+  "Command finished: `true`",
+);
+
+const outcome = { command: "npm test", duration: "3s", logPath: "/tmp/x", tail: "" };
+check(
+  "background job success is polite",
+  backgroundJobOutcomeAnnouncement({ ...outcome, exitCode: 0 }),
+  { text: "Background job finished, exit 0: `npm test`", politeness: "polite" },
+);
+check(
+  "background job failure is assertive",
+  backgroundJobOutcomeAnnouncement({ ...outcome, exitCode: 1 }),
+  { text: "Background job failed, exit 1: `npm test`", politeness: "assertive" },
+);
+check(
+  "lost background job is assertive",
+  backgroundJobOutcomeAnnouncement({ ...outcome, exitCode: null, duration: "" }),
+  { text: "Background job lost: `npm test`", politeness: "assertive" },
+);
+check(
+  "a job the user stopped was already spoken when stopped",
+  backgroundJobOutcomeAnnouncement({ ...outcome, exitCode: 143, stoppedByUser: true }),
+  null,
 );
 
 console.log("bashToolA11y tests passed");
