@@ -17,6 +17,7 @@ export const zhCN: TranslationKeys = {
   memoryStalledTitle: "过去一分钟内进程等待内存的时间占比",
   dismissDiskNotice: "关闭磁盘空间通知",
   dismissMemoryNotice: "关闭内存通知",
+  dismissHookNotice: "关闭钩子失败通知",
   resizeVM: "调整此虚拟机大小",
   dismiss: "关闭",
   retry: "重试",

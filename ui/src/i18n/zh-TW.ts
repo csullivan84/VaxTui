@@ -17,6 +17,7 @@ export const zhTW: TranslationKeys = {
   memoryStalledTitle: "過去一分鐘內行程等待記憶體的時間比例",
   dismissDiskNotice: "關閉磁碟空間通知",
   dismissMemoryNotice: "關閉記憶體通知",
+  dismissHookNotice: "關閉鉤子失敗通知",
   resizeVM: "調整此虛擬機大小",
   dismiss: "關閉",
   retry: "重試",

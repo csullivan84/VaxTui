@@ -17,6 +17,7 @@ export const en: TranslationKeys = {
   memoryStalledTitle: "Share of the last minute that processes spent waiting for memory",
   dismissDiskNotice: "Dismiss disk space notice",
   dismissMemoryNotice: "Dismiss memory notice",
+  dismissHookNotice: "Dismiss hook failure notice",
   resizeVM: "Resize this VM",
   dismiss: "Dismiss",
   retry: "Retry",

@@ -99,3 +99,26 @@ export function useStatusBar(
 
   return { status, stale };
 }
+
+// What a screen reader hears from the status hook: its text when it changes in
+// the conversation on screen, and "Status hook failed" once per failure.
+// Opening or switching to a conversation is silent (the row is there to read),
+// as are refreshes that say the same thing, a blank row, and colour changes.
+export function statusHookSpeaker() {
+  let lastId: string | null = null;
+  let lastText = "";
+  return (id: string | null, status: StatusBar | null): string | null => {
+    const text = status?.error
+      ? "Status hook failed"
+      : (status?.items ?? [])
+          .map((item) => item.body?.trim())
+          .filter(Boolean)
+          .join(", ");
+    const switched = id !== lastId;
+    const changed = text !== lastText;
+    lastId = id;
+    lastText = text;
+    if (switched || !changed || !text) return null;
+    return status?.error ? text : `Status hook: ${text}`;
+  };
+}

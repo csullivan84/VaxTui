@@ -1,5 +1,5 @@
 <template>
-  <div class="resource-notice hook-health-notice" data-testid="hook-health-notice">
+  <div ref="root" class="resource-notice hook-health-notice" data-testid="hook-health-notice">
     <span class="resource-notice-icon" aria-hidden="true">!</span>
     <span class="resource-notice-text">
       <strong role="status" data-testid="hook-health-title">{{
@@ -24,7 +24,7 @@
     <button
       type="button"
       class="btn-icon resource-notice-dismiss"
-      :aria-label="t('dismiss')"
+      :aria-label="t('dismissHookNotice')"
       data-testid="hook-health-dismiss"
       :disabled="busy"
       @click="emit('dismiss', status)"
@@ -35,8 +35,10 @@
 </template>
 
 <script setup lang="ts">
+import { onBeforeUnmount, ref } from "vue";
 import type { HookHealthStatus } from "../../types";
 import { useI18n } from "../composables/i18n";
+import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
 
 defineProps<{ status: HookHealthStatus; busy: boolean }>();
 const emit = defineEmits<{
@@ -44,4 +46,10 @@ const emit = defineEmits<{
   troubleshoot: [status: HookHealthStatus];
 }>();
 const { t } = useI18n();
+
+// Focus inside the notice when it goes away would fall to the page.
+const root = ref<HTMLElement>();
+onBeforeUnmount(() => {
+  if (root.value?.contains(document.activeElement)) focusMessageInputIfUnfocused();
+});
 </script>

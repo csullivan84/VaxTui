@@ -34,9 +34,11 @@ const healthy = (revision = 0): HookHealth =>
   });
 
 async function mockHookStream(page: Page, current: () => HookHealth) {
+  const connections = { count: 0 };
   await page.route(
     (url) => url.pathname === "/api/stream2",
     async (route) => {
+      connections.count++;
       await route.fulfill({
         status: 200,
         contentType: "text/event-stream",
@@ -46,6 +48,26 @@ async function mockHookStream(page: Page, current: () => HookHealth) {
       });
     },
   );
+  return connections;
+}
+
+// Records what the app hands its screen reader announcer, from page load on.
+async function captureSpeech(page: Page) {
+  await page.addInitScript(() => {
+    const spoken: { text: string; politeness: string }[] = [];
+    (window as Window & { spoken?: typeof spoken }).spoken = spoken;
+    window.addEventListener("shelley:a11y-announce", (event) => {
+      const { text, politeness } = (event as CustomEvent<{ text: string; politeness: string }>)
+        .detail;
+      spoken.push({ text, politeness });
+    });
+  });
+  return async () =>
+    (
+      await page.evaluate(
+        () => (window as Window & { spoken?: { text: string; politeness: string }[] }).spoken ?? [],
+      )
+    ).filter((a) => a.text.startsWith("Hook end-of-turn"));
 }
 
 test.describe("End-of-turn hook health", () => {
@@ -214,5 +236,54 @@ test.describe("End-of-turn hook health", () => {
     expect(sentRequests.some((path) => /\/chat$/.test(path))).toBe(false);
     await page.goto(`/c/${conversation.slug}`);
     await expect(input).toHaveValue("keep my current unsent note");
+  });
+
+  test("speaks each failure episode once", async ({ page }) => {
+    const spoken = await captureSpeech(page);
+    let current = failed();
+    const connections = await mockHookStream(page, () => current);
+
+    await page.goto("/");
+    await expect(page.getByTestId("hook-health-notice")).toBeVisible({ timeout: 30000 });
+    // Reconnects re-send the episode, with a new count; it is not re-spoken.
+    current = failed({ revision: 2, failures: 3 });
+    await expect(page.getByTestId("hook-health-notice")).toContainText("3 consecutive failures", {
+      timeout: 30000,
+    });
+    const seen = connections.count;
+    await expect.poll(() => connections.count, { timeout: 30000 }).toBeGreaterThan(seen);
+    expect(await spoken()).toEqual([{ text: "Hook end-of-turn failed", politeness: "polite" }]);
+
+    current = failed({ episode_id: 2, revision: 3 });
+    await expect(page.getByTestId("hook-health-notice")).toContainText("1 consecutive failure", {
+      timeout: 30000,
+    });
+    await expect.poll(spoken).toHaveLength(2);
+  });
+
+  test.describe("on a desktop", () => {
+    test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
+
+    test("names its dismiss button and returns focus to the composer", async ({ page }) => {
+      let current = failed();
+      await mockHookStream(page, () => current);
+      await page.route("**/api/hooks/end-of-turn/dismiss", async (route) => {
+        current = failed({ revision: 2, dismissed: true });
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(current),
+        });
+      });
+
+      await page.goto("/");
+      const dismiss = page.getByRole("button", { name: "Dismiss hook failure notice" });
+      await expect(dismiss).toBeVisible({ timeout: 30000 });
+      await dismiss.focus();
+      await page.keyboard.press("Enter");
+
+      await expect(page.getByTestId("hook-health-notice")).toHaveCount(0);
+      await expect(page.getByTestId("message-input")).toBeFocused();
+    });
   });
 });

@@ -25,6 +25,21 @@ function installHook() {
   renameSync(tmp, join(hooks, "status-bar"));
 }
 
+// Records what the app hands its screen reader announcer, from page load on.
+async function captureSpeech(page: Page) {
+  await page.addInitScript(() => {
+    const spoken: string[] = [];
+    (window as Window & { spoken?: string[] }).spoken = spoken;
+    window.addEventListener("shelley:a11y-announce", (event) => {
+      spoken.push((event as CustomEvent<{ text: string }>).detail.text);
+    });
+  });
+  return async () =>
+    (await page.evaluate(() => (window as Window & { spoken?: string[] }).spoken ?? [])).filter(
+      (text) => text.startsWith("Status hook"),
+    );
+}
+
 async function navigateWithinApp(page: Page, slug: string) {
   await page.evaluate((url) => {
     window.history.pushState({}, "", url);
@@ -266,5 +281,63 @@ test("status items preserve colors, native actions, links, and mobile scrolling"
       await expect(errorDetails).toBeHidden();
       await expect(segment).toHaveText("Status hook failed");
     }
+  });
+});
+
+// Keyboard and screen reader use: a desktop, not the default touch device.
+test.describe("on a desktop", () => {
+  test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
+
+  test("speaks the hook's changes, not its first answer; error details take focus and give it back", async ({
+    page,
+    request,
+  }) => {
+    test.skip(!!process.env.TEST_SERVER_URL, "installs a hook in the test server's home");
+    installHook();
+    await withTempDir("status-bar-speech-", async (cwd) => {
+      const status = (value: unknown) =>
+        writeFileSync(join(cwd, ".status-bar.json"), JSON.stringify(value));
+      status({ body: "feature-a" });
+      const slug = await createConversationViaAPI(request, "Hello", { cwd });
+      const spoken = await captureSpeech(page);
+      await page.goto(`/c/${slug}`);
+      const segment = page.getByRole("group", { name: "Status hook" });
+      await expect(segment).toHaveText("feature-a");
+      expect(await spoken()).toEqual([]);
+
+      // A message reruns the hook; wait for its answer to reach the page.
+      const send = async () => {
+        const answered = page.waitForResponse((r) => r.url().endsWith("/status-bar"));
+        await page.getByTestId("message-input").fill("Hello");
+        await page.getByTestId("send-button").click();
+        await answered;
+      };
+      status({ body: "feature-b" });
+      await send();
+      await expect(segment).toHaveText("feature-b");
+      await expect.poll(spoken).toEqual(["Status hook: feature-b"]);
+      await send();
+      expect(await spoken()).toEqual(["Status hook: feature-b"]);
+
+      status("not json");
+      await send();
+      await expect(segment).toHaveText("Status hook failed");
+      await expect.poll(spoken).toEqual(["Status hook: feature-b", "Status hook failed"]);
+      await send();
+      expect(await spoken()).toEqual(["Status hook: feature-b", "Status hook failed"]);
+
+      // Let the last turn end first: the composer takes focus back when it does.
+      await expect(page.getByRole("status", { name: "Agent status" })).toContainText("Ready");
+      await expect(page.getByTestId("message-input")).toBeFocused();
+      const trigger = segment.getByRole("button", { name: "Status hook failed" });
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+      const details = page.getByRole("dialog", { name: "Status hook error" });
+      await expect(details).toContainText("invalid JSON output");
+      await expect(details.locator(":focus")).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await expect(details).toBeHidden();
+      await expect(trigger).toBeFocused();
+    });
   });
 });

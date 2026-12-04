@@ -1,13 +1,23 @@
 <template>
-  <div v-if="visible && stale" class="status-hook-row" data-testid="status-bar-hook">&nbsp;</div>
+  <div
+    v-if="visible && stale"
+    class="status-hook-row"
+    aria-hidden="true"
+    data-testid="status-bar-hook"
+  >
+    &nbsp;
+  </div>
   <div
     v-else-if="visible"
+    role="group"
+    aria-label="Status hook"
     :class="['status-hook-row', { 'status-hook-row-error': status?.error }]"
     :style="status?.error ? undefined : { backgroundColor: status?.bgcolor, color: status?.color }"
     data-testid="status-bar-hook"
   >
     <template v-if="status?.error">
       <button
+        ref="errorTrigger"
         type="button"
         class="status-hook-item-control status-hook-item-action"
         aria-haspopup="dialog"
@@ -27,10 +37,12 @@
             'aria-label': 'Status hook error',
           },
         }"
-        @show="errorOpen = true"
-        @hide="errorOpen = false"
+        @show="onErrorShow"
+        @hide="onErrorHide"
       >
-        <pre class="status-hook-error-details">{{ status.error }}</pre>
+        <pre ref="errorDetails" class="status-hook-error-details" tabindex="-1" autofocus>{{
+          status.error
+        }}</pre>
       </Popover>
     </template>
     <div v-else class="status-hook-items">
@@ -71,7 +83,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useId, watch } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import Popover from "primevue/popover";
 import type { StatusBar, StatusBarItem } from "../../services/api";
 import {
@@ -90,6 +102,25 @@ const emit = defineEmits<{
 const errorPopover = ref<InstanceType<typeof Popover>>();
 const errorOpen = ref(false);
 const errorId = useId();
+const errorTrigger = ref<HTMLButtonElement>();
+const errorDetails = ref<HTMLElement>();
+
+// The details take focus (autofocus, which Popover honours on show), so a
+// screen reader reads them, and give it back to the button when they close.
+async function onErrorShow() {
+  errorOpen.value = true;
+  await nextTick();
+  // Placed before the error text had its final size; place it again so a
+  // long error still fits on screen.
+  errorPopover.value?.alignOverlay();
+}
+function onErrorHide() {
+  errorOpen.value = false;
+  const active = document.activeElement;
+  if (!active || active === document.body || errorDetails.value?.contains(active)) {
+    errorTrigger.value?.focus();
+  }
+}
 
 watch([() => props.status?.error, () => props.stale], () => {
   errorPopover.value?.hide();

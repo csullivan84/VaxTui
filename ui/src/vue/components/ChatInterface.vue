@@ -747,7 +747,7 @@ import { chunkMountKey } from "./chunkMount";
 import { collectReactions, messageUserContextKey, targetResolver } from "./messageUserContext";
 import QueuedGhostMessage from "./QueuedGhostMessage.vue";
 import { useVisibleQueuedMessages } from "../composables/visibleQueuedMessages";
-import { useStatusBar } from "../composables/statusBar";
+import { statusHookSpeaker, useStatusBar } from "../composables/statusBar";
 import TranscriptionTask from "./TranscriptionTask.vue";
 import ChatStatusContent from "./ChatStatusContent.vue";
 import StatusAnnouncer from "./StatusAnnouncer.vue";
@@ -1000,6 +1000,13 @@ const { status: hookStatus, stale: hookStatusStale } = useStatusBar(
 const conversationLive = computed(
   () => !!props.conversationId && !props.currentConversation?.is_draft,
 );
+// What the status hook says is spoken when it changes, not when it loads.
+const speakStatusHook = statusHookSpeaker();
+watch([hookStatus, hookStatusStale], ([status, stale]) => {
+  if (stale) return;
+  const text = speakStatusHook(props.conversationId, status);
+  if (text) announceA11y(text);
+});
 function selectStatusHookCombination(
   model: string,
   level: Exclude<ThinkingLevel, "default"> | null,
@@ -1072,11 +1079,30 @@ async function dismissResourceNotice(status: ResourceStatus) {
     error.value = e instanceof Error ? e.message : String(e);
   }
 }
+// Like the resource notices: spoken once per failure episode.
+watch(
+  () => props.hookHealth,
+  (status) => {
+    if (status?.active && !status.dismissed) {
+      announceNotice(
+        "hook-health",
+        status.episode_id,
+        false,
+        t("hookFailureTitle").replace("{hook}", "end-of-turn"),
+      );
+    }
+  },
+  { immediate: true },
+);
 const hookHealthBusy = ref(false);
 async function dismissHookHealth(status: HookHealthStatus) {
   hookHealthBusy.value = true;
   try {
     props.onHookHealth?.(await api.dismissHookHealth(status.episode_id));
+    // The dismiss button was disabled while busy, which dropped its focus;
+    // the composer gets it once the notice is gone.
+    await nextTick();
+    focusMessageInputIfUnfocused();
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   } finally {

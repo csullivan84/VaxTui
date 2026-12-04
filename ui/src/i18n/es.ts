@@ -17,6 +17,7 @@ export const es: TranslationKeys = {
   memoryStalledTitle: "Parte del último minuto que los procesos pasaron esperando memoria",
   dismissDiskNotice: "Descartar aviso de espacio en disco",
   dismissMemoryNotice: "Descartar aviso de memoria",
+  dismissHookNotice: "Descartar aviso de fallo del hook",
   resizeVM: "Redimensionar esta VM",
   dismiss: "Descartar",
   retry: "Reintentar",

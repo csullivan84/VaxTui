@@ -17,6 +17,7 @@ export const ru: TranslationKeys = {
   memoryStalledTitle: "Доля последней минуты, которую процессы провели в ожидании памяти",
   dismissDiskNotice: "Закрыть уведомление о месте на диске",
   dismissMemoryNotice: "Закрыть уведомление о памяти",
+  dismissHookNotice: "Закрыть уведомление о сбое хука",
   resizeVM: "Изменить размер этой ВМ",
   dismiss: "Скрыть",
   retry: "Повторить",

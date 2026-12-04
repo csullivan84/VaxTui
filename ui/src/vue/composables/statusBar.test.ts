@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { effectScope, nextTick, ref } from "vue";
 import { api, type StatusBar } from "../../services/api";
-import { RETURN_DEBOUNCE_MS, useStatusBar } from "./statusBar";
+import { RETURN_DEBOUNCE_MS, statusHookSpeaker, useStatusBar } from "./statusBar";
 
 const fakeDocument = Object.assign(new EventTarget(), { visibilityState: "visible" });
 const fakeWindow = new EventTarget();
@@ -262,4 +262,29 @@ test("a null id asks nothing and shows nothing", async (t) => {
   assert.equal(status.value, null);
   assert.equal(stale.value, false);
   assert.equal(requests.length, 1);
+});
+
+test("speaks what the hook says when it changes, never its first answer", () => {
+  const speak = statusHookSpeaker();
+  // Opening a conversation is silent: the row is there to read.
+  assert.equal(speak("c1", { items: [{ body: "main" }] }), null);
+  // Refreshes that say the same are silent.
+  assert.equal(speak("c1", { items: [{ body: "main" }] }), null);
+  assert.equal(
+    speak("c1", { items: [{ body: "feature" }, { body: "2 ahead" }] }),
+    "Status hook: feature, 2 ahead",
+  );
+  // Only the text counts, not its colours.
+  assert.equal(speak("c1", { items: [{ body: "feature", bgcolor: "red" }, { body: "2 ahead" }] }), null);
+  // A failure is spoken once, however its details change.
+  assert.equal(speak("c1", { error: "status-bar hook failed: exit 1" }), "Status hook failed");
+  assert.equal(speak("c1", { error: "status-bar hook failed: exit 2" }), null);
+  assert.equal(speak("c1", { items: [{ body: "fixed" }] }), "Status hook: fixed");
+  // Going blank is not news.
+  assert.equal(speak("c1", {}), null);
+  // A switch is silent, even when the new conversation's text differs.
+  assert.equal(speak("c2", { items: [{ body: "other" }] }), null);
+  assert.equal(speak("c2", { items: [{ body: "other" }] }), null);
+  assert.equal(speak(null, null), null);
+  assert.equal(speak("c1", { items: [{ body: "fixed" }] }), null);
 });
