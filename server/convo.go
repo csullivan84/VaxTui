@@ -163,6 +163,9 @@ type ConversationManager struct {
 	// invalidates a refresh that loses a race with activity. Guarded by mu.
 	cacheWarmTimer   cacheWarmTimer
 	cacheWarmVersion uint64
+	// cacheWarmUntil ends the armed keep-warm window; until then Cleanup
+	// keeps the manager, whose eviction would stop the refreshes.
+	cacheWarmUntil time.Time
 	// cacheWarmAfterFunc arms a refresh; nil means time.AfterFunc.
 	cacheWarmAfterFunc func(time.Duration, func()) cacheWarmTimer
 	// cancelSuggestion stops the next prompt suggestion request, if one is

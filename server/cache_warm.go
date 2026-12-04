@@ -22,6 +22,7 @@ func realAfterFunc(d time.Duration, f func()) cacheWarmTimer { return time.After
 // settings change, a reset loop and a cancellation go through here.
 func (cm *ConversationManager) cancelCacheWarmLocked() {
 	cm.cacheWarmVersion++
+	cm.cacheWarmUntil = time.Time{}
 	if cm.cacheWarmTimer != nil {
 		cm.cacheWarmTimer.Stop()
 		cm.cacheWarmTimer = nil
@@ -69,6 +70,7 @@ func (cm *ConversationManager) scheduleCacheWarmLocked(version uint64, warmUntil
 	if afterFunc == nil {
 		afterFunc = realAfterFunc
 	}
+	cm.cacheWarmUntil = warmUntil
 	cm.cacheWarmTimer = afterFunc(time.Until(refreshed.Add(ttl-ttl/5)), func() {
 		if err := cm.warmCache(version, warmUntil); err != nil {
 			cm.logger.Error("prompt cache warm failed", "error", err)

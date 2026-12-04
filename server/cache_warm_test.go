@@ -161,3 +161,40 @@ func TestCacheKeepWarmIsASetting(t *testing.T) {
 		t.Fatalf("settings marker = %s", marker)
 	}
 }
+
+// A keep-warm window longer than Cleanup's idle limit is not cut short by
+// evicting the conversation; once the window ends, it is evicted as usual.
+func TestCacheKeepWarmOutlastsIdleCleanup(t *testing.T) {
+	srv, _, manager, timers, id, service := keepWarmConversation(t, 60)
+	waitFor(t, 5*time.Second, func() bool { return timers.count() == 1 })
+	idle := func() {
+		manager.mu.Lock()
+		manager.lastActivity = time.Now().Add(-31 * time.Minute)
+		manager.mu.Unlock()
+	}
+	active := func() bool {
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		_, ok := srv.activeConversations[id]
+		return ok
+	}
+	idle()
+	srv.Cleanup()
+	if !active() {
+		t.Fatal("Cleanup evicted a conversation inside its keep-warm window")
+	}
+	timer, _ := timers.last()
+	timer.fire()
+	if got := len(service.WarmRequests()); got != 1 {
+		t.Fatalf("warm requests = %d, want 1", got)
+	}
+
+	manager.mu.Lock()
+	manager.cacheWarmUntil = time.Now().Add(-time.Second)
+	manager.mu.Unlock()
+	idle()
+	srv.Cleanup()
+	if active() {
+		t.Fatal("Cleanup kept an idle conversation after its keep-warm window")
+	}
+}

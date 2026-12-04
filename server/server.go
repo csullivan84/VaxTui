@@ -2141,7 +2141,8 @@ func (s *Server) Cleanup() {
 		// turn. Queued work lives in the DB, so it does not pin a manager.
 		manager.mu.Lock()
 		lastActivity := manager.lastActivity
-		busy := manager.agentWorking || manager.distilling || manager.draining
+		busy := manager.agentWorking || manager.distilling || manager.draining ||
+			now.Before(manager.cacheWarmUntil)
 		manager.mu.Unlock()
 		// A goal's step or check holds the manager it was given.
 		busy = busy || s.goalHeld(id)
