@@ -4977,7 +4977,8 @@ const draftAutosave = useDraftAutosave(saveDraft);
 // Text another tab or device saved replaced what the focused composer showed:
 // say so, as it changed under the user.
 function announceComposerFromElsewhere() {
-  if (document.activeElement?.id !== "shelley-message-input") return;
+  // Not for a window or tab in the background, which hears every remote save.
+  if (document.activeElement?.id !== "shelley-message-input" || !document.hasFocus()) return;
   announceA11y("Message box updated from another tab or device.");
 }
 
