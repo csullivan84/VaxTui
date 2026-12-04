@@ -876,7 +876,7 @@ import ToolsModal from "./ToolsModal.vue";
 import Modal from "./Modal.vue";
 import TagCommandModal from "./TagCommandModal.vue";
 import { parseTags } from "./conversationDrawerShared";
-import { parseTagCommand, type TagEdit } from "../../utils/tagCommand";
+import { parseTagCommand, tagChangesSpoken } from "../../utils/tagCommand";
 import { offeredTags } from "../../utils/tagFilter";
 import MessageSelectionToolbar from "./MessageSelectionToolbar.vue";
 import DiffViewer from "./DiffViewer.vue";
@@ -1134,16 +1134,6 @@ const knownTags = computed(() =>
 function onTagsSaved(conversation: Conversation) {
   tagDraft.value = null;
   props.onConversationUpdate?.(conversation);
-}
-function tagEditsSpoken(edits: TagEdit[]): string {
-  const added = edits.filter((edit) => edit.add).map((edit) => edit.tag);
-  const removed = edits.filter((edit) => !edit.add).map((edit) => edit.tag);
-  return [
-    added.length ? `Added ${added.join(", ")}.` : "",
-    removed.length ? `Removed ${removed.join(", ")}.` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
 }
 
 const renameDraft = ref<{
@@ -4584,8 +4574,9 @@ async function sendMessage(
       } else {
         const edits = parseTagCommand(args);
         sending.value = true;
-        props.onConversationUpdate?.(await api.editConversationTags(props.conversationId, edits));
-        announceA11y(tagEditsSpoken(edits));
+        const updated = await api.editConversationTags(props.conversationId, edits);
+        props.onConversationUpdate?.(updated);
+        announceA11y(tagChangesSpoken(parseTags(current), parseTags(updated)));
       }
     } catch (err) {
       error.value = err instanceof Error ? err.message : "Failed to update tags";

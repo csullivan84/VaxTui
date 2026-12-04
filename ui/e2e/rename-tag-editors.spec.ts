@@ -91,6 +91,14 @@ test("with suggestions off, the editors offer none and Save persists", async ({
     )
     .toBe(`["herbs"]`);
 
+  // /tag +x -y says what changed, not what was asked for.
+  await page.getByTestId("message-input").fill("/tag +Herbs -nope");
+  await page.getByTestId("send-button").click();
+  await expect.poll(spoken).toContain("No tags changed.");
+  await page.getByTestId("message-input").fill("/tag +basil -herbs");
+  await page.getByTestId("send-button").click();
+  await expect.poll(spoken).toContain("Added basil. Removed herbs.");
+
   expect(suggestionRequests()).toBe(0);
 });
 
