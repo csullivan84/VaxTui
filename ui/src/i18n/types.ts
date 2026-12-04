@@ -36,9 +36,6 @@ export interface TranslationKeys {
   resizeDiskOnExe: string;
   loading: string;
   hookFailureTitle: string;
-  hookFailureCountOne: string;
-  hookFailureCountMany: string;
-  troubleshootWithShelley: string;
   diskSpaceLow: string;
   diskSpaceCritical: string;
   diskSpaceRemaining: string;
@@ -50,7 +47,6 @@ export interface TranslationKeys {
   dismissDiskNotice: string;
   dismissMemoryNotice: string;
   dismissHookNotice: string;
-  resizeVM: string;
   dismiss: string;
   retry: string;
   failedToLoadConversations: string;

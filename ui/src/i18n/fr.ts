@@ -38,9 +38,6 @@ export const fr: TranslationKeys = {
     "Shelley peut lire le script et les journaux pour trouver l’erreur et proposer une solution.",
   resizeDiskOnExe: "Redimensionner le disque sur exe.dev",
   hookFailureTitle: "Échec du hook {hook}",
-  hookFailureCountOne: "{count} échec consécutif",
-  hookFailureCountMany: "{count} échecs consécutifs",
-  troubleshootWithShelley: "Diagnostiquer avec Shelley",
   loading: "Chargement...",
   diskSpaceLow: "Espace disque faible",
   diskSpaceCritical: "Espace disque critique",
@@ -53,7 +50,6 @@ export const fr: TranslationKeys = {
   dismissDiskNotice: "Ignorer l’avis d’espace disque",
   dismissMemoryNotice: "Ignorer l’avis de mémoire",
   dismissHookNotice: "Ignorer l’avis d’échec du hook",
-  resizeVM: "Redimensionner cette VM",
   dismiss: "Fermer",
   retry: "Réessayer",
   failedToLoadConversations:
