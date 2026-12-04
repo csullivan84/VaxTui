@@ -75,6 +75,7 @@ func flagWasSet(fs *flag.FlagSet, name string) bool {
 }
 
 func main() {
+	claudetool.ReadOnlyHelperMain() // a hidden subcommand: the read-only bash sandbox on Linux
 	// Define global flags
 	var global GlobalConfig
 	registerGlobalFlags(flag.CommandLine, &global)

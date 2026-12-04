@@ -1,0 +1,114 @@
+package claudetool
+
+import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+
+	"shelley.exe.dev/client"
+	"shelley.exe.dev/llm"
+)
+
+// A read-only bash tool (BashTool.ReadOnly) is a goal reviewer's: it runs
+// checks without changing the work. Its commands run in an OS write sandbox
+// (readOnlyArgv: sandbox-exec on macOS, Landlock on Linux) that lets them
+// write only temp and cache directories, never move to the background, and
+// do not outlive their call. Without a sandbox the tool refuses to run.
+
+const readOnlyBashDescription = `Executes shell commands via bash --login -c, returning combined stdout/stderr.
+Shell state (cwd, variables, aliases) does not persist; commands start in the working directory.
+
+This bash is read-only: commands can write only temp and cache directories
+($TMPDIR, /tmp and the user cache), so builds and tests that write into the
+working directory fail; say so in your findings. Every command runs in the
+foreground until it exits; anything it leaves running is stopped.`
+
+const readOnlyBashInputSchema = `
+{
+  "type": "object",
+  "required": ["command"],
+  "properties": {
+    "command": {
+      "type": "string",
+      "description": "Shell to execute"
+    }
+  }
+}
+`
+
+var errReadOnlyBackground = errors.New("this bash is read-only and runs every command in the foreground; run it without background")
+
+func (b *BashTool) readOnlyTool() *llm.Tool {
+	return &llm.Tool{
+		Name:        bashName,
+		Description: readOnlyBashDescription,
+		InputSchema: llm.MustSchema(readOnlyBashInputSchema),
+		Run:         llm.RunJSON(b.run),
+	}
+}
+
+// sandbox makes cmd, a job wrapper about to start in wd, run read-only.
+func (b *BashTool) sandbox(cmd *exec.Cmd, wd string) error {
+	args, err := readOnlyArgv(cmd.Args, wd, b.Env)
+	if err != nil {
+		return err
+	}
+	path, err := exec.LookPath(args[0])
+	if err != nil {
+		return err
+	}
+	cmd.Path, cmd.Args = path, args
+	env := slices.DeleteFunc(cmd.Env, func(kv string) bool {
+		return strings.HasPrefix(kv, "SHELLEY_URL=") || strings.HasPrefix(kv, "SHELLEY_PORT=") || strings.HasPrefix(kv, "SHELLEY_SOCKET=")
+	})
+	cmd.Env = append(env, "GIT_OPTIONAL_LOCKS=0") // git status would write index.lock
+	return nil
+}
+
+// readOnlyWritable is where a read-only command may write: the temp
+// directories, the user cache (build caches) and /dev, with symlinks
+// resolved, since both sandboxes match real paths.
+func readOnlyWritable() []string {
+	dirs := []string{os.TempDir(), "/tmp", "/dev"}
+	if runtime.GOOS == "darwin" {
+		dirs = append(dirs, "/private/var/folders") // the per-user temp and cache folders
+	}
+	if cache, err := os.UserCacheDir(); err == nil {
+		dirs = append(dirs, cache)
+	}
+	for i, d := range dirs {
+		dirs[i] = realPath(d)
+	}
+	slices.Sort(dirs)
+	return slices.Compact(dirs)
+}
+
+// realPath is p with its symlinks resolved, or cleaned if it does not exist.
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
+}
+
+// within reports whether path is dir or inside it.
+func within(path, dir string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+}
+
+// shelleySockets are the sockets a command could reach this Shelley server
+// by: its own, and the default `shelley client` falls back to.
+func shelleySockets(env ShelleyEnv) []string {
+	var socks []string
+	for _, s := range []string{env.Socket, client.DefaultSocketPath()} {
+		if s != "" {
+			socks = append(socks, filepath.Join(realPath(filepath.Dir(s)), filepath.Base(s)))
+		}
+	}
+	return socks
+}

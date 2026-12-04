@@ -2,11 +2,13 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -411,6 +413,36 @@ func TestGoalReviewerHasNoEditTools(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The reviewer's bash cannot change the work: a write it tries fails, and
+// the goal is not accepted on it.
+func TestGoalReviewerCannotWrite(t *testing.T) {
+	t.Parallel()
+	server, database, _ := newTestServer(t)
+	// Outside the temp directories, which the reviewer may write.
+	_, file, _, _ := runtime.Caller(0)
+	cwd, err := os.MkdirTemp(filepath.Dir(file), "goal-reviewer-wd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(cwd) })
+	conversation, err := database.CreateConversation(t.Context(), nil, true, &cwd, nil, db.ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := conversation.ConversationID
+
+	postChatMessage(t, server, id, "/goal goal_done: reviewer runs: touch reviewer-was-here")
+	waitFor(t, 20*time.Second, func() bool {
+		kinds, _ := goalNotices(t, database, id)
+		return slices.Contains(kinds, goalNoticeRejected)
+	})
+	if _, err := os.Stat(filepath.Join(cwd, "reviewer-was-here")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the reviewer wrote to the working directory: %v", err)
+	}
+	stopConversation(t, server, id)
+	waitForGoalSettled(t, server, id)
 }
 
 // A verify command that passes passes, even when it leaves a child behind

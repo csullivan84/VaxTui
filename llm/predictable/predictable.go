@@ -224,8 +224,14 @@ func (s *Service) Do(ctx context.Context, req *llm.Request) (*llm.Response, erro
 		inputText = objective
 	}
 	// A goal reviewer accepts unless the evidence says "reject me"; its
-	// request fails when the evidence says "fail my review".
+	// request fails when the evidence says "fail my review". Evidence with
+	// a line "reviewer runs: <command>" has it run the command first, and
+	// accept only if the command succeeds.
 	if strings.HasPrefix(inputText, llm.GoalReviewPrefix) {
+		if _, after, ok := strings.Cut(inputText, "reviewer runs: "); ok {
+			command, _, _ := strings.Cut(after, "\n")
+			return s.makeBashToolResponse(command, false, inputTokens), nil
+		}
 		if strings.Contains(inputText, "fail my review") {
 			return nil, fmt.Errorf("predictable error: the review failed")
 		}
@@ -240,6 +246,15 @@ func (s *Service) Do(ctx context.Context, req *llm.Request) (*llm.Response, erro
 	if _, after, ok := strings.Cut(inputText, "<SOURCE_MESSAGE>"); ok {
 		source, _, _ := strings.Cut(after, "</SOURCE_MESSAGE>")
 		return s.makeResponse(strings.TrimSpace(source), inputTokens), nil
+	}
+
+	if hasToolResult && inputText == "" && requestMentions(req, llm.GoalReviewPrefix) {
+		result := req.Messages[len(req.Messages)-1].Content[0]
+		verdict := "VERDICT: DONE"
+		if result.ToolError {
+			verdict = "VERDICT: NOT DONE"
+		}
+		return s.makeResponse("The check said: "+result.ToolResult[0].Text+"\n"+verdict, inputTokens), nil
 	}
 
 	// If the message is purely a tool result (no text), acknowledge it and end turn.

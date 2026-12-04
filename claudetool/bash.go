@@ -57,6 +57,9 @@ type BashTool struct {
 	// Env holds the conversation context exposed to invoked commands as
 	// SHELLEY_* environment variables.
 	Env ShelleyEnv
+	// ReadOnly runs every command in a write sandbox, in the foreground,
+	// and stops what it leaves running (see readonly.go).
+	ReadOnly bool
 	// resourceNotes, if set, appends a note on OOM kills, resource
 	// pressure, and a nearly full disk to the output of commands.
 	resourceNotes *resourceNotes
@@ -97,6 +100,9 @@ func (b *BashTool) userWaitingBackgroundAfter() time.Duration {
 
 // Tool returns an llm.Tool based on b.
 func (b *BashTool) Tool() *llm.Tool {
+	if b.ReadOnly {
+		return b.readOnlyTool()
+	}
 	return &llm.Tool{
 		Name:        bashName,
 		Description: strings.TrimSpace(bashDescription),
@@ -197,6 +203,10 @@ func (b *BashTool) run(ctx context.Context, req bashInput) llm.ToolOut {
 			return llm.ErrorfToolOut("working directory does not exist: %s (use change_dir to switch to a valid directory)", wd)
 		}
 		return llm.ErrorfToolOut("cannot access working directory %s: %w", wd, err)
+	}
+
+	if b.ReadOnly && req.Background {
+		return llm.ErrorToolOut(errReadOnlyBackground)
 	}
 
 	// do a quick permissions check (NOT a security barrier)
@@ -303,7 +313,7 @@ const (
 // command in its own process group, recording its exit status in exitPath
 // and its combined output in log. It is deliberately not tied to a
 // context: a backgrounded job must outlive the tool call and Shelley.
-func (b *BashTool) makeBashCommand(command, wd string, log *os.File, exitPath string) *exec.Cmd {
+func (b *BashTool) makeBashCommand(command, wd string, log *os.File, exitPath string) (*exec.Cmd, error) {
 	cmd := exec.Command("bash", "-c", bashJobWrapper, "shelley-job", command, exitPath)
 	cmd.Dir = wd
 	cmd.Stdin = nil
@@ -317,7 +327,10 @@ func (b *BashTool) makeBashCommand(command, wd string, log *os.File, exitPath st
 	env = append(env, `GIT_SEQUENCE_EDITOR=echo "To do an interactive rebase, run it in a tmux session." && exit 1`)
 	env = append(env, b.Env.Environ(cmd.Dir)...)
 	cmd.Env = env
-	return cmd
+	if b.ReadOnly {
+		return cmd, b.sandbox(cmd, wd)
+	}
+	return cmd, nil
 }
 
 const (
@@ -349,7 +362,12 @@ func (b *BashTool) executeBashInDir(ctx context.Context, req bashInput, wd strin
 	if err != nil {
 		return bashResult{}, fmt.Errorf("create job log: %w", err)
 	}
-	cmd := b.makeBashCommand(req.Command, wd, log, job.ExitPath)
+	cmd, err := b.makeBashCommand(req.Command, wd, log, job.ExitPath)
+	if err != nil {
+		log.Close()
+		os.Remove(job.LogPath)
+		return bashResult{}, err
+	}
 	// The git tracker watches where the command runs git until it exits,
 	// even if that is after it moves to the background.
 	releaseGitDirs := b.touchGitDirs(req.Command, wd)
@@ -392,11 +410,15 @@ func (b *BashTool) executeBashInDir(ctx context.Context, req bashInput, wd strin
 	// out of its way sooner, though a quick command still finishes.
 	var waiting bool
 	var changed <-chan struct{}
-	if b.UserWaiting != nil && b.userWaitingBackgroundAfter() < b.backgroundAfter() {
+	if b.UserWaiting != nil && !b.ReadOnly && b.userWaitingBackgroundAfter() < b.backgroundAfter() {
 		waiting, changed = b.UserWaiting()
 	}
 	timer := time.NewTimer(b.backgroundAfter())
 	defer timer.Stop()
+	timeout := timer.C
+	if b.ReadOnly {
+		timeout = nil // it runs until it exits or the call is cancelled
+	}
 foreground:
 	for {
 		after := b.backgroundAfter()
@@ -413,7 +435,7 @@ foreground:
 			break foreground
 		case <-changed:
 			waiting, changed = b.UserWaiting()
-		case <-timer.C:
+		case <-timeout:
 			select {
 			case <-changed: // in a race with the timer
 				waiting, changed = b.UserWaiting()
@@ -429,6 +451,9 @@ foreground:
 		}
 	}
 	stopProgress()
+	if b.ReadOnly {
+		syscall.Kill(-job.PID, syscall.SIGKILL) // whatever it left running
+	}
 
 	content, readErr := os.ReadFile(job.LogPath)
 	os.Remove(job.LogPath)

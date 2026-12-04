@@ -103,6 +103,8 @@ type ToolSetConfig struct {
 	BackgroundJobs BackgroundJobs
 	// BashBackgroundAfter overrides DefaultBashBackgroundAfter when nonzero.
 	BashBackgroundAfter time.Duration
+	// BashReadOnly makes bash read-only (see BashTool.ReadOnly).
+	BashReadOnly bool
 	// UserWaiting, if set, reports whether a user message waits for the
 	// running turn's next model request; see BashTool.UserWaiting.
 	UserWaiting func() (bool, <-chan struct{})
@@ -250,6 +252,7 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 		BackgroundAfter:            cfg.BashBackgroundAfter,
 		UserWaiting:                cfg.UserWaiting,
 		UserWaitingBackgroundAfter: cfg.BashUserWaitingBackgroundAfter,
+		ReadOnly:                   cfg.BashReadOnly,
 	}
 	if cfg.BashResourceNotes {
 		bashTool.resourceNotes = newResourceNotes()

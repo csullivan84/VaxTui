@@ -2650,10 +2650,10 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 		}
 	}
 	if conversationOpts.Kind == db.GoalReviewKind {
-		// Its verdict must come from a turn that saw its checks finish: a
-		// command moved to the background would end the turn first.
+		// It checks the work without changing it, and its verdict must come
+		// from a turn that saw its checks finish.
 		toolSetConfig.EnableJITInstall = false
-		toolSetConfig.BashBackgroundAfter = goalReviewTimeout
+		toolSetConfig.BashReadOnly = true
 	}
 	toolSetConfig.InPlaceCompactor = inPlaceCompactor{cm: cm, generation: generation}
 	toolSetConfig.UserMessageFinder = cm.userMessageFinder()

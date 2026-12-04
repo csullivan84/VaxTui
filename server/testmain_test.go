@@ -13,10 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"shelley.exe.dev/claudetool"
 	"shelley.exe.dev/exeenv"
 )
 
 func TestMain(m *testing.M) {
+	claudetool.ReadOnlyHelperMain() // a goal reviewer's bash re-runs this binary as its sandbox helper
 	env, err := exeenv.New("https", "exe.xyz")
 	if err != nil {
 		panic(err)
