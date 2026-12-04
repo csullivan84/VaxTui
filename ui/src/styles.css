@@ -14866,6 +14866,9 @@ kbd {
   color: rgba(255, 255, 255, 0.9);
 }
 
+/* Row buttons dim on a hovered or active row; these keep full opacity. */
+.conversation-item:hover .drawer-actions-trigger.btn-icon-sm,
+.conversation-item.active .drawer-actions-trigger.btn-icon-sm,
 .drawer-delete-confirm .btn-icon-sm {
   opacity: 1;
 }
