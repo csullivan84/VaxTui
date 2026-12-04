@@ -13,6 +13,8 @@ test("screen-reader mode expands actual tool output and collapsed output remains
   await expect(header).toHaveAttribute("aria-expanded", "true");
   await expect(details).toBeVisible();
   await expect(details).toContainText("SCREEN_READER_OUTPUT");
+  // The region opens with the summary, before the working directory and command.
+  await expect(details.locator(":scope > *").first()).toHaveText("Summary: 1 line, exit 0");
 
   await header.click();
   await expect(header).toHaveAttribute("aria-expanded", "false");
@@ -20,6 +22,7 @@ test("screen-reader mode expands actual tool output and collapsed output remains
   await expect(readableOutput).toHaveAttribute("role", "region");
   await expect(readableOutput).toHaveAttribute("aria-label", /output/i);
   await expect(readableOutput).toContainText("SCREEN_READER_OUTPUT");
+  await expect(readableOutput.locator(":scope > *").first()).toHaveText("Summary: 1 line, exit 0");
   await page.getByRole("button", { name: "More options" }).click();
   const toggle = page.getByTestId("screen-reader-mode-toggle");
   await toggle.getByRole("button", { name: "Off", exact: true }).click();

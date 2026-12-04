@@ -44,6 +44,7 @@
       :expanded="isExpanded"
       :label="outputLabel"
       :plain-text="collapsedPlainText"
+      :summary="resultSummary"
       body-class="tool-details"
     >
       <RunningToolTime v-if="isRunning && isExpanded" :start-time="toolInvokedAt" />
@@ -82,6 +83,7 @@ import ToolChevron from "./ToolChevron.vue";
 import RunningToolTime from "./RunningToolTime.vue";
 import ToolStatusIcon from "./ToolStatusIcon.vue";
 import { toolOutcomeSuffix } from "../../utils/toolStatus";
+import { summarizeToolResult } from "./toolResultSummary";
 
 const props = withDefaults(
   defineProps<{
@@ -140,6 +142,10 @@ const toggleLabel = computed(
       ? `Collapse tool output for ${props.toolName}`
       : `Expand tool output for ${props.toolName}`) +
     toolOutcomeSuffix(isComplete.value, props.hasError),
+);
+
+const resultSummary = computed(() =>
+  isComplete.value ? summarizeToolResult({ text: output.value, hasError: props.hasError }) : "",
 );
 
 const collapsedPlainText = computed(() => {

@@ -4,7 +4,7 @@
 // the result *ends with* the sentinel rather than merely contains it —
 // otherwise output that happens to mention the phrase (e.g. grepping the
 // codebase for it) would render as cancelled.
-const CANCELLED_SENTINEL = "Tool execution cancelled by user";
+export const CANCELLED_SENTINEL = "Tool execution cancelled by user";
 
 export function isCancelledToolResult(text: string): boolean {
   return text.trimEnd().endsWith(CANCELLED_SENTINEL);

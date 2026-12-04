@@ -17,7 +17,7 @@
     :data-tool-name="toolName"
     :data-tool-use-id="toolUseId"
     role="group"
-    :aria-label="`${toolName} tool result`"
+    :aria-label="placeholderLabel"
   />
 
   <!-- Fallback: running state -->
@@ -99,6 +99,9 @@
           </div>
         </summary>
         <div class="tool-result-content">
+          <p class="tool-result-summary-line" data-testid="tool-result-summary">
+            {{ resultSummary }}
+          </p>
           <div class="tool-result-section">
             <div class="tool-result-label">Input:</div>
             <div class="tool-result-data">
@@ -161,6 +164,7 @@ import LLMOneShotTool from "./tools/LLMOneShotTool.vue";
 import OutputIframeTool from "./tools/OutputIframeTool.vue";
 import WebSearchTool from "./tools/WebSearchTool.vue";
 import { toolCardPlaceholderKind } from "./toolCardMount";
+import { bashResultSummary, summarizeToolResult } from "./tools/toolResultSummary";
 import { MESSAGE_USER_TOOL } from "../../utils/conversationView";
 
 const props = defineProps<{
@@ -275,6 +279,27 @@ const toolComponentProps = computed<Record<string, unknown>>(() => {
     base.resultMessageId = props.toolResultMessageId;
   }
   return base;
+});
+
+const resultText = computed(() =>
+  (props.toolResult ?? []).map((result) => (result.Type === 2 ? result.Text || "" : "")).join("\n"),
+);
+const resultSummary = computed(() =>
+  summarizeToolResult({ text: resultText.value, hasError: props.toolError }),
+);
+
+// An unmounted bash card already says how its command went.
+const placeholderLabel = computed(() => {
+  const label = `${props.toolName} tool result`;
+  if (props.toolName !== "bash") return label;
+  const display = (props.display ?? {}) as { exitCode?: number; background?: unknown };
+  const summary = bashResultSummary({
+    text: resultText.value,
+    hasError: props.toolError,
+    exitCode: display.exitCode,
+    background: !!display.background,
+  });
+  return `${label}, ${summary}`;
 });
 
 const summary = computed(() => {

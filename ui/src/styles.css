@@ -2259,7 +2259,8 @@ body {
 }
 
 .tool-card-mount-placeholder--bash {
-  --tool-card-placeholder-outer-size: 68px;
+  /* Header plus the 24px .tool-result-summary-row. */
+  --tool-card-placeholder-outer-size: 92px;
 }
 
 .tool-card-mount-placeholder--audio,
@@ -2623,6 +2624,28 @@ body {
  * output box red, so `.tool-code.error` renders like a normal code block. */
 
 /* Bash Tool Component - uses shared tool styles */
+/* A completed tool card's one-line summary (lines, exit status, first error). */
+.tool-result-summary-row {
+  box-sizing: border-box;
+  block-size: 24px;
+  padding: 0 1rem 0.5rem;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-12);
+  line-height: 1rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-result-summary-line {
+  margin: 0 0 0.5rem;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-12);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
 .bash-tool {
   /* Alias for backwards compatibility */
   background: var(--gray-100);

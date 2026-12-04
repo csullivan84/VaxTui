@@ -11,7 +11,7 @@ try {
   fixture.container.querySelector<HTMLElement>(".bash-tool-header")?.click();
   await fixture.flush();
   const region = fixture.container.querySelector('[data-testid="bash-tool-output-sr"]');
-  assert.equal(region?.textContent?.trim(), "red done");
+  assert.equal(region?.querySelector("pre")?.textContent?.trim(), "red done");
 } finally {
   fixture.close();
 }

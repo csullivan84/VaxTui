@@ -68,6 +68,17 @@
       </button>
     </div>
 
+    <!-- The summary is read first inside the output regions below; this copy
+         is for sighted readers of a collapsed card, so it stays out of the
+         accessibility tree. -->
+    <div
+      v-if="isComplete && !isExpanded"
+      class="tool-result-summary-row"
+      aria-hidden="true"
+    >
+      {{ resultSummary }}
+    </div>
+
     <!-- Streaming preview — shown below header while running, outside details. -->
     <div v-if="isRunning && streamingOutput && !isExpanded" class="bash-tool-preview">
       <AnsiText ref="previewRef" class-name="bash-tool-preview-code" :text="visibleStreaming" />
@@ -93,6 +104,7 @@
       :aria-label="regionLabel"
       data-testid="bash-tool-output-sr"
     >
+      <p class="tool-result-summary-line" data-testid="tool-result-summary">{{ resultSummary }}</p>
       <pre class="bash-tool-code">{{ accessibleOutput }}</pre>
     </div>
 
@@ -104,6 +116,9 @@
       :aria-label="regionLabel"
       data-testid="bash-tool-details"
     >
+      <p v-if="isComplete" class="tool-result-summary-line" data-testid="tool-result-summary">
+        {{ resultSummary }}
+      </p>
       <RunningToolTime v-if="isRunning && isExpanded" :start-time="toolInvokedAt" />
       <div v-if="displayData?.workingDir" class="bash-tool-section">
         <div class="bash-tool-label" :id="cwdLabelId">Working Directory:</div>
@@ -169,6 +184,7 @@ import ToolChevron from "./ToolChevron.vue";
 import RunningToolTime from "./RunningToolTime.vue";
 import ToolStatusIcon from "./ToolStatusIcon.vue";
 import { isCancelledToolResult, toolOutcomeSuffix } from "../../utils/toolStatus";
+import { bashResultSummary } from "./toolResultSummary";
 import { backgroundOutput, type BackgroundJobDisplay } from "../../../utils/backgroundOutput";
 import { BackgroundJobsKey } from "../../composables/backgroundJobs";
 
@@ -333,6 +349,16 @@ const displayCommand = computed(() => {
 });
 
 const isComplete = computed(() => !props.isRunning && props.toolResult !== undefined);
+
+const resultSummary = computed(() =>
+  bashResultSummary({
+    text: rawOutput.value,
+    hasError: props.hasError,
+    exitCode: displayData.value?.exitCode,
+    background: !!background.value,
+    returnOutcome: props.returnState && returnLabels[props.returnState].toLowerCase(),
+  }),
+);
 
 const regionLabel = computed(() => terminalOutputLabel(command.value));
 const toggleLabel = computed(() => {

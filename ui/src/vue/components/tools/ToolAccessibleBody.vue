@@ -2,6 +2,12 @@
      tree when visually collapsed. Sighted users expand to see the visual slot;
      screen readers always get a labeled <pre> region when collapsed. -->
 <template>
+  <!-- A collapsed card's summary for sighted readers; assistive tech reads it
+       first inside the region below instead. -->
+  <div v-if="!expanded && summary" class="tool-result-summary-row" aria-hidden="true">
+    {{ summary }}
+  </div>
+
   <!-- Collapsed: still navigable for assistive tech -->
   <div
     v-if="!expanded && plainText"
@@ -10,6 +16,9 @@
     :aria-label="label"
     data-testid="tool-output-sr"
   >
+    <p v-if="summary" class="tool-result-summary-line" data-testid="tool-result-summary">
+      {{ summary }}
+    </p>
     <pre class="tool-code">{{ plainText }}</pre>
   </div>
 
@@ -23,6 +32,9 @@
     :aria-label="label"
     data-testid="tool-details-accessible"
   >
+    <p v-if="summary" class="tool-result-summary-line" data-testid="tool-result-summary">
+      {{ summary }}
+    </p>
     <slot />
   </div>
 </template>
@@ -36,11 +48,14 @@ const props = withDefaults(
     label: string;
     /** Full text kept available when collapsed (command output, JSON, raw diff, …). */
     plainText?: string;
+    /** One line read first in both states, e.g. "Summary: 3 lines, failed". */
+    summary?: string;
     bodyClass?: string;
     bodyId?: string;
   }>(),
   {
     plainText: "",
+    summary: "",
     bodyClass: "tool-details",
     bodyId: undefined,
   },

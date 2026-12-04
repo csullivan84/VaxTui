@@ -18,7 +18,7 @@ test("defers offscreen completed tool cards and hydrates them near the viewport"
   await expect(placeholder).not.toBeInViewport();
   await expect(placeholder).toHaveAttribute("data-testid", "tool-call-completed");
   await expect(placeholder).toHaveAttribute("role", "group");
-  await expect(placeholder).toHaveAttribute("aria-label", / tool result$/);
+  await expect(placeholder).toHaveAttribute("aria-label", / tool result(, Summary: .+)?$/);
 
   const mediaOuterHeight = await page.evaluate(() => {
     const el = document.createElement("div");
