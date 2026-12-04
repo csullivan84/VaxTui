@@ -89,6 +89,8 @@ test("Escape while connecting says why the dialog stays open", async ({ page }) 
   await page.getByTestId("provider-api-key").fill("sk-test");
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
+  // The button keeps focus while it is busy, so VoiceOver stays on it.
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect
     .poll(spoken)

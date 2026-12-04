@@ -93,7 +93,7 @@
                   severity="secondary"
                   v-tooltip.top="t('refreshProvider')"
                   :aria-label="`${t('refreshProvider')}, ${providerAccountName(data.provider)}`"
-                  :disabled="refreshingProviderIds.has(data.provider.provider_id)"
+                  :aria-disabled="refreshingProviderIds.has(data.provider.provider_id)"
                   :data-testid="`refresh-provider-${data.provider.provider_id}`"
                   @click="refreshProvider(data.provider)"
                 >

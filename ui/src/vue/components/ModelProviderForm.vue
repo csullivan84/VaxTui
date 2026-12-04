@@ -72,21 +72,23 @@
         type="button"
         severity="secondary"
         :label="t('cancel')"
-        :disabled="saving"
-        @click="emit('close')"
+        :aria-disabled="saving"
+        @click="!saving && emit('close')"
       />
       <Button
         type="button"
         severity="secondary"
         data-testid="provider-check-models"
         :label="checking ? t('checkingModels') : t('checkModels')"
-        :disabled="saving || checking || !canCheck"
+        :disabled="!canCheck"
+        :aria-disabled="saving || checking"
         @click="checkModels"
       />
       <Button
         type="submit"
         :label="saving ? t('providerSaving') : provider ? t('save') : t('connectProvider')"
-        :disabled="saving || checking || !canCheck"
+        :disabled="!canCheck"
+        :aria-disabled="saving || checking"
       />
     </div>
   </form>
