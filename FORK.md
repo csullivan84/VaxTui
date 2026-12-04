@@ -45,13 +45,14 @@ Cut:
 - ghostty-web terminals (upstream `c6723762`): likely inaccessible, so they stay out until checked with VoiceOver.
 - Auto-upgrade: it would replace VaxTui's build with upstream's.
 - exe.dev-only features (gateway, VMs, Slack, texting, push): they need exe.dev's servers.
+- Workspace mode (upstream's pinned Assistant that routes work into projects). VaxTui keeps its own workspaces.
 - Upstream branding.
 - LazyCue, upstream's move to a new test framework. Skip the test rewrites, not the features they test.
 - AWS and Cloudflare R2.
 
 Parked: MCP Apps (tool views; upstream `0e49dcba`, `15df9e18`). Port them when an MCP server in use offers a view worth having, after a VoiceOver check. MCP connectors (integrations) are already in VaxTui.
 
-Missing features, not cuts: workspace mode, projects, profiles, chapters and secrets tools. VaxTui never took them, so their commits conflict. Drop their parts when porting the rest of a commit, and port one only as a whole feature when the owner asks. The archive store needs no entry: upstream removed it (`691d4e2b`).
+Missing features, not cuts: projects, profiles, chapters and secrets tools. VaxTui never took them, so their commits conflict. Drop their parts when porting the rest of a commit, and port one only as a whole feature when the owner asks. The archive store needs no entry: upstream removed it (`691d4e2b`).
 
 Allowed: new dependencies. A licence check matters only when updating a package to its latest version breaks building or running and upstream has declined that version.
 
