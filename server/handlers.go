@@ -3997,12 +3997,17 @@ func (s *Server) handleSetSetting(w http.ResponseWriter, r *http.Request) {
 
 	// Only allow known setting keys
 	allowedKeys := map[string]bool{
-		"auto_upgrade":       true,
-		exeNotifySettingKey:  true,
-		onboardingSettingKey: true,
+		"auto_upgrade":                   true,
+		exeNotifySettingKey:              true,
+		onboardingSettingKey:             true,
+		models.BackgroundModelSettingKey: true,
 	}
 	if !allowedKeys[req.Key] {
 		http.Error(w, fmt.Sprintf("Invalid setting key: %s", req.Key), http.StatusBadRequest)
+		return
+	}
+	if req.Key == models.BackgroundModelSettingKey && req.Value != "" && !s.llmManager.HasModel(req.Value) {
+		http.Error(w, fmt.Sprintf("Background model %q is not available", req.Value), http.StatusBadRequest)
 		return
 	}
 

@@ -775,6 +775,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	api.HandleFunc("GET /api/favicon-emoji", s.handleGetFaviconEmoji)
 	api.HandleFunc("PUT /api/favicon-emoji", s.handleSetFaviconEmoji)
 	mux.HandleFunc("GET /settings", s.handleGetSettings)
+	api.HandleFunc("GET /api/background-model", s.handleGetBackgroundModel)
 	mux.HandleFunc("POST /settings", s.handleSetSetting)
 	mux.HandleFunc("GET /feature-flags", s.handleGetFeatureFlags)
 	mux.HandleFunc("POST /feature-flags", s.handleSetFeatureFlag)

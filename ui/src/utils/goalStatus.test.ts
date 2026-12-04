@@ -60,6 +60,19 @@ assert.equal(
   "Checking the work: a reviewer.",
 );
 assert.equal(goalAnnouncement(goal({}), goal({ status: "off" })), "Goal stopped.");
+
+// A check on the background model names that model.
+assert.equal(
+  goalStatusLine(goal({ status: "checking", reviewer_model: "Claude Haiku 5.5" })),
+  "Goal: make the tests pass. Checking the work on Claude Haiku 5.5.",
+);
+assert.equal(
+  goalAnnouncement(
+    goal({}),
+    goal({ status: "checking", verify: "make test", reviewer_model: "Claude Haiku 5.5" }),
+  ),
+  "Checking the work: the verify command, then a reviewer on Claude Haiku 5.5.",
+);
 // Stopping a paused goal, or one being checked, is spoken too.
 assert.equal(
   goalAnnouncement(goal({ status: "paused", reason: "x" }), goal({ status: "off", generation: 2 })),

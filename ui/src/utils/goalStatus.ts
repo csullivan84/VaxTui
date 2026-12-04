@@ -11,6 +11,8 @@ export interface Goal {
   generation: number;
   // What an active goal is waiting for, such as "background job: npm run dev".
   waiting?: string;
+  // The background model a check runs on, when it is not the conversation's.
+  reviewer_model?: string;
 }
 
 // The goal stored in a conversation's options, or null.
@@ -40,7 +42,9 @@ function goalStatusLabel(goal: Goal): string {
         goal.waiting ? `, waiting on ${goal.waiting}` : ""
       }.`;
     case "checking":
-      return "Checking the work.";
+      return goal.reviewer_model
+        ? `Checking the work on ${goal.reviewer_model}.`
+        : "Checking the work.";
     case "paused":
       return `Paused: ${goal.reason}. Send /goal resume to continue.`;
     case "done":
@@ -72,9 +76,10 @@ export function goalAnnouncement(prev: Goal | null, next: Goal | null): string |
   if (next.status === "paused") return `Goal paused: ${next.reason}.`;
   if (next.status === "off") return "Goal stopped.";
   if (prev.status === "active" && next.status === "checking") {
+    const on = next.reviewer_model ? ` on ${next.reviewer_model}` : "";
     return next.verify
-      ? "Checking the work: the verify command, then a reviewer."
-      : "Checking the work: a reviewer.";
+      ? `Checking the work: the verify command, then a reviewer${on}.`
+      : `Checking the work: a reviewer${on}.`;
   }
   if (sameGoal && prev.status === "checking" && next.status === "active") {
     return "Goal not accepted yet. The agent keeps working.";

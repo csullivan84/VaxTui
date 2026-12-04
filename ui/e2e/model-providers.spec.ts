@@ -72,7 +72,7 @@ test("connecting a provider says what it is doing and names the account", async 
   await expect(page.getByTestId("model-provider-form")).toBeHidden();
 
   // The account is a heading, and its actions say which account they act on.
-  await expect(page.getByRole("heading", { name: "Work", level: 3 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Work", level: 3, exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Edit provider, Work" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Remove, Work" })).toBeVisible();
   await page.getByRole("button", { name: "Refresh models, Work" }).click();

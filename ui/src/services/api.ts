@@ -1356,6 +1356,16 @@ class ApiService {
     return response.json();
   }
 
+  // The background_model setting and what automatic picks for `model`.
+  async getBackgroundModel(model?: string): Promise<BackgroundModelInfo> {
+    const query = model ? `?model=${encodeURIComponent(model)}` : "";
+    const response = await fetch(`${this.baseUrl}/background-model${query}`);
+    if (!response.ok) {
+      throw await responseError(response, "Failed to get the background model");
+    }
+    return response.json();
+  }
+
   async getSettings(): Promise<Record<string, string>> {
     const response = await fetch("/settings");
     if (!response.ok) {
@@ -1638,7 +1648,6 @@ export interface CustomModel {
   max_tokens: number;
   published_max_tokens?: number;
   effective_max_tokens?: number;
-  tags: string; // Comma-separated tags (e.g., "slug" for slug generation)
   reasoning_effort: string; // Legacy provider-verbatim default
   reasoning_replay: "auto" | "none" | "reasoning_content";
   resolved_reasoning_replay?: "none" | "reasoning_content";
@@ -1649,6 +1658,13 @@ export interface CustomModel {
   supports_images: boolean; // Resolved boolean that image_support evaluates to
 }
 
+export interface BackgroundModelInfo {
+  model: string; // "" means automatic
+  model_display_name?: string;
+  automatic: string;
+  automatic_display_name: string;
+}
+
 export interface CreateCustomModelRequest {
   display_name: string;
   provider_type: ModelProviderType;
@@ -1656,7 +1672,6 @@ export interface CreateCustomModelRequest {
   api_key: string;
   model_name: string;
   max_tokens: number;
-  tags: string; // Comma-separated tags
   reasoning_effort: string; // Legacy provider-verbatim default
   reasoning_replay: "auto" | "none" | "reasoning_content";
   reasoning_support: "auto" | "yes" | "no";

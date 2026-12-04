@@ -585,6 +585,10 @@ func (s *Server) afterGoalTurn(conversationID string) {
 		s.pauseGoalAfterTurn(ctx, cm, g.Generation, stop)
 		return
 	}
+	reviewer := ""
+	if modelID := s.backgroundModel(ctx); modelID != "" {
+		reviewer = s.modelName(modelID)
+	}
 	opts, changed, err := cm.writeGoal(ctx, func(o *db.ConversationOptions) bool {
 		if o.Goal == nil || o.Goal.Generation != g.Generation || o.Goal.Status != db.GoalActive {
 			return false
@@ -593,6 +597,7 @@ func (s *Server) afterGoalTurn(conversationID string) {
 		o.Goal.Waiting = ""
 		if o.Goal.Evidence != "" {
 			o.Goal.Status = db.GoalChecking
+			o.Goal.ReviewerModel = reviewer
 		}
 		return true
 	})
@@ -759,7 +764,7 @@ func (s *Server) checkGoal(ctx context.Context, cm *ConversationManager, g db.Go
 			if o.Goal == nil || o.Goal.Generation != g.Generation || o.Goal.Status != db.GoalChecking {
 				return false
 			}
-			o.Goal.Evidence, o.Goal.Waiting = "", ""
+			o.Goal.Evidence, o.Goal.Waiting, o.Goal.ReviewerModel = "", "", ""
 			modify(o.Goal)
 			return true
 		})
@@ -777,6 +782,7 @@ func (s *Server) checkGoal(ctx context.Context, cm *ConversationManager, g db.Go
 	cwd, modelID := cm.cwd, cm.modelID
 	reasoning := cm.conversationOptions.ThinkingLevel
 	cm.mu.Unlock()
+	modelID = s.goalReviewerModel(ctx, modelID)
 
 	if g.Verify != "" {
 		out, err := runGoalVerify(ctx, cwd, g.Verify)
@@ -969,6 +975,9 @@ func goalStatusLabel(g *db.Goal) string {
 	case db.GoalActive:
 		return fmt.Sprintf("Active, turn %d of %d.", g.Turns+1, g.Limit)
 	case db.GoalChecking:
+		if g.ReviewerModel != "" {
+			return "Checking the work on " + g.ReviewerModel + "."
+		}
 		return "Checking the work."
 	case db.GoalPaused:
 		return "Paused: " + g.Reason + ". Send /goal resume to continue."
