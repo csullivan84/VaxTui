@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"shelley.exe.dev/db"
+	"shelley.exe.dev/db/generated"
 	"shelley.exe.dev/llm"
 	"shelley.exe.dev/llm/predictable"
 	"shelley.exe.dev/models"
@@ -99,8 +100,22 @@ func TestRenameSuggestionUsesWorkhorseAtLeastReasoning(t *testing.T) {
 	if err != nil || derefString(conv.Slug) != "old-name" {
 		t.Fatalf("suggestion changed the stored name: %v, %v", conv, err)
 	}
-	if got := listMessages(t, database, id); len(got) != len(messages) {
-		t.Fatalf("suggestion added messages: got %d, want %d", len(got), len(messages))
+	// Each suggestion adds only a usage marker the model never sees.
+	expectUsageMarkers(t, listMessages(t, database, id)[len(messages):], "rename_suggestion", 2)
+}
+
+// expectUsageMarkers checks that rows are exactly want usage markers for
+// purpose: no content, excluded from context.
+func expectUsageMarkers(t *testing.T, rows []generated.Message, purpose string, want int) {
+	t.Helper()
+	if len(rows) != want {
+		t.Fatalf("got %d new messages, want %d usage markers", len(rows), want)
+	}
+	for _, m := range rows {
+		if m.Type != string(db.MessageTypeSlug) || !m.ExcludedFromContext || m.LlmData != nil ||
+			m.OtherUsageData == nil || !strings.Contains(*m.OtherUsageData, `"`+purpose+`"`) {
+			t.Fatalf("not a %s usage marker: %+v", purpose, m)
+		}
 	}
 }
 

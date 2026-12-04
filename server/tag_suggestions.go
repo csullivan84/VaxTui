@@ -91,6 +91,7 @@ func (s *Server) handleTagSuggestions(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "Failed to generate tags", err, "conversationID", id)
 		return
 	}
+	s.recordSuggestionUsage(ctx, id, "tag_suggestions", response)
 	var suggested tagSuggestions
 	if err := json.Unmarshal([]byte(llm.FirstText(response)), &suggested); err != nil {
 		http.Error(w, "The model did not generate tags", http.StatusBadGateway)

@@ -149,10 +149,26 @@ func (s *Server) handleRenameSuggestion(w http.ResponseWriter, r *http.Request) 
 		s.internalError(w, "Failed to generate a name", err, "conversationID", id)
 		return
 	}
+	s.recordSuggestionUsage(ctx, id, "rename_suggestion", response)
 	name := slug.Sanitize(llm.FirstText(response))
 	if name == "" || name == payload.CurrentName {
 		http.Error(w, "The model did not suggest a different name", http.StatusBadGateway)
 		return
 	}
 	writeJSON(w, http.StatusOK, RenameRequest{Slug: name})
+}
+
+// recordSuggestionUsage writes a suggestion request's usage as a marker in
+// the conversation, so it counts in the conversation's cost, and tells open
+// clients about it.
+func (s *Server) recordSuggestionUsage(ctx context.Context, id, purpose string, response *llm.Response) {
+	ctx = context.WithoutCancel(ctx)
+	marker, err := s.db.CreateUsageMessage(ctx, id, []llm.PurposedUsage{{Purpose: purpose, Usage: response.UsageWithMeta()}})
+	if err != nil {
+		s.logger.Warn("failed to record suggestion usage", "conversationID", id, "purpose", purpose, "error", err)
+		return
+	}
+	if marker != nil {
+		s.notifySubscribers(ctx, id, *marker)
+	}
 }

@@ -68,9 +68,7 @@ func TestTagSuggestionsReadOnly(t *testing.T) {
 	if before.Tags != after.Tags {
 		t.Fatalf("tags changed: %v -> %v", before.Tags, after.Tags)
 	}
-	if got := listMessages(t, database, id); len(got) != len(messages) {
-		t.Fatalf("messages changed: %d -> %d", len(messages), len(got))
-	}
+	expectUsageMarkers(t, listMessages(t, database, id)[len(messages):], "tag_suggestions", 1)
 }
 
 func TestTagEditsPreserveInterveningChanges(t *testing.T) {
