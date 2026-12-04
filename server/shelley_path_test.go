@@ -12,13 +12,16 @@ import (
 
 // The agent's bash tool runs this build's `shelley`, as the secret marker
 // tells it to, even on a host that has none on PATH.
+// Not parallel: it points shelleyBinDir at a stub's directory.
 func TestAgentBashFindsShelley(t *testing.T) {
-	t.Parallel()
-	stub := filepath.Join(shelleyBinDir(), "shelley")
+	binDir := t.TempDir()
+	stub := filepath.Join(binDir, "shelley")
 	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho stub \"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Remove(stub) })
+	real := shelleyBinDir
+	shelleyBinDir = func() string { return binDir }
+	t.Cleanup(func() { shelleyBinDir = real })
 	s, database, ps := newTestServer(t)
 	dir := t.TempDir()
 	conv, err := database.CreateConversation(t.Context(), nil, true, &dir, nil, db.ConversationOptions{})

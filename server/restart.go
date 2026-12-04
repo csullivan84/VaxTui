@@ -17,7 +17,8 @@ var startupExecutable, startupExecutableErr = os.Executable()
 
 // shelleyBinDir is the running binary's directory, which commands Shelley
 // runs get on PATH (claudetool.ShelleyEnv.BinDir), or "" if it is unknown.
-func shelleyBinDir() string {
+// A variable, so a test can point it elsewhere.
+var shelleyBinDir = func() string {
 	if startupExecutableErr != nil {
 		return ""
 	}
