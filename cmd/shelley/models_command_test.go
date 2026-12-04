@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"os"
 	"os/exec"
@@ -132,6 +133,46 @@ func TestModelsCommandBinary(t *testing.T) {
 		}
 		if strings.Contains(out, apiKey) {
 			t.Fatalf("output leaks the API key:\n%s", out)
+		}
+	})
+
+	// Listing never migrates the database it reads, so a newer binary can
+	// list a live server's models without moving its schema ahead.
+	t.Run("with -db does not migrate", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "older.db")
+		database, err := db.New(db.Config{DSN: dbPath})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := database.Migrate(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// Look like a database from before migration 049.
+		if err := database.Pool().Exec(t.Context(), "DROP TABLE model_providers"); err != nil {
+			t.Fatal(err)
+		}
+		if err := database.Pool().Exec(t.Context(), "DELETE FROM migrations WHERE migration_name = '049-model-providers.sql'"); err != nil {
+			t.Fatal(err)
+		}
+		database.Close()
+
+		run(t, t.TempDir(), "-db", dbPath, "models")
+
+		database, err = db.New(db.Config{DSN: dbPath})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer database.Close()
+		var names []string
+		if err := database.Pool().Rx(t.Context(), func(ctx context.Context, rx *db.Rx) error {
+			var err error
+			names, err = generated.New(rx.Conn()).ListMigrationNames(ctx)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(names, "049-model-providers.sql") {
+			t.Fatal("shelley models applied a migration to the database it lists")
 		}
 	})
 

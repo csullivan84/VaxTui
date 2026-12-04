@@ -765,7 +765,8 @@ func runModels(global GlobalConfig, args []string) {
 		fmt.Fprintf(fs.Output(), "Usage: shelley [global-flags] models\n\n")
 		fmt.Fprintf(fs.Output(), "Prints the built-in models Shelley would expose with the current\n")
 		fmt.Fprintf(fs.Output(), "configuration (--config, env vars), without starting the server.\n")
-		fmt.Fprintf(fs.Output(), "With -db, also lists the custom models stored in that database.\n")
+		fmt.Fprintf(fs.Output(), "With -db, also lists the custom models stored in that database, read-only\n")
+		fmt.Fprintf(fs.Output(), "and without migrating it. Saved provider accounts are not listed.\n")
 	}
 	fs.Parse(args)
 	if fs.NArg() > 0 {
@@ -784,11 +785,17 @@ func runModels(global GlobalConfig, args []string) {
 
 	var custom []generated.Model
 	if global.DBPathSet {
-		database := setupDatabase(global.DBPath, logger)
+		// Read-only and unmigrated: listing must not move a live server's
+		// schema ahead of its binary.
+		database, err := db.New(db.Config{DSN: readOnlyDSN(global.DBPath)})
+		if err != nil {
+			logger.Error("Failed to open the database read-only", "path", global.DBPath, "error", err)
+			os.Exit(1)
+		}
 		defer database.Close()
 		custom, err = database.GetModels(context.Background())
 		if err != nil {
-			logger.Error("Failed to read custom models", "path", global.DBPath, "error", err)
+			logger.Error("Failed to read custom models; the database may be older than this binary", "path", global.DBPath, "error", err)
 			os.Exit(1)
 		}
 	}
@@ -804,6 +811,17 @@ func runModels(global GlobalConfig, args []string) {
 		fmt.Fprintf(tw, "%s\t%s\t%s\n", m.Model, m.Endpoint, m.Source)
 	}
 	tw.Flush()
+}
+
+// readOnlyDSN opens path, a file name or file: URI, read-only.
+func readOnlyDSN(path string) string {
+	if !strings.HasPrefix(path, "file:") {
+		path = "file:" + path
+	}
+	if strings.Contains(path, "?") {
+		return path + "&mode=ro"
+	}
+	return path + "?mode=ro"
 }
 
 // printModels writes the models table and count: built-in models first, then
