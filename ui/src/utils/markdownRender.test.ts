@@ -509,5 +509,21 @@ assert(
   );
 }
 
+{
+  // A hand-written or garbled link with a bad % escape still renders.
+  const render = () => {
+    try {
+      return renderMarkdownToSafeHTML("See [↗](/c/50%-off?message_id=m1)");
+    } catch {
+      return "";
+    }
+  };
+  const link = JSDOM.fragment(render()).querySelector("a");
+  assert(
+    link?.getAttribute("aria-label") === "Open supporting message in 50% off",
+    "a citation arrow with a malformed % escape is named from the raw slug",
+  );
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

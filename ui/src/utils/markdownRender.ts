@@ -120,13 +120,22 @@ function buildMarked(messageId?: string, localhostLinks?: LocalhostLinkOptions):
   return instance;
 }
 
+// A model can write a link by hand; a bad % escape keeps the raw slug.
+function decodeSlug(slug: string): string {
+  try {
+    return decodeURIComponent(slug);
+  } catch {
+    return slug;
+  }
+}
+
 function setLinkTarget(node: Element): void {
   const href = node.getAttribute("href") ?? "";
   if (href.includes("message_id=") && node.textContent?.trim() === "↗") {
     // The arrow says nothing to a screen reader; name the conversation it opens.
     const slug = /^\/c\/([^/?#]+)/.exec(href)?.[1];
     const label = slug
-      ? `Open supporting message in ${decodeURIComponent(slug).replaceAll("-", " ")}`
+      ? `Open supporting message in ${decodeSlug(slug).replaceAll("-", " ")}`
       : "Open supporting message";
     node.classList.add("message-source-link");
     node.setAttribute("aria-label", label);
