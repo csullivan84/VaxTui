@@ -21,8 +21,8 @@ const fixture = await mountVueComponent(
   "src/vue/components/ConversationMachineDialog.vue",
   {
     conversationId: "fixture-remote",
-    sshHost: "lifecore-a",
-    cwd: "/home/alpha/x",
+    sshHost: "build-box",
+    cwd: "/home/dev/project",
     onClose: () => closes++,
   },
   {
@@ -56,13 +56,13 @@ try {
   await flush();
   assert.equal(document.activeElement, radio("ssh"), "focus starts on the checked choice");
   assert.ok(radio("ssh").checked);
-  assert.equal(dirField().value, "/home/alpha/x");
+  assert.equal(dirField().value, "/home/dev/project");
 
   await choose("here");
   assert.equal(dirField().value, "", "the directory here starts empty: the one it had here");
   assert.equal(dirField().placeholder, "the directory it had here");
   await choose("ssh");
-  assert.equal(dirField().value, "/home/alpha/x", "the directory there is kept");
+  assert.equal(dirField().value, "/home/dev/project", "the directory there is kept");
   await choose("here");
 
   container.querySelector("form")!.requestSubmit();

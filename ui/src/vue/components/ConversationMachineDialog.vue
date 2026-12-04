@@ -41,7 +41,7 @@
           v-model="host"
           autocomplete="off"
           spellcheck="false"
-          placeholder="lifecore-a, or user@host"
+          placeholder="an ssh alias, or user@host"
           aria-describedby="conversation-machine-host-help"
           :readonly="moving"
         />

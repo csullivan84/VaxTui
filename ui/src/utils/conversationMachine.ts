@@ -1,4 +1,4 @@
-// Where a conversation works, in words: "lifecore-a in /home/alpha/x", or
+// Where a conversation works, in words: "build-box in /home/dev/project", or
 // "this host in /Users/me/x". Spoken after a move and shown in the move dialog.
 export function machineWhere(sshHost: string | undefined, cwd: string): string {
   return `${sshHost || "this host"} in ${cwd}`;

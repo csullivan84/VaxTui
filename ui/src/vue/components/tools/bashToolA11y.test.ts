@@ -32,13 +32,13 @@ check(
 
 check(
   "toggle label names another machine",
-  terminalToggleLabel(false, "pwd", "lifecore-a"),
-  "Expand terminal output for `pwd` on lifecore-a",
+  terminalToggleLabel(false, "pwd", "build-box"),
+  "Expand terminal output for `pwd` on build-box",
 );
 check(
   "ssh_target of a call on another machine",
-  sshTargetOf({ command: "pwd", ssh_target: "lifecore-a" }),
-  "lifecore-a",
+  sshTargetOf({ command: "pwd", ssh_target: "build-box" }),
+  "build-box",
 );
 check(
   "ssh_target localhost is this host",

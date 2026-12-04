@@ -512,7 +512,7 @@ const actionItems = computed<CommandItem[]>(() => {
         emit("close");
         emit("move-machine");
       },
-      keywords: ["move", "machine", "ssh", "host", "remote", "server", "lifecore"],
+      keywords: ["move", "machine", "ssh", "host", "remote", "server"],
     });
   }
 

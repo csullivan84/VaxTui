@@ -41,16 +41,16 @@ test.describe("Move to another machine", () => {
 
     await page.route("**/api/conversation/*/machine", async (route) => {
       const body = route.request().postDataJSON() as { host: string; dir: string };
-      expect(body).toEqual({ host: "lifecore-a", dir: "/home/alpha/x" });
+      expect(body).toEqual({ host: "build-box", dir: "/home/dev/project" });
       await route.fulfill({
-        json: { conversation: { cwd: "/home/alpha/x" }, ssh_host: "lifecore-a" },
+        json: { conversation: { cwd: "/home/dev/project" }, ssh_host: "build-box" },
       });
     });
-    await dialog.getByRole("textbox", { name: "SSH host" }).fill("lifecore-a");
-    await dialog.getByRole("textbox", { name: "Directory there" }).fill("/home/alpha/x");
+    await dialog.getByRole("textbox", { name: "SSH host" }).fill("build-box");
+    await dialog.getByRole("textbox", { name: "Directory there" }).fill("/home/dev/project");
     await dialog.getByRole("button", { name: "Move", exact: true }).click();
     await expect(dialog).toBeHidden();
-    await expect.poll(spoken).toContain("Now working on lifecore-a in /home/alpha/x.");
+    await expect.poll(spoken).toContain("Now working on build-box in /home/dev/project.");
     await expect(page.locator("#shelley-message-input")).toBeFocused();
   });
 
