@@ -49,7 +49,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import type { LLMContent } from "../../../types";
 import { useToolExpanded } from "../../composables/toolDetail";
 import ToolAccessibleBody from "./ToolAccessibleBody.vue";
@@ -57,6 +57,8 @@ import ToolChevron from "./ToolChevron.vue";
 import RunningToolTime from "./RunningToolTime.vue";
 import ToolStatusIcon from "./ToolStatusIcon.vue";
 import { toolOutcomeSuffix } from "../../utils/toolStatus";
+import { announceToolA11y } from "../../../services/a11yAnnouncer";
+import { compactionAnnouncement } from "./compactionAnnouncement";
 
 const props = defineProps<{
   toolInput?: unknown;
@@ -103,5 +105,16 @@ const collapsedPlainText = computed(() =>
   isComplete.value
     ? `Result${props.hasError ? " (Error)" : ""}:\n${resultText.value || "(no output)"}`
     : "",
+);
+
+// Spoken once when a live call finishes, through the app-level region (no
+// per-card role=status), so a loaded or re-rendered card stays silent.
+watch(
+  () => [props.isRunning, props.toolResult] as const,
+  ([running, result], prev) => {
+    if (!prev?.[0] || running || result === undefined) return;
+    const text = compactionAnnouncement(input.value.action, resultText.value, props.hasError);
+    if (text) void announceToolA11y("compact_in_place", text);
+  },
 );
 </script>
