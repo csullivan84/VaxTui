@@ -3928,7 +3928,9 @@ watch(
   ([id, isLoading]) => {
     const list = messages.value;
     const last = list.at(-1);
-    if (!id || isLoading || (last && last.conversation_id !== id)) {
+    // An empty list is a conversation still on its way in, not its start: a
+    // baseline taken then would speak every old marker as it arrives.
+    if (!id || isLoading || !last || last.conversation_id !== id) {
       if (spokenMarkers?.id !== id) spokenMarkers = null;
       return;
     }

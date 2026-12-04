@@ -218,9 +218,12 @@ test("a +Profile message is offered as a combobox and its turn is spoken", async
       "aria-activedescendant",
       (await option.getAttribute("id"))!,
     );
-    await expect
-      .poll(spoken)
-      .toContainEqual(expect.stringMatching(/^1 profile for this message\./));
+    // The message box's own status region counts the suggestions.
+    await expect(
+      page.locator(".message-input-container [role=status]", {
+        hasText: "1 profile for this message.",
+      }),
+    ).toHaveCount(1);
     await input.press("Enter");
     await expect(input).toHaveValue(`+${name} `);
     await expect(input).toBeFocused();
