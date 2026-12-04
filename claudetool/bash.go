@@ -207,6 +207,10 @@ type BashBackgroundDisplay struct {
 }
 
 func (b *BashTool) run(ctx context.Context, req bashInput) llm.ToolOut {
+	if b.ReadOnly && b.VM != nil {
+		// Its sandbox exists only on this host, and the work is not here.
+		return llm.ErrorfToolOut("this conversation's work is on %s, and a read-only bash runs only on this host, so it cannot check the work there; judge from the evidence and the verify command's result", b.VM.Name())
+	}
 	vm, err := targetVM(b.VM, req.SSHTarget)
 	if err != nil {
 		return llm.ErrorToolOut(err)
@@ -338,12 +342,8 @@ const (
 // context: a backgrounded job must outlive the tool call and Shelley.
 //
 // On a VM, the wrapper runs the command there (see VMJobScript) with the
-// same environment, minus this host's SHELLEY_* variables. A read-only
-// bash runs only on this host, inside its sandbox.
+// same environment, minus this host's SHELLEY_* variables.
 func (b *BashTool) makeBashCommand(vm VM, command, wd string, log *os.File, exitPath string) (*exec.Cmd, error) {
-	if b.ReadOnly && vm != nil {
-		return nil, errors.New("a read-only bash runs only on this host")
-	}
 	commandEnv := []string{
 		"SKETCH=1",     // signal that this has been run by Sketch, sometimes useful for scripts
 		"EDITOR=false", // interactive editors won't work

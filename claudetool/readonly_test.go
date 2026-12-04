@@ -129,3 +129,20 @@ func TestReadOnlyBashKillsLeftoverChildren(t *testing.T) {
 		t.Fatal("the leftover child still holds the FIFO")
 	}
 }
+
+// A goal reviewer of a conversation on an SSH host has no sandbox there,
+// so its bash refuses rather than running unsandboxed there or checking
+// this host's copy of the directory.
+func TestReadOnlyBashRefusesAnSSHHost(t *testing.T) {
+	wd := readOnlyWorkingDir(t)
+	b := &BashTool{WorkingDir: NewMutableWorkingDir(wd), HostDir: NewMutableWorkingDir(wd), VM: localVM{}, ReadOnly: true}
+	for _, input := range []string{`{"command":"touch x"}`, `{"command":"touch x","ssh_target":"box"}`, `{"command":"touch x","ssh_target":"localhost"}`} {
+		out, err := runReadOnly(t, b, input)
+		if err == nil || !strings.Contains(err.Error(), "work is on box") {
+			t.Fatalf("%s = %q, %v; want it refused naming the host", input, out, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(wd, "x")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("x exists after a refused read-only call: %v", err)
+	}
+}
