@@ -20,6 +20,7 @@
          currentConversationId: string | null
          viewedConversation?: Conversation | null
          showActiveTrigger?: number   // increment to switch back to active view
+         messageSentTrigger?: number  // increment after sending in the current chat
        Emits:
          (e: "close"): void                         // onClose
          (e: "toggle-collapse"): void               // onToggleCollapse
@@ -194,6 +195,127 @@
       {{ rowError }}
       <button type="button" class="text-button" @click="dismissRowError">{{ t("dismiss") }}</button>
     </p>
+    <div
+      v-if="groupBy === 'daily'"
+      class="drawer-day-filter"
+      data-testid="conversation-day-filter"
+      role="group"
+      aria-label="Daily, by last-touched date"
+    >
+      <button
+        type="button"
+        class="drawer-day-arrow"
+        aria-label="Previous day"
+        data-testid="day-previous"
+        @click="pageDay(-1)"
+      >
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            d="M15 18l-6-6 6-6"
+          />
+        </svg>
+      </button>
+      <button
+        type="button"
+        ref="dayButtonRef"
+        class="drawer-day-label"
+        title="Choose a day"
+        :aria-label="`Choose day: ${selectedDayLabel}, ${chatCount(displayedConversations.length)}`"
+        aria-haspopup="dialog"
+        :aria-expanded="dayCalendarOpen"
+        @click="dayCalendarRef?.toggle($event)"
+      >
+        <span class="drawer-day-date">{{ selectedDayLabel }}</span>
+        <span class="drawer-day-count">{{ displayedConversations.length }}</span>
+      </button>
+      <button
+        type="button"
+        class="drawer-day-arrow"
+        aria-label="Next day"
+        data-testid="day-next"
+        :disabled="!canPageForward"
+        @click="pageDay(1)"
+      >
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 18l6-6-6-6" />
+        </svg>
+      </button>
+      <button
+        v-if="!selectedDayIsToday"
+        type="button"
+        class="drawer-day-today"
+        @click="chooseDay(shiftLocalDay(new Date(), 0))"
+      >
+        Today
+      </button>
+      <button
+        type="button"
+        class="drawer-day-close"
+        aria-label="Turn off Daily"
+        v-tooltip.top="'Turn off Daily'"
+        @click="handleGroupByChange('none')"
+      >
+        <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            d="M6 18L18 6M6 6l12 12"
+          />
+        </svg>
+      </button>
+    </div>
+    <Popover
+      ref="dayCalendarRef"
+      :pt="{
+        root: {
+          class: 'drawer-day-calendar',
+          role: 'dialog',
+          'aria-label': 'Choose last-touched day',
+        },
+      }"
+      @show="onDayCalendarShow"
+      @hide="onDayCalendarHide"
+    >
+      <DatePicker
+        :model-value="selectedDay"
+        :max-date="shiftLocalDay(new Date(), 0)"
+        inline
+        :pt="{
+          dayCell: ({ context }: DayCellContext) => ({
+            'aria-label': calendarDayLabel(context.date),
+          }),
+        }"
+        @date-select="chooseDay($event)"
+      >
+        <template #date="{ date }">
+          <span
+            class="drawer-calendar-date"
+            :title="`${chatCount(calendarDayCount(date))} last touched`"
+          >
+            <span class="drawer-calendar-day-number" aria-hidden="true">{{ date.day }}</span>
+            <span class="drawer-calendar-activity" aria-hidden="true">
+              <span v-if="calendarDayCount(date) > 0" class="drawer-calendar-count">
+                {{ calendarDayCount(date) }}
+              </span>
+            </span>
+            <span class="sr-only">{{ calendarDayLabel(date) }}</span>
+          </span>
+        </template>
+        <template #footer>
+          <Button
+            class="drawer-calendar-today"
+            label="Today"
+            text
+            size="small"
+            @click="chooseDay(shiftLocalDay(new Date(), 0))"
+          />
+        </template>
+      </DatePicker>
+    </Popover>
 
     <!-- Search/filter shell. Text and committed filter pills share one
          wrapping editor; the filter actions stay directly underneath it. -->
@@ -379,6 +501,13 @@
         </Button>
       </div>
       <div
+        v-else-if="selectedDay && displayedConversations.length === 0"
+        class="text-secondary drawer-empty-state"
+        data-testid="day-filter-empty"
+      >
+        <p>No matching chats for {{ selectedDayLabel }}.</p>
+      </div>
+      <div
         v-else-if="displayedConversations.length === 0"
         class="text-secondary drawer-empty-state"
       >
@@ -501,6 +630,7 @@ import {
 } from "../../utils/conversationSort";
 import { tildifyPath } from "../../utils/tildify";
 import { isImeComposing } from "../../utils/imeComposing";
+import { filterConversationsByDay, shiftLocalDay } from "../../utils/conversationDayFilter";
 import {
   compareParticipantGroupKeys,
   filterConversationsByParticipantQuery,
@@ -521,6 +651,8 @@ import ServerReachability from "./ServerReachability.vue";
 import Button from "primevue/button";
 import ContextMenu from "primevue/contextmenu";
 import type { MenuItem } from "primevue/menuitem";
+import DatePicker from "primevue/datepicker";
+import Popover from "primevue/popover";
 import { DrawerCtxKey, type GroupBy, parseTags } from "./conversationDrawerShared";
 import type { EphemeralTerminal } from "./terminalTypes";
 import {
@@ -562,6 +694,7 @@ const props = defineProps<{
   viewedConversation?: Conversation | null;
   showActiveTrigger?: number;
   markUnread: (id: string) => Promise<void>;
+  messageSentTrigger?: number;
 }>();
 
 const emit = defineEmits<{
@@ -672,6 +805,92 @@ const loadingArchived = ref(false);
 const searchQuery = ref("");
 const searchOpen = ref(false);
 const searchToggleRef = ref<{ $el?: HTMLElement } | null>(null);
+const selectedDay = ref<Date | null>(null);
+const dayCalendarRef = ref<InstanceType<typeof Popover> | null>(null);
+const dayCalendarOpen = ref(false);
+const selectedDayIsToday = computed(
+  () => selectedDay.value?.getTime() === shiftLocalDay(new Date(), 0).getTime(),
+);
+const canPageForward = computed(
+  () => selectedDay.value !== null && selectedDay.value < shiftLocalDay(new Date(), 0),
+);
+const selectedDayLabel = computed(() => {
+  const day = selectedDay.value;
+  if (!day) return "";
+  if (selectedDayIsToday.value) return "Today";
+  if (day.getTime() === shiftLocalDay(new Date(), -1).getTime()) return "Yesterday";
+  return day.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(day.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}),
+  });
+});
+
+function selectDay(day: Date | null) {
+  selectedDay.value = day;
+  dayCalendarRef.value?.hide();
+  filterMenuDismissed.value = true;
+  tagMenuConversationSnapshot.value = null;
+}
+
+function pageDay(offset: -1 | 1) {
+  chooseDay(shiftLocalDay(selectedDay.value ?? new Date(), offset));
+}
+
+function chatCount(n: number): string {
+  return `${n} ${n === 1 ? "chat" : "chats"}`;
+}
+
+// A day the user picked: say which day it is and how many chats it holds,
+// since the day button no longer speaks its own changes.
+async function chooseDay(day: Date) {
+  selectDay(day);
+  await nextTick();
+  // Today and Next day vanish or disable at today; keep focus in the bar.
+  const active = document.activeElement as HTMLButtonElement | null;
+  if (!active || active === document.body || active.disabled) dayButtonRef.value?.focus();
+  const count = displayedConversations.value.length;
+  announceA11y(
+    count === 0
+      ? `No matching chats for ${selectedDayLabel.value}.`
+      : `${selectedDayLabel.value}, ${chatCount(count)}.`,
+  );
+}
+
+const dayButtonRef = ref<HTMLButtonElement | null>(null);
+interface DayCellContext {
+  context: { date: { year: number; month: number; day: number } };
+}
+
+function calendarDayLabel(date: { year: number; month: number; day: number }): string {
+  const day = new Date(date.year, date.month, date.day).toLocaleDateString(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  });
+  return `${day}, ${chatCount(calendarDayCount(date))}`;
+}
+
+// The calendar opens with focus on the chosen day so arrow keys move through
+// the grid at once; closing it returns focus to the day button unless focus
+// already moved somewhere else on purpose.
+async function onDayCalendarShow() {
+  dayCalendarOpen.value = true;
+  await nextTick();
+  document
+    .querySelector<HTMLElement>('.drawer-day-calendar .p-datepicker-calendar span[tabindex="0"]')
+    ?.focus();
+}
+
+function onDayCalendarHide() {
+  dayCalendarOpen.value = false;
+  const active = document.activeElement;
+  if (!active || active === document.body || active.closest(".drawer-day-calendar")) {
+    dayButtonRef.value?.focus();
+  }
+}
+
 const searchTooltip = computed(() => ({
   value: t("searchConversations"),
   disabled: window.matchMedia("(hover: none), (pointer: coarse)").matches,
@@ -696,11 +915,13 @@ const groupBy = ref<GroupBy>(
     return stored === "cwd" ||
       stored === "git_repo" ||
       stored === "tag" ||
-      stored === "participants"
+      stored === "participants" ||
+      stored === "daily"
       ? stored
       : "none";
   })(),
 );
+if (groupBy.value === "daily") selectedDay.value = shiftLocalDay(new Date(), 0);
 const collapsedGroups = ref<Set<string>>(new Set());
 const groupMenuOpen = ref(false);
 const resortKey = ref(0);
@@ -754,8 +975,8 @@ const multipleParticipantsAvailable = computed(
 // nothing to group by.
 const groupByOptions = computed<GroupBy[]>(() =>
   hasMultiParticipantConversation(activeParticipantConversations.value)
-    ? ["none", "cwd", "git_repo", "tag", "participants"]
-    : ["none", "cwd", "git_repo", "tag"],
+    ? ["none", "cwd", "git_repo", "tag", "daily", "participants"]
+    : ["none", "cwd", "git_repo", "tag", "daily"],
 );
 let participantDefaultsSeeded = false;
 watch(
@@ -902,6 +1123,13 @@ watch(
   () => props.showActiveTrigger,
   (trigger) => {
     if (trigger && trigger > 0) showArchived.value = false;
+  },
+);
+
+watch(
+  () => props.messageSentTrigger,
+  () => {
+    if (groupBy.value === "daily") selectDay(shiftLocalDay(new Date(), 0));
   },
 );
 
@@ -1248,6 +1476,7 @@ function handleCopyGitHash(e: MouseEvent, hash: string, convId: string) {
 
 function handleGroupByChange(value: GroupBy) {
   groupBy.value = value;
+  selectDay(value === "daily" ? shiftLocalDay(new Date(), 0) : null);
   localStorage.setItem("shelley-group-by", value);
   collapsedGroups.value = new Set();
   announceA11y(`Conversations grouped by ${groupByLabel(value)}.`);
@@ -1260,6 +1489,7 @@ function resortConversations() {
 function groupByLabel(value: GroupBy): string {
   const labels: Record<GroupBy, string> = {
     none: t("noGrouping"),
+    daily: "Daily",
     cwd: t("directory"),
     git_repo: t("gitRepo"),
     tag: t("tags"),
@@ -1396,7 +1626,7 @@ const stableTopLevelConversations = computed(() => {
 const topLevelConversations = computed(() =>
   filterConversationsByQuery(
     filterConversationsByParticipantQuery(
-      stableTopLevelConversations.value,
+      filterConversationsByDay(stableTopLevelConversations.value, selectedDay.value),
       selectedUsers.value,
       parsedQuery.value.includeUnattributed,
     ),
@@ -1441,7 +1671,7 @@ const stableArchivedConversations = computed(() => {
   archivedOrder = order;
   return filterConversationsByQuery(
     filterConversationsByParticipantQuery(
-      items,
+      filterConversationsByDay(items, selectedDay.value),
       selectedUsers.value,
       parsedQuery.value.includeUnattributed,
     ),
@@ -1453,6 +1683,32 @@ const stableArchivedConversations = computed(() => {
 // is a filter over the normal list, not a search — so the list keeps its
 // grouping and ordering instead of collapsing into flat search results.
 const isSearching = computed(() => searchText.value.trim().length > 0);
+
+const calendarDayCounts = computed(() => {
+  const pool = isSearching.value
+    ? (searchResults.value ?? [])
+    : showArchived.value
+      ? archivedConversations.value
+      : props.conversations.filter((c) => !c.parent_conversation_id);
+  const matches = filterConversationsByQuery(
+    filterConversationsByParticipantQuery(
+      pool,
+      selectedUsers.value,
+      parsedQuery.value.includeUnattributed,
+    ),
+    parsedQuery.value,
+  );
+  const counts = new Map<string, number>();
+  for (const conversation of matches) {
+    const key = new Date(conversation.updated_at).toDateString();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+});
+
+function calendarDayCount(date: { year: number; month: number; day: number }): number {
+  return calendarDayCounts.value.get(new Date(date.year, date.month, date.day).toDateString()) ?? 0;
+}
 
 // Keep the rows behind an open tag picker stable. Removing a selected tag can
 // broaden a tiny result set into hundreds of conversations; mounting those
@@ -1471,7 +1727,7 @@ const displayedConversations = computed<(Conversation | ConversationWithState)[]
   if (isSearching.value)
     return filterConversationsByQuery(
       filterConversationsByParticipantQuery(
-        searchResults.value ?? [],
+        filterConversationsByDay(searchResults.value ?? [], selectedDay.value),
         selectedUsers.value,
         parsedQuery.value.includeUnattributed,
       ),
@@ -1483,7 +1739,10 @@ const displayedConversationIds = computed(
   () => new Set(displayedConversations.value.map((conversation) => conversation.conversation_id)),
 );
 const cacheActiveTopLevelRows = computed(
-  () => !showArchived.value && !isSearching.value && groupBy.value === "none",
+  () =>
+    !showArchived.value &&
+    !isSearching.value &&
+    (groupBy.value === "none" || groupBy.value === "daily"),
 );
 
 // The list the tag dropdown describes: whichever list is on screen,
@@ -1492,7 +1751,7 @@ const cacheActiveTopLevelRows = computed(
 const tagFilterPool = computed<ConversationWithParticipants[]>(() => {
   if (isSearching.value)
     return filterConversationsByParticipantQuery(
-      searchResults.value ?? [],
+      filterConversationsByDay(searchResults.value ?? [], selectedDay.value),
       selectedUsers.value,
       parsedQuery.value.includeUnattributed,
     );
@@ -1500,7 +1759,7 @@ const tagFilterPool = computed<ConversationWithParticipants[]>(() => {
     ? archivedConversations.value
     : props.conversations.filter((c) => !c.parent_conversation_id);
   return filterConversationsByParticipantQuery(
-    pool,
+    filterConversationsByDay(pool, selectedDay.value),
     selectedUsers.value,
     parsedQuery.value.includeUnattributed,
   );
@@ -1511,9 +1770,12 @@ const tagFilterPool = computed<ConversationWithParticipants[]>(() => {
 // it unconditionally). Identifies when that filter, rather than a text/tag
 // miss, caused an empty state, and sizes the user picker's offers.
 const participantFilterPool = computed<ConversationWithParticipants[]>(() => {
-  if (isSearching.value) return searchResults.value ?? [];
-  if (showArchived.value) return archivedConversations.value;
-  return props.conversations.filter((c) => !c.parent_conversation_id && !c.is_draft);
+  const pool = isSearching.value
+    ? (searchResults.value ?? [])
+    : showArchived.value
+      ? archivedConversations.value
+      : props.conversations.filter((c) => !c.parent_conversation_id && !c.is_draft);
+  return filterConversationsByDay(pool, selectedDay.value);
 });
 
 // A dropdown entry. Each carries the whole token it inserts, so the untagged
@@ -1700,7 +1962,13 @@ interface Group {
   conversations: ConversationWithState[];
 }
 const groupedConversations = computed<[string, Group][] | null>(() => {
-  if (groupBy.value === "none" || showArchived.value || isSearching.value) return null;
+  if (
+    groupBy.value === "none" ||
+    groupBy.value === "daily" ||
+    showArchived.value ||
+    isSearching.value
+  )
+    return null;
   resetOrderRefsForResort();
   void resortKey.value;
 

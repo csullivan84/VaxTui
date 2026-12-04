@@ -70,6 +70,7 @@
         :current-conversation-id="currentConversationId"
         :viewed-conversation="viewedConversation"
         :show-active-trigger="showActiveTrigger"
+        :message-sent-trigger="messageSentTrigger"
         @close="drawerOpen = false"
         @toggle-collapse="toggleDrawerCollapsed"
         @select-conversation="selectConversation"
@@ -699,6 +700,7 @@ const onboardingStatus = ref<OnboardingStatus | null>(null);
 const onboardingLoading = ref(true);
 const onboardingError = ref<string | null>(null);
 const showProviderSetup = ref(false);
+const messageSentTrigger = ref(0);
 
 // ---- non-reactive refs ----
 let initialSlugResolved = false;
@@ -828,6 +830,7 @@ const markShownUnread = computed(() => {
 // Writing in a conversation reads it, as opening it does.
 function handleMessageSent(conversationId: string) {
   if (conversationId === readMarks.held) readMarks.release();
+  if (conversationId === currentConversationId.value) messageSentTrigger.value++;
 }
 
 // Ordinary terminals belong to the active workspace. Herd membership
@@ -1278,6 +1281,7 @@ async function handleFirstMessage(
     const listed = conversations.value.find((c) => c.conversation_id === newConversationId);
     messageStore.setAgentWorking(newConversationId, listed?.working ?? true);
     currentConversationId.value = newConversationId;
+    handleMessageSent(newConversationId);
   } catch (err) {
     console.error("Failed to send first message:", err);
     error.value = err instanceof Error ? err.message : "Failed to send message";

@@ -320,3 +320,16 @@ export async function installTranscriptionAvailability(page: Page, available: bo
     });
   }, available);
 }
+
+/** Records what the app hands its screen reader announcer, from page load on.
+ *  Call before the first `page.goto(...)`; the returned function reads the texts. */
+export async function captureAnnouncements(page: Page): Promise<() => Promise<string[]>> {
+  await page.addInitScript(() => {
+    const spoken: string[] = [];
+    (window as Window & { spoken?: string[] }).spoken = spoken;
+    window.addEventListener("shelley:a11y-announce", (event) => {
+      spoken.push((event as CustomEvent<{ text: string }>).detail.text);
+    });
+  });
+  return () => page.evaluate(() => (window as Window & { spoken?: string[] }).spoken ?? []);
+}
