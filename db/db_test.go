@@ -896,3 +896,28 @@ func oldSchemaMessage(t *testing.T, database *DB, conversationID string, sequenc
 		t.Fatal(err)
 	}
 }
+
+// Conversations from before copy-on-write keep their settings.
+func TestDB_Migrate_MarksExistingConversationsEdited(t *testing.T) {
+	db := setupDBMigratedThrough(t, 45)
+	defer db.Close()
+	ctx := t.Context()
+	withProfile := oldSchemaConversation(t, db, "with-profile", ConversationOptions{Profile: "Default", ThinkingLevel: "high"})
+	without := oldSchemaConversation(t, db, "without", ConversationOptions{})
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id     string
+		edited bool
+	}{{withProfile.ConversationID, true}, {without.ConversationID, false}} {
+		conv, err := db.GetConversationByID(ctx, tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opts := ParseConversationOptions(conv.ConversationOptions)
+		if opts.SettingsEdited != tc.edited || (tc.edited && opts.ThinkingLevel != "high") {
+			t.Fatalf("migrated options %s: %+v", conv.ConversationOptions, opts)
+		}
+	}
+}
