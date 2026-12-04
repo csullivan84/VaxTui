@@ -45,6 +45,8 @@ test("a busy button keeps focus and ignores a second press", async ({ page }) =>
 });
 
 test("a text field that submits stays focused and read-only while busy", async ({ page }) => {
+  // No transitions, so a hover colour would show at once.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   const dir = mkdtempSync(path.join(tmpdir(), "busy-focus-"));
   try {
     const create = await hold(page, "**/api/create-directory");
@@ -63,7 +65,13 @@ test("a text field that submits stays focused and read-only while busy", async (
     await expect(name).toHaveJSProperty("readOnly", true);
     await expect(name).toBeFocused();
     await name.press("Enter");
-    await panel.getByRole("button", { name: "Create", exact: true }).click({ force: true });
+    const createButton = panel.getByRole("button", { name: "Create", exact: true });
+    // A busy button keeps its unavailable look under the pointer: no hover colour.
+    const background = () => createButton.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const idle = await background();
+    await createButton.hover();
+    expect(await background()).toBe(idle);
+    await createButton.click({ force: true });
     expect(create.calls()).toBe(1);
     // Escape does not drop create mode while the folder is being made.
     await name.press("Escape");

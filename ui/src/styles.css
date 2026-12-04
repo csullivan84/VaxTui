@@ -374,9 +374,7 @@ body {
 /* [aria-disabled]: v-aria-disabled (vue/utils/ariaDisabled.ts), unavailable
    yet still focusable, so VoiceOver focus is not dropped to the page. */
 .btn:disabled,
-button[aria-disabled="true"],
-input[aria-disabled="true"],
-textarea[aria-disabled="true"] {
+[data-aria-disabled-directive][aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -392,16 +390,18 @@ textarea[aria-disabled="true"] {
   letter-spacing: -0.01em;
 }
 
-.btn-primary:hover:not(:disabled) {
+.btn-primary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--primary-dark);
 }
 
-.btn-primary:disabled {
+.btn-primary:disabled,
+.btn-primary[aria-disabled="true"] {
   background: var(--gray-300);
   cursor: not-allowed;
 }
 
-.dark .btn-primary:disabled {
+.dark .btn-primary:disabled,
+.dark .btn-primary[aria-disabled="true"] {
   background: var(--gray-600);
 }
 
@@ -417,11 +417,12 @@ textarea[aria-disabled="true"] {
   letter-spacing: -0.01em;
 }
 
-.btn-secondary:hover:not(:disabled) {
+.btn-secondary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-tertiary);
 }
 
-.btn-secondary:disabled {
+.btn-secondary:disabled,
+.btn-secondary[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -1962,11 +1963,12 @@ textarea[aria-disabled="true"] {
   font-weight: 500;
 }
 
-.error-retry-button:hover:not(:disabled) {
+.error-retry-button:hover:not(:disabled):not([aria-disabled="true"]) {
   opacity: 0.9;
 }
 
-.error-retry-button:disabled {
+.error-retry-button:disabled,
+.error-retry-button[aria-disabled="true"] {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -4101,7 +4103,9 @@ diffs-container {
 }
 
 .queue-menu-item:disabled,
-.dark .queue-menu-item:disabled {
+.queue-menu-item[aria-disabled="true"],
+.dark .queue-menu-item:disabled,
+.dark .queue-menu-item[aria-disabled="true"] {
   background: none;
   cursor: wait;
   opacity: 0.5;
@@ -5684,7 +5688,8 @@ select:disabled {
   background: var(--primary-dark);
 }
 
-.status-button:disabled {
+.status-button:disabled,
+.status-button[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.6;
 }
@@ -6836,12 +6841,13 @@ svg {
   cursor: pointer;
 }
 
-.advanced-settings-reset:hover:not(:disabled) {
+.advanced-settings-reset:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
-.advanced-settings-reset:disabled {
+.advanced-settings-reset:disabled,
+.advanced-settings-reset[aria-disabled="true"] {
   opacity: 0.4;
   cursor: not-allowed;
 }
@@ -7234,11 +7240,12 @@ svg {
   transition: background-color 0.15s;
 }
 
-.directory-picker-create-btn:hover:not(:disabled) {
+.directory-picker-create-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--primary-hover);
 }
 
-.directory-picker-create-btn:disabled {
+.directory-picker-create-btn:disabled,
+.directory-picker-create-btn[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -7396,7 +7403,7 @@ svg {
   transition: background-color 0.15s ease;
 }
 
-.status-interrupted-button:hover:not(:disabled) {
+.status-interrupted-button:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-secondary);
 }
 
@@ -7511,12 +7518,13 @@ svg {
   font-weight: 500;
 }
 
-.status-stop-button:hover:not(:disabled) {
+.status-stop-button:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--error-text);
   color: white;
 }
 
-.status-stop-button:disabled {
+.status-stop-button:disabled,
+.status-stop-button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -8557,12 +8565,13 @@ svg {
   font-size: var(--font-size-14);
 }
 
-.diff-viewer-nav-btn:disabled {
+.diff-viewer-nav-btn:disabled,
+.diff-viewer-nav-btn[aria-disabled="true"] {
   opacity: 0.4;
   cursor: not-allowed;
 }
 
-.diff-viewer-nav-btn:hover:not(:disabled) {
+.diff-viewer-nav-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-tertiary);
 }
 
@@ -8623,12 +8632,13 @@ svg {
   padding: 0 0.375rem;
 }
 
-.review-record-btn:hover:not(:disabled) {
+.review-record-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-tertiary);
   color: var(--text-primary);
 }
 
-.review-record-btn:disabled {
+.review-record-btn:disabled,
+.review-record-btn[aria-disabled="true"] {
   cursor: default;
   opacity: 0.5;
 }
@@ -10308,12 +10318,13 @@ button.tour-visibility-control:focus-visible,
   height: 24px;
 }
 
-.diff-viewer-mobile-nav-btn:disabled {
+.diff-viewer-mobile-nav-btn:disabled,
+.diff-viewer-mobile-nav-btn[aria-disabled="true"] {
   opacity: 0.4;
   cursor: not-allowed;
 }
 
-.diff-viewer-mobile-nav-btn:active:not(:disabled) {
+.diff-viewer-mobile-nav-btn:active:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-tertiary);
   transform: scale(0.95);
 }
@@ -11471,7 +11482,7 @@ button.tour-visibility-control:focus-visible,
   padding: 0.5rem 1rem;
 }
 
-.version-rebase-action:hover:not(:disabled) {
+.version-rebase-action:hover:not(:disabled):not([aria-disabled="true"]) {
   background: rgba(255, 255, 255, 0.08);
 }
 
@@ -11480,7 +11491,8 @@ button.tour-visibility-control:focus-visible,
   outline: none;
 }
 
-.version-rebase-action:disabled {
+.version-rebase-action:disabled,
+.version-rebase-action[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.6;
 }
@@ -11562,7 +11574,8 @@ button.tour-visibility-control:focus-visible,
   transition: background-color 0.15s;
 }
 
-.version-btn:disabled {
+.version-btn:disabled,
+.version-btn[aria-disabled="true"] {
   opacity: 0.6;
   cursor: not-allowed;
 }
@@ -11573,7 +11586,7 @@ button.tour-visibility-control:focus-visible,
   border: none;
 }
 
-.version-btn-primary:hover:not(:disabled) {
+.version-btn-primary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--primary-dark);
 }
 
@@ -11583,7 +11596,7 @@ button.tour-visibility-control:focus-visible,
   border: 1px solid var(--border-color);
 }
 
-.version-btn-secondary:hover:not(:disabled) {
+.version-btn-secondary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-tertiary);
 }
 
@@ -13389,7 +13402,8 @@ kbd {
   cursor: pointer;
 }
 
-.msg-tour-action:disabled {
+.msg-tour-action:disabled,
+.msg-tour-action[aria-disabled="true"] {
   cursor: default;
   opacity: 0.65;
 }
@@ -13428,11 +13442,12 @@ kbd {
   text-decoration: none;
 }
 
-.commit-tour-action:hover:not(:disabled) {
+.commit-tour-action:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-secondary);
 }
 
-.commit-tour-action:disabled {
+.commit-tour-action:disabled,
+.commit-tour-action[aria-disabled="true"] {
   cursor: default;
   opacity: 0.65;
 }
@@ -13979,11 +13994,12 @@ kbd {
   font-size: var(--font-size-12);
 }
 
-.chat-distill-button:not(:disabled) {
+.chat-distill-button:not(:disabled):not([aria-disabled="true"]) {
   cursor: pointer;
 }
 
-.chat-distill-button:disabled {
+.chat-distill-button:disabled,
+.chat-distill-button[aria-disabled="true"] {
   cursor: not-allowed;
   opacity: 0.7;
 }
@@ -17095,7 +17111,7 @@ kbd {
     background-color 0.15s,
     border-color 0.15s;
 }
-.overflow-quick-control:hover:not(:disabled) {
+.overflow-quick-control:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-hover);
   border-color: var(--border);
 }
@@ -17103,7 +17119,8 @@ kbd {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.overflow-quick-control:disabled {
+.overflow-quick-control:disabled,
+.overflow-quick-control[aria-disabled="true"] {
   color: var(--text-tertiary);
   cursor: not-allowed;
 }
@@ -17509,11 +17526,12 @@ kbd {
   color: var(--text-secondary);
   cursor: pointer;
 }
-.p-select-overlay.model-picker-panel .model-picker-refresh:hover:not(:disabled) {
+.p-select-overlay.model-picker-panel .model-picker-refresh:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg-tertiary);
   color: var(--text-primary);
 }
-.p-select-overlay.model-picker-panel :is(.model-picker-refresh, .model-picker-link):disabled {
+.p-select-overlay.model-picker-panel :is(.model-picker-refresh, .model-picker-link):disabled,
+.p-select-overlay.model-picker-panel .model-picker-refresh[aria-disabled="true"] {
   opacity: 0.6;
   cursor: default;
 }

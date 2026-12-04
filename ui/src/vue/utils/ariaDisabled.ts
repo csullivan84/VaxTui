@@ -36,6 +36,9 @@ function apply(el: HTMLElement, on: boolean) {
 
 export const vAriaDisabled: Directive<HTMLElement, boolean | null | undefined> = {
   mounted(el, { value }) {
+    // Marks the control as the directive's, so the shared dimmed look in
+    // styles.css leaves hand-rolled aria-disabled controls alone.
+    el.setAttribute("data-aria-disabled-directive", "");
     // Capture on the element itself: at the target, capture listeners run
     // before the element's ordinary click listeners (Vue's @click).
     el.addEventListener("click", swallow, true);
