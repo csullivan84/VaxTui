@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import {
   captureAnnouncements,
   createConversationViaAPIWithDetails,
@@ -20,6 +20,33 @@ function countSuggestionRequests(page: Page) {
     if (/\/(rename-suggestion|tag-suggestions)$/.test(request.url())) count++;
   });
   return () => count;
+}
+
+// Answers the next request to url only once release() is called, so a test
+// can look at a button while its request is in flight.
+async function holdNextRequest(
+  page: Page,
+  url: string,
+  answer: Parameters<Route["fulfill"]>[0],
+) {
+  let release!: () => void;
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(
+    url,
+    async (route) => {
+      await held;
+      await route.fulfill(answer);
+    },
+    { times: 1 },
+  );
+  return release;
+}
+
+// A busy button stays enabled, marked aria-disabled, so it keeps focus.
+async function expectBusyButKeepsFocus(button: Locator) {
+  await expect(button).toHaveAttribute("aria-disabled", "true");
+  await expect(button).not.toHaveAttribute("disabled");
+  await expect(button).toBeFocused();
 }
 
 // Runs a command that opens an editor, and checks focus stays in the editor
@@ -58,7 +85,18 @@ test("with suggestions off, the editors offer none and Save persists", async ({
   await expect(dialog.getByRole("button", { name: "Suggest a new name" })).toHaveCount(0);
   const renamed = `renamed-${Date.now().toString(36)}`;
   await name.fill(renamed);
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  // A save the server refuses keeps focus on Save and says why.
+  const refuse = await holdNextRequest(page, `**/api/conversation/${conversationId}/rename`, {
+    status: 500,
+    body: "rename refused",
+  });
+  const saveName = dialog.getByRole("button", { name: "Save", exact: true });
+  await saveName.click();
+  await expectBusyButKeepsFocus(saveName);
+  refuse();
+  await expect(dialog.getByRole("alert")).toContainText("rename refused");
+  await expect(saveName).toBeFocused();
+  await saveName.click();
   await expect(dialog).toBeHidden();
   await expect(page.getByTestId("message-input")).toBeFocused();
   await expect
@@ -72,10 +110,13 @@ test("with suggestions off, the editors offer none and Save persists", async ({
   const tags = await openEditor(page, "/tag", "Edit tags");
   await expect(tags.getByRole("button", { name: "Suggest tags" })).toHaveCount(0);
   const input = tags.getByRole("textbox", { name: "New tag" });
+  await expect(input).toBeFocused();
   await input.fill("#garden");
   await input.press("Enter");
+  // Add by button returns focus to the field for the next tag.
   await input.fill("herbs");
-  await input.press("Enter");
+  await tags.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(input).toBeFocused();
   await expect(tags.getByRole("list", { name: "Tags" }).getByRole("listitem")).toHaveCount(2);
 
   // Removing the first tag moves focus to the next remove button.
@@ -127,6 +168,15 @@ test("with suggestions on, opening asks nothing and a suggestion only changes th
   const suggest = dialog.getByRole("button", { name: "Suggest a new name" });
   await expect(suggest).toBeVisible();
   expect(suggestionRequests()).toBe(0);
+  // A failed suggestion keeps focus on the button and says why.
+  await page.route(
+    `**/api/conversation/${conversationId}/rename-suggestion`,
+    (route) => route.fulfill({ status: 503, body: "no cheap model" }),
+    { times: 1 },
+  );
+  await suggest.click();
+  await expect(dialog.getByRole("alert")).toContainText("no cheap model");
+  await expect(suggest).toBeFocused();
   await suggest.click();
   const name = dialog.getByRole("textbox", { name: "Chat name" });
   await expect(name).toHaveValue(suggested);
@@ -140,11 +190,28 @@ test("with suggestions on, opening asks nothing and a suggestion only changes th
 
   const tags = await openEditor(page, "/tag", "Edit tags");
   await expect(tags.getByRole("button", { name: "Suggest tags" })).toBeVisible();
-  expect(suggestionRequests()).toBe(1);
-  await tags.getByRole("button", { name: "Suggest tags" }).click();
+  expect(suggestionRequests()).toBe(2);
+  // The button reads "Suggesting…" while it works.
+  const suggestTags = tags.getByRole("button", { name: /^Suggest(ing…| tags)$/ });
+  const answer = await holdNextRequest(page, `**/api/conversation/${conversationId}/tag-suggestions`, {
+    json: { tags: ["basil"] },
+  });
+  await suggestTags.click();
+  await expectBusyButKeepsFocus(suggestTags);
+  answer();
   await expect(tags.getByRole("listitem")).toHaveText(/basil\s*suggested/);
   await expect.poll(spoken).toContain("Suggested basil. Save to keep.");
-  await tags.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(suggestTags).toBeFocused();
+  await page.route(
+    `**/api/conversation/${conversationId}/tags`,
+    (route) => route.fulfill({ status: 500, body: "tags refused" }),
+    { times: 1 },
+  );
+  const saveTags = tags.getByRole("button", { name: "Save", exact: true });
+  await saveTags.click();
+  await expect(tags.getByRole("alert")).toContainText("tags refused");
+  await expect(saveTags).toBeFocused();
+  await saveTags.click();
   await expect(tags).toBeHidden();
   await expect(page.getByTestId("message-input")).toBeFocused();
   await expect

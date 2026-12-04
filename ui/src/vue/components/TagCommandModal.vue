@@ -25,7 +25,7 @@
         </li>
       </ul>
       <p v-else class="tag-command-empty">No tags yet.</p>
-      <form class="tag-command-entry" @submit.prevent="add">
+      <form class="tag-command-entry" @submit.prevent="addFromField">
         <input
           ref="inputRef"
           v-model="input"
@@ -44,24 +44,31 @@
       <p v-if="error" class="error-line" role="alert">{{ error }}</p>
     </div>
     <template #footer>
+      <!-- Busy buttons stay enabled and say aria-disabled, so the one just
+           pressed keeps focus; their handlers ignore presses while busy. -->
       <Button
         v-if="suggestionsOn"
         class="tag-command-suggest"
         :label="generating ? 'Suggesting…' : 'Suggest tags'"
         severity="secondary"
         text
-        :loading="generating"
-        :disabled="saving"
+        :icon="generating ? 'pi pi-spin pi-spinner' : undefined"
+        :aria-disabled="generating || saving ? 'true' : undefined"
         @click="suggest"
       />
       <Button :label="t('cancel')" text severity="secondary" :disabled="saving" @click="close" />
-      <Button :label="t('save')" :loading="saving" :disabled="generating" @click="save" />
+      <Button
+        :label="t('save')"
+        :icon="saving ? 'pi pi-spin pi-spinner' : undefined"
+        :aria-disabled="saving || generating ? 'true' : undefined"
+        @click="save"
+      />
     </template>
   </Modal>
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref } from "vue";
+import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Button from "primevue/button";
 import { api } from "../../services/api";
 import { announceA11y } from "../../services/a11yAnnouncer";
@@ -86,6 +93,11 @@ const saving = ref(false);
 const error = ref("");
 let generation: AbortController | undefined;
 
+// The editor opens in the New tag field, ready to type a tag.
+watch(inputRef, (field, before) => {
+  if (!before) field?.focus();
+});
+
 function close() {
   if (!saving.value) emit("close");
 }
@@ -101,6 +113,13 @@ function add() {
   }
   tags.value.push(tag);
   announceA11y(`Added ${tag}.`);
+}
+
+// Add empties the field, which disables the Add button, so focus goes back
+// to the field for the next tag.
+function addFromField() {
+  add();
+  inputRef.value?.focus();
 }
 
 // Removing a tag deletes the focused button, so focus moves to the next

@@ -16664,6 +16664,12 @@ kbd {
   margin-right: auto;
 }
 
+/* A busy editor button stays enabled so it keeps focus; it only looks busy. */
+.p-dialog .p-button[aria-disabled="true"] {
+  opacity: 0.7;
+  cursor: progress;
+}
+
 /* While editing, chips and the inline text input share one flex row, so
    the experience is "the tag list grows another chip" rather than a
    separate popover under the row. */

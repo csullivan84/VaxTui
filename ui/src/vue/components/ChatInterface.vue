@@ -553,6 +553,8 @@
         <p v-if="renameError" class="error-line" role="alert">{{ renameError }}</p>
       </form>
       <template #footer>
+        <!-- Busy buttons stay enabled and say aria-disabled, so the one just
+             pressed keeps focus; their handlers ignore presses while busy. -->
         <Button
           v-if="nameSuggestionsOn"
           type="button"
@@ -560,8 +562,8 @@
           :label="renameDraft?.generating ? 'Suggesting…' : 'Suggest a new name'"
           text
           severity="secondary"
-          :loading="renameDraft?.generating"
-          :disabled="renameSaving"
+          :icon="renameDraft?.generating ? 'pi pi-spin pi-spinner' : undefined"
+          :aria-disabled="renameDraft?.generating || renameSaving ? 'true' : undefined"
           @click="suggestRename"
         />
         <Button
@@ -575,8 +577,9 @@
           type="submit"
           form="slash-rename-form"
           :label="t('save')"
-          :loading="renameSaving"
-          :disabled="renameDraft?.generating || !renameDraft?.name.trim()"
+          :icon="renameSaving ? 'pi pi-spin pi-spinner' : undefined"
+          :aria-disabled="renameSaving || renameDraft?.generating ? 'true' : undefined"
+          :disabled="!renameDraft?.name.trim()"
         />
       </template>
     </Modal>
