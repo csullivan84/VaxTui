@@ -6296,8 +6296,14 @@ async function revealToolCard(toolUseId: string): Promise<HTMLElement | null> {
   };
   const first = card();
   if (!container || !first) return null;
-  markUserScrolledUp();
-  first.scrollIntoView({ block: "center" });
+  // As in jumpToMessage: a card already in full view stays put, and follow
+  // mode with it.
+  const view = container.getBoundingClientRect();
+  const rect = first.getBoundingClientRect();
+  if (rect.top < view.top || rect.bottom > view.bottom) {
+    markUserScrolledUp();
+    first.scrollIntoView({ block: "center" });
+  }
   let el = first;
   for (
     let frame = 0;

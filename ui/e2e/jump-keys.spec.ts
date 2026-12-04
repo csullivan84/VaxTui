@@ -31,6 +31,8 @@ test("Ctrl+M jumps to the last reply, error and tool result", async ({ page, req
   await chord(page, "t");
   await expect(page.locator(".bash-tool-header")).toBeFocused();
   await expect.poll(said).toBe("Last tool result: bash exit 3, failed.");
+  // The card was already in view: nothing scrolled, so follow mode stays on.
+  await expect(page.locator(".scroll-to-bottom-button")).toBeHidden();
 
   await chord(page, "r");
   const reply = page.locator(".message-agent", { hasText: "All good here." }).last();
