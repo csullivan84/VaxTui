@@ -4964,12 +4964,22 @@ function followNewerRow(id: string) {
     return;
   }
   const text = row.draft || "";
-  if (text !== draftText) seedComposer(text);
+  if (text !== draftText) {
+    seedComposer(text);
+    announceComposerFromElsewhere();
+  }
   draftAutosave.observe(text);
   syncedWithServer(id, text, stamp);
 }
 
 const draftAutosave = useDraftAutosave(saveDraft);
+// Text another tab or device saved replaced what the focused composer showed:
+// say so, as it changed under the user.
+function announceComposerFromElsewhere() {
+  if (document.activeElement?.id !== "shelley-message-input") return;
+  announceA11y("Message box updated from another tab or device.");
+}
+
 // Saves the text a composer left behind for id, after its save in flight.
 function saveLeftBehind(id: string, value: string) {
   chainPut(id, value).catch((err) => console.warn("Failed to save composer text", err));
@@ -5713,7 +5723,19 @@ watch(
       lastSeededSession,
       lastSeededValue,
     });
+    // Text another tab or device saved, not this composer's own send.
+    const fromElsewhere =
+      !!prev &&
+      id === prevId &&
+      draft !== prevDraft &&
+      promotedFrom === null &&
+      lastSeededSession === sessionId &&
+      !(sessionId !== null && ownSends.has(sessionId));
+    const shown = composerText;
     if (result !== null) applyReconciled(result, sessionId, cached);
+    if (fromElsewhere && composerText !== shown && composerText === serverDraft) {
+      announceComposerFromElsewhere();
+    }
     // The composer holds the server's text: in sync with this version of it,
     // which saving again would not change. (A save waiting may be of the same
     // text over a newer one this echo predates.)

@@ -2146,7 +2146,7 @@ async function chooseSlashCommand(index: number) {
       await props.onSend(item.command);
       guardComposerClear(origin, composerOrigin, () => emit("draft-cleared"));
     } catch {
-      guardComposerClear(origin, composerOrigin, () => setMessage(item.command));
+      guardComposerClear(origin, composerOrigin, () => restoreUnsent(item.command));
     }
     return;
   }
@@ -2224,7 +2224,7 @@ async function handleSubmit(e: Event) {
         await props.onQueue(messageToQueue, undefined, keep);
         announceCaptured(captured);
       } catch {
-        guardComposerClear(origin, composerOrigin, () => setMessage(messageToQueue));
+        guardComposerClear(origin, composerOrigin, () => restoreUnsent(messageToQueue));
       }
       return;
     }
@@ -2258,6 +2258,13 @@ async function handleSubmit(e: Event) {
   }
 }
 
+// A send that emptied the composer failed, and its text is back: say so, as
+// nothing else shows a screen reader user where it went.
+function restoreUnsent(text: string) {
+  setMessage(text);
+  announceA11y("Not sent. Your message is back in the message box.");
+}
+
 async function handleQueueMessage() {
   if (interceptSkillSubmission()) return;
   if (!canSubmit.value) return;
@@ -2289,7 +2296,7 @@ async function handleQueueMessage() {
     } catch {
       guardComposerClear(origin, composerOrigin, () => {
         selectedSkills.value = skillsToQueue;
-        setMessage(messageToQueue);
+        restoreUnsent(messageToQueue);
       });
     }
   }
@@ -2333,7 +2340,7 @@ async function handleCompactAndSend() {
     } catch {
       guardComposerClear(origin, composerOrigin, () => {
         selectedSkills.value = skillsToQueue;
-        setMessage(messageToQueue);
+        restoreUnsent(messageToQueue);
       });
     }
   }
@@ -2369,7 +2376,7 @@ async function handleSendNow() {
     } catch {
       guardComposerClear(origin, composerOrigin, () => {
         selectedSkills.value = skillsToSend;
-        setMessage(messageToSend);
+        restoreUnsent(messageToSend);
       });
     } finally {
       if (submission === submissionGeneration) submitting.value = false;
