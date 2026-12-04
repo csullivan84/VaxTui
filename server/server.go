@@ -2003,12 +2003,15 @@ func (s *Server) takeOwedTurnEnd(ctx context.Context, conversationID string) *no
 		// Don't announce a finish that may not be one.
 		s.logger.Error("Failed to check for pending work", "conversationID", conversationID, "error", err)
 	}
-	if busy || err != nil || !s.dropOwedTurnEnd(conversationID, owed) {
+	if busy || err != nil {
 		return nil
 	}
 	// Read again: a goal paused after the read above is what made it idle.
 	if conv, err = s.db.GetConversationByID(ctx, conversationID); err != nil {
 		s.logger.Error("Failed to load conversation for end-of-turn notification", "conversationID", conversationID, "error", err)
+		return nil
+	}
+	if !s.dropOwedTurnEnd(conversationID, owed) {
 		return nil
 	}
 	// A goal paused for the user since the turn ended leaves them something
