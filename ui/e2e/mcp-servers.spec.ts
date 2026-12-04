@@ -227,7 +227,10 @@ test("a server that cannot be reached is spoken once and shown in the Status col
     ).ok(),
   ).toBeTruthy();
   try {
-    const panel = await openPanel(page);
+    await page.goto("/new");
+    await page.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("button", { name: "MCP Servers", exact: true }).click();
+    const panel = page.getByRole("dialog", { name: "MCP Servers", exact: true });
     const row = panel.getByRole("row").filter({ has: page.getByText(name, { exact: true }) });
     await expect(row.getByTestId("mcp-status")).toHaveText("Not connected yet");
 
@@ -265,8 +268,8 @@ test("the sign-in callback's result is spoken once, not also by a live region", 
   await page.route("**/api/mcp/servers", (route) => route.fulfill({ json: [servers[3]] }));
   await page.goto("/?mcp_login=logged-in");
   const panel = page.getByRole("dialog", { name: "MCP Servers", exact: true });
-  const notice = panel.getByText("Signed in to logged-in.", { exact: true });
-  await expect(notice).toBeVisible();
+  const notice = panel.locator(".models-notice");
+  await expect(notice).toContainText("Signed in to logged-in.");
   await expect(notice).not.toHaveAttribute("role", /status|alert/);
   await expect
     .poll(() =>
