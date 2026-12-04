@@ -136,6 +136,9 @@ type StreamResponse struct {
 	// ResourceStatus is global, including an immediate snapshot of each kind on reconnect.
 	ResourceStatus *resource.Status  `json:"resource_status,omitempty"`
 	HookHealth     *HookHealthStatus `json:"hook_health,omitempty"`
+	// DailySpend is today's estimated model spend against the daily limit,
+	// sent while a limit is set and when the limit changes.
+	DailySpend *models.SpendStatus `json:"daily_spend,omitempty"`
 	// ToolProgress is set when a running tool reports partial output.
 	ToolProgress *llm.ToolProgress `json:"tool_progress,omitempty"`
 	// StreamDelta is set when the LLM streams partial text content.
@@ -616,6 +619,7 @@ func NewServer(database *db.DB, llmManager LLMProvider, toolSetConfig claudetool
 	s.toolSetConfig.BackgroundJobs = backgroundJobs{server: s}
 	s.toolSetConfig.MaxSubagentDepth = 1 // Only top-level conversations can spawn subagents
 	s.toolSetConfig.Secrets = s.secrets
+	s.watchDailySpend()
 
 	return s
 }
@@ -776,6 +780,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	api.HandleFunc("PUT /api/favicon-emoji", s.handleSetFaviconEmoji)
 	mux.HandleFunc("GET /settings", s.handleGetSettings)
 	api.HandleFunc("GET /api/background-model", s.handleGetBackgroundModel)
+	api.HandleFunc("GET /api/daily-spend", s.handleGetDailySpend)
 	mux.HandleFunc("POST /settings", s.handleSetSetting)
 	mux.HandleFunc("GET /feature-flags", s.handleGetFeatureFlags)
 	mux.HandleFunc("POST /feature-flags", s.handleSetFeatureFlag)

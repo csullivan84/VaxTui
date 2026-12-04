@@ -82,6 +82,13 @@ export interface HookHealthStatus {
   conversation_id?: string;
 }
 
+export interface DailySpendStatus {
+  day: string;
+  spent_usd: number;
+  limit_usd: number;
+  level: string;
+}
+
 export interface ApiMessageForTS {
   message_id: string;
   conversation_id: string;
@@ -142,6 +149,7 @@ export interface StreamResponseForTS {
   notification_event?: NotificationEventForTS | null;
   resource_status?: ResourceStatus | null;
   hook_health?: HookHealthStatus | null;
+  daily_spend?: DailySpendStatus | null;
   max_sequence_id?: number;
 }
 

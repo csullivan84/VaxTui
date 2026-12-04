@@ -115,6 +115,7 @@
             :on-resource-status="applyResourceStatus"
             :hook-health="hookHealth"
             :on-hook-health="applyHookHealth"
+            :daily-spend="dailySpend"
             :reconnect-nonce="reconnectNonce"
             :on-open-drawer="() => (drawerOpen = true)"
             :on-new-conversation="startNewConversation"
@@ -419,6 +420,8 @@ import {
   unreachableSince,
 } from "../services/serverReachability";
 import { announceA11y } from "../services/a11yAnnouncer";
+import { spendAnnouncement } from "../utils/dailySpend";
+import type { DailySpendStatus } from "../generated-types";
 import { ReadMarks } from "../utils/readMarks";
 import { btwStore } from "../services/btwStore";
 import { messageStore } from "../services/messageStore";
@@ -705,6 +708,17 @@ function applyHookHealth(status: HookHealthStatus) {
   if (hookHealth.value && status.revision < hookHealth.value.revision) return;
   hookHealth.value = status;
 }
+// Today's estimated model spend against the daily limit. The warning and
+// the limit are each spoken once a day, in any tab (see dailySpend.ts).
+const SPEND_SPOKEN_KEY = "shelley_spend_spoken";
+const dailySpend = ref<DailySpendStatus | null>(null);
+watch(dailySpend, (status) => {
+  if (!status) return;
+  const said = spendAnnouncement(status, localStorage.getItem(SPEND_SPOKEN_KEY));
+  if (!said) return;
+  localStorage.setItem(SPEND_SPOKEN_KEY, said.spoken);
+  announceA11y(said.text, said.politeness);
+});
 const reconnectNonce = ref(0);
 const showActiveTrigger = ref(0);
 const workspaces = ref<Workspace[]>([]);
@@ -1714,6 +1728,7 @@ onMounted(() => {
     onResourceStatus: applyResourceStatus,
     onHookHealthSnapshot: (status) => (hookHealth.value = status),
     onHookHealth: applyHookHealth,
+    onDailySpend: (status) => (dailySpend.value = status),
     onStaleBuild: () => (uiUpdated.value = true),
     onReconnect: () => {
       readMarks.reconnected();

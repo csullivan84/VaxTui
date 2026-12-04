@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sort"
 
+	"shelley.exe.dev/llm"
 	"shelley.exe.dev/models/modelsdev"
 )
 
@@ -119,10 +120,10 @@ func (s *Server) handleSubagentUsage(w http.ResponseWriter, r *http.Request, con
 		row.ReportedUsd += costUsd
 
 		if found {
-			estimatedUsd := float64(in)*rates.Input/1e6 +
-				float64(cacheWrite)*rates.CacheWrite/1e6 +
-				float64(cacheRead)*rates.CacheRead/1e6 +
-				float64(out)*rates.Output/1e6
+			estimatedUsd := cost.Price(llm.Usage{
+				InputTokens: uint64(in), CacheCreationInputTokens: uint64(cacheWrite),
+				CacheReadInputTokens: uint64(cacheRead), OutputTokens: uint64(out),
+			})
 			row.EstimatedUsd += estimatedUsd
 			resp.EstimatedUsd += estimatedUsd
 		} else {

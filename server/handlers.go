@@ -2531,6 +2531,11 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 				return
 			}
 		}
+		if spend, ok := s.dailySpend(); ok && spend.LimitUSD > 0 {
+			if !writeStreamData(StreamResponse{DailySpend: &spend}) {
+				return
+			}
+		}
 		hookHealthSnapshot = &hookHealth
 	}
 
@@ -4001,6 +4006,7 @@ func (s *Server) handleSetSetting(w http.ResponseWriter, r *http.Request) {
 		exeNotifySettingKey:              true,
 		onboardingSettingKey:             true,
 		models.BackgroundModelSettingKey: true,
+		models.DailySpendLimitSettingKey: true,
 	}
 	if !allowedKeys[req.Key] {
 		http.Error(w, fmt.Sprintf("Invalid setting key: %s", req.Key), http.StatusBadRequest)
@@ -4009,6 +4015,12 @@ func (s *Server) handleSetSetting(w http.ResponseWriter, r *http.Request) {
 	if req.Key == models.BackgroundModelSettingKey && req.Value != "" && !s.llmManager.HasModel(req.Value) {
 		http.Error(w, fmt.Sprintf("Background model %q is not available", req.Value), http.StatusBadRequest)
 		return
+	}
+	if req.Key == models.DailySpendLimitSettingKey {
+		if _, err := models.ParseSpendLimit(req.Value); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 
 	if err := s.db.SetSetting(r.Context(), req.Key, req.Value); err != nil {
@@ -4019,6 +4031,9 @@ func (s *Server) handleSetSetting(w http.ResponseWriter, r *http.Request) {
 
 	// The exe_notify setting is read on each end-of-turn (see
 	// withExeNotifyHook), so no dispatcher reload is needed here.
+	if req.Key == models.DailySpendLimitSettingKey {
+		s.publishDailySpend()
+	}
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }

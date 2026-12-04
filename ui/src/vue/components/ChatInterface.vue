@@ -386,6 +386,12 @@
       :status="status"
       @dismiss="dismissResourceNotice"
     />
+    <SpendNotice
+      v-if="visibleSpendNotice"
+      :status="visibleSpendNotice"
+      @dismiss="dismissSpendNotice"
+      @manage="props.onOpenModelsModal?.()"
+    />
     <HookHealthNotice
       v-if="hookHealth?.active && !hookHealth.dismissed"
       :status="hookHealth"
@@ -840,6 +846,8 @@ import MarkdownContent from "./MarkdownContent.vue";
 import InlineText from "./InlineText.vue";
 import ThinkingContent from "./tools/ThinkingContent.vue";
 import ResourceNotice from "./ResourceNotice.vue";
+import SpendNotice from "./SpendNotice.vue";
+import type { DailySpendStatus } from "../../generated-types";
 import { resourceNoticeTitle } from "./resourceNoticeCopy";
 import { announceNotice } from "../../services/noticeAnnouncer";
 import SkillSourceNotice from "./SkillSourceNotice.vue";
@@ -858,6 +866,7 @@ const props = withDefaults(
     onResourceStatus?: (status: ResourceStatus) => void;
     hookHealth?: HookHealthStatus | null;
     onHookHealth?: (status: HookHealthStatus) => void;
+    dailySpend?: DailySpendStatus | null;
     onOpenDrawer: () => void;
     onNewConversation: () => void;
     onSelectConversation?: (conversation: Conversation) => void;
@@ -1160,6 +1169,22 @@ const loadingProgress = ref<{
 } | null>(null);
 const sending = ref(false);
 const error = ref<string | null>(null);
+
+// The spend notice shows from the warning on, until dismissed for that level
+// and day.
+const SPEND_DISMISSED_KEY = "shelley_spend_notice_dismissed";
+const spendDismissed = ref(localStorage.getItem(SPEND_DISMISSED_KEY));
+const visibleSpendNotice = computed(() => {
+  const s = props.dailySpend;
+  return s?.level && spendDismissed.value !== `${s.day}:${s.level}` ? s : null;
+});
+function dismissSpendNotice() {
+  const s = props.dailySpend;
+  if (!s) return;
+  spendDismissed.value = `${s.day}:${s.level}`;
+  localStorage.setItem(SPEND_DISMISSED_KEY, spendDismissed.value);
+  focusMessageInputIfUnfocused();
+}
 
 const visibleResourceNotices = computed(() =>
   (props.resourceStatuses ?? []).filter((status) => status.active && !status.dismissed),

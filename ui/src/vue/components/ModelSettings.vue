@@ -1,7 +1,8 @@
 <!-- Server-wide model settings shown at the top of Manage Models: the
      background model (background_model), used for titles, tool installs, Ask
-     Shelley and goal checks. Its empty choice names what automatic picks for
-     the model last chosen in the composer. -->
+     Shelley and goal checks, whose empty choice names what automatic picks for
+     the model last chosen in the composer; and the daily spend limit
+     (daily_spend_limit_usd), with today's estimated spend. -->
 <template>
   <section class="model-settings" aria-labelledby="model-settings-heading">
     <h3 id="model-settings-heading" class="model-settings-heading">Background work</h3>
@@ -26,6 +27,32 @@
     </p>
     <p v-if="error" class="model-settings-error" role="alert">{{ error }}</p>
   </section>
+  <section class="model-settings" aria-labelledby="daily-spend-heading">
+    <h3 id="daily-spend-heading" class="model-settings-heading">Daily spend</h3>
+    <form class="model-settings-field" @submit.prevent="saveLimit">
+      <label for="daily-spend-limit">Daily spend limit in US dollars</label>
+      <input
+        id="daily-spend-limit"
+        v-model="limitInput"
+        type="text"
+        inputmode="decimal"
+        placeholder="No limit"
+        autocomplete="off"
+        aria-describedby="daily-spend-summary daily-spend-help"
+        :disabled="savingLimit"
+      />
+      <button type="submit" class="model-settings-save" :disabled="savingLimit">Save limit</button>
+    </form>
+    <p id="daily-spend-summary" class="model-settings-help" data-testid="daily-spend-summary">
+      {{ spend ? spendSummary(spend) : "" }}
+    </p>
+    <p id="daily-spend-help" class="model-settings-help">
+      Empty means no limit. At the limit every new model request is refused until the limit is
+      raised or the server's day ends. Spend is the provider's reported cost, else an estimate from
+      models.dev prices; the provider's bill may differ.
+    </p>
+    <p v-if="limitError" class="model-settings-error" role="alert">{{ limitError }}</p>
+  </section>
 </template>
 
 <script setup lang="ts">
@@ -35,6 +62,8 @@ import { announceA11y } from "../../services/a11yAnnouncer";
 import { prettyModelLabels } from "../../utils/modelNames";
 import { automaticBackgroundLabel, backgroundModelAnnouncement } from "../../utils/backgroundModel";
 import { storedSelectedModel } from "./selectedModel";
+import { dailySpendLimitAnnouncement, spendSummary } from "../../utils/dailySpend";
+import type { DailySpendStatus } from "../../generated-types";
 
 const models = ref<AvailableModel[]>([]);
 const chosen = ref("");
@@ -90,7 +119,44 @@ async function choose(id: string) {
   }
 }
 
-onMounted(load);
+const spend = ref<DailySpendStatus | null>(null);
+const limitInput = ref("");
+const savingLimit = ref(false);
+const limitError = ref<string | null>(null);
+
+function showSpend(status: DailySpendStatus) {
+  spend.value = status;
+  limitInput.value = status.limit_usd ? String(status.limit_usd) : "";
+}
+
+async function loadSpend() {
+  try {
+    showSpend(await api.getDailySpend());
+  } catch (err) {
+    limitError.value = err instanceof Error ? err.message : String(err);
+  }
+}
+
+async function saveLimit() {
+  savingLimit.value = true;
+  limitError.value = null;
+  try {
+    await api.setSetting("daily_spend_limit_usd", limitInput.value.trim().replace(/^\$/, ""));
+    const status = await api.getDailySpend();
+    showSpend(status);
+    announceA11y(dailySpendLimitAnnouncement(status), "polite");
+  } catch (err) {
+    limitError.value = err instanceof Error ? err.message : String(err);
+    announceA11y(`Daily spend limit not saved: ${limitError.value}`, "assertive");
+  } finally {
+    savingLimit.value = false;
+  }
+}
+
+onMounted(() => {
+  void load();
+  void loadSpend();
+});
 </script>
 
 <style scoped>

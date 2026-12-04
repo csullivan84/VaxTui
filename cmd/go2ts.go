@@ -16,6 +16,7 @@ import (
 	"shelley.exe.dev/db"
 	"shelley.exe.dev/db/generated"
 	"shelley.exe.dev/llm"
+	"shelley.exe.dev/models"
 	"shelley.exe.dev/server/notifications"
 	"shelley.exe.dev/server/resource"
 )
@@ -75,6 +76,7 @@ func TS() *go2ts.Go2TS {
 	generator.AddUnionWithName(resource.Kinds, "ResourceKind")
 	generator.AddWithName(resource.Status{}, "ResourceStatus")
 	generator.AddWithName(hookHealthStatusForTS{}, "HookHealthStatus")
+	generator.AddWithName(models.SpendStatus{}, "DailySpendStatus")
 
 	generator.AddMultiple(
 		apiMessageForTS{},
@@ -169,6 +171,7 @@ type streamResponseForTS struct {
 	NotificationEvent  *notificationEventForTS               `json:"notification_event,omitempty"`
 	ResourceStatus     *resource.Status                      `json:"resource_status,omitempty"`
 	HookHealth         *hookHealthStatusForTS                `json:"hook_health,omitempty"`
+	DailySpend         *models.SpendStatus                   `json:"daily_spend,omitempty"`
 	MaxSequenceID      int64                                 `json:"max_sequence_id,omitempty"`
 }
 

@@ -482,6 +482,7 @@ type Manager struct {
 	db                  *db.DB
 	httpc               *http.Client
 	providersEnabled    bool
+	spend               *spendTracker // nil without a database
 }
 
 // GetWorkhorseService prefers a same-source workhorse, then configured built-in
@@ -524,13 +525,22 @@ type loggingService struct {
 	sourceID    string
 	displayName string
 	baseURL     string
+	spend       *spendTracker
 }
 
 func (l *loggingService) Do(ctx context.Context, request *llm.Request) (*llm.Response, error) {
+	if l.spend != nil {
+		if err := l.spend.check(ctx); err != nil {
+			return nil, err
+		}
+	}
 	start := time.Now()
 	ctx = llmhttp.WithModelID(ctx, l.modelID)
 	ctx = llmhttp.WithProvider(ctx, string(l.provider))
 	response, err := l.service.Do(ctx, request)
+	if err == nil && l.spend != nil {
+		l.spend.add(ctx, response.UsageWithMeta(), l.modelID)
+	}
 	durationSeconds := time.Since(start).Seconds()
 
 	if err != nil {
@@ -590,6 +600,11 @@ func customModelErrorPrefix(displayName, modelID, baseURL string) string {
 func (l *loggingService) CacheTTL() time.Duration { return llm.CacheTTL(l.service) }
 
 func (l *loggingService) WarmCache(ctx context.Context, request *llm.Request) (llm.Usage, error) {
+	if l.spend != nil {
+		if err := l.spend.check(ctx); err != nil {
+			return llm.Usage{}, err
+		}
+	}
 	ctx = llmhttp.WithModelID(ctx, l.modelID)
 	ctx = llmhttp.WithProvider(ctx, string(l.provider))
 	usage, err := llm.WarmCache(ctx, l.service, request)
@@ -598,6 +613,9 @@ func (l *loggingService) WarmCache(ctx context.Context, request *llm.Request) (l
 	}
 	if usage.Model == "" {
 		usage.Model = l.modelID
+	}
+	if l.spend != nil {
+		l.spend.add(ctx, usage, l.modelID)
 	}
 	l.logger.Info("LLM prompt cache warmed", "model", l.modelID, "input_tokens", usage.InputTokens,
 		"cache_read_input_tokens", usage.CacheReadInputTokens,
@@ -651,6 +669,9 @@ func NewManager(cfg *Config) (*Manager, error) {
 		logger:              logger,
 		db:                  cfg.DB,
 		httpc:               httpc,
+	}
+	if cfg.DB != nil {
+		m.spend = &spendTracker{db: cfg.DB, logger: logger, now: time.Now}
 	}
 
 	m.registerBuiltModelsLocked(cfg.Models)
@@ -805,6 +826,7 @@ func (m *Manager) loggedService(entry serviceEntry) llm.Service {
 		sourceID:    entry.sourceID,
 		displayName: entry.displayName,
 		baseURL:     entry.baseURL,
+		spend:       m.spend,
 	}
 }
 

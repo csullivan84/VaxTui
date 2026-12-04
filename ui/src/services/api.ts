@@ -1,3 +1,4 @@
+import type { DailySpendStatus } from "../generated-types";
 import {
   Conversation,
   ConversationRead,
@@ -1352,6 +1353,15 @@ class ApiService {
     });
     if (!response.ok) {
       throw await responseError(response, "Failed to exit");
+    }
+    return response.json();
+  }
+
+  // Today's estimated model spend against the daily limit.
+  async getDailySpend(): Promise<DailySpendStatus> {
+    const response = await fetch(`${this.baseUrl}/daily-spend`);
+    if (!response.ok) {
+      throw await responseError(response, "Failed to get the daily spend");
     }
     return response.json();
   }
