@@ -98,7 +98,11 @@ test("the visual diff reads with screen-reader mode, and its change keys speak",
     await expect(overlay.getByRole("textbox", { name: "After, a.go" })).toBeAttached();
     await expect.poll(() => monacoAccessibility(page, "diff")).toEqual([2]);
 
-    // The first change is shown on open; "." goes to the next and says so.
+    // The first change is shown on open; "." says it, then goes to the next.
+    await page.keyboard.press(".");
+    await expect
+      .poll(async () => (await spoken()).at(-1))
+      .toBe("Change 1 of 2, line 2 changed, a.go.");
     await page.keyboard.press(".");
     await expect
       .poll(async () => (await spoken()).at(-1))

@@ -1057,6 +1057,8 @@ const layout = ref<"header" | "sidebar">(
 
 function toggleReadingMode() {
   readingMode.value = readingMode.value === "text" ? "visual" : "text";
+  // The two views number different change lists; the keys start over.
+  currentChangeIndex.value = -1;
   announceA11y(`${readingMode.value === "text" ? "Linear text" : "Visual"} diff view.`);
 }
 
@@ -1833,7 +1835,6 @@ function applyFileDiffToEditor() {
       const editor = diffEditor.getModifiedEditor();
       editor.revealLineInCenter(targetLine);
       editor.setPosition({ lineNumber: targetLine, column: 1 });
-      currentChangeIndex.value = 0;
     }
   };
   scrollToFirstChange();
@@ -2094,8 +2095,15 @@ function revealVisualChange(changes: Monaco.editor.ILineChange[], index: number)
   );
 }
 
+// Not on a change yet (a file just opened, or the view switched), "." starts
+// at its first change and "," at its last. A binary or too-large file has no
+// changes to show, so both keys pass over it.
 function goToNextChange() {
-  if (editorBlocked.value || !fileDiff.value) return;
+  if (loading.value || !fileDiff.value) return;
+  if (editorBlocked.value) {
+    changeWrapToNextFile();
+    return;
+  }
   if (usingTextDiff()) {
     const next = currentChangeIndex.value + 1;
     if (next < textChangeRuns.value.length) focusTextChange(next);
@@ -2117,10 +2125,12 @@ function goToNextChange() {
 }
 
 function goToPreviousChange() {
-  if (editorBlocked.value || !fileDiff.value) return;
+  if (loading.value || !fileDiff.value) return;
+  if (editorBlocked.value) {
+    changeWrapToPreviousFile();
+    return;
+  }
   if (usingTextDiff()) {
-    // Not on a change yet (a file just opened, say by wrapping back to it):
-    // start from its last change.
     const from =
       currentChangeIndex.value < 0 ? textChangeRuns.value.length : currentChangeIndex.value;
     const prev = from - 1;
@@ -2134,7 +2144,7 @@ function goToPreviousChange() {
     changeWrapToPreviousFile();
     return;
   }
-  const prevIdx = currentChangeIndex.value - 1;
+  const prevIdx = (currentChangeIndex.value < 0 ? changes.length : currentChangeIndex.value) - 1;
   if (prevIdx < 0) {
     changeWrapToPreviousFile();
     return;
