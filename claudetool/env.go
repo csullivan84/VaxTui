@@ -82,10 +82,11 @@ func (e ShelleyEnv) Environ(cwd string) []string {
 		add("SHELLEY_URL", fmt.Sprintf("http://localhost:%d", e.Port))
 	}
 	add("SHELLEY_SOCKET", e.Socket)
-	if e.BinDir != "" {
-		// Later entries win in os/exec, and login shells keep what PATH
-		// holds when they add their own directories.
-		out = append(out, "PATH="+e.BinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// Later entries win in os/exec, and login shells keep what PATH holds
+	// when they add their own directories. Without a PATH of the server's,
+	// the shell's default stays: an empty entry would be the current directory.
+	if path := os.Getenv("PATH"); e.BinDir != "" && path != "" {
+		out = append(out, "PATH="+e.BinDir+string(os.PathListSeparator)+path)
 	}
 	return out
 }

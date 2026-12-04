@@ -91,3 +91,17 @@ func TestBashFindsRunningShelley(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+// BinDir goes ahead of the server's PATH; with no PATH of the server's, the
+// shell keeps its default search path, never one that holds the current
+// directory as an empty entry.
+func TestShelleyEnvPathOnlyWithServerPath(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin")
+	if got := (ShelleyEnv{BinDir: "/opt/shelley"}).Environ(""); !slices.Equal(got, []string{"PATH=/opt/shelley:/usr/bin"}) {
+		t.Fatalf("with PATH: %v", got)
+	}
+	t.Setenv("PATH", "")
+	if got := (ShelleyEnv{BinDir: "/opt/shelley"}).Environ(""); len(got) != 0 {
+		t.Fatalf("with an empty PATH: %v", got)
+	}
+}
