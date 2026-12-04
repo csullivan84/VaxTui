@@ -29,7 +29,7 @@
         @click="onChangeConversationCwd?.()"
       >
         <span class="status-readout-cwd-path status-readout-affordance">{{
-          tildifyPath(cwd)
+          sshHost ? `${sshHost}:${cwd}` : tildifyPath(cwd)
         }}</span>
       </button>
       <span class="status-readout-sep hide-on-mobile" aria-hidden="true">·</span>
@@ -104,6 +104,8 @@ import ModelPicker from "./ModelPicker.vue";
 
 const props = defineProps<{
   cwd?: string;
+  // The SSH host the conversation works on, where cwd is; empty for this host.
+  sshHost?: string;
   conversationId?: string | null;
   contextWindowSize: number;
   maxContextTokens: number;
@@ -153,6 +155,8 @@ const modelHint = computed(() => {
 const cwdTooltip = computed(() => {
   if (props.agentWorking) return t("cwdChangeBusy");
   if (!props.onChangeConversationCwd) return props.cwd;
+  if (props.sshHost)
+    return `${props.sshHost}:${props.cwd} — change it with Move to another machine`;
   return `${props.cwd} — ${t("cwdChangeHint")}`;
 });
 
@@ -161,9 +165,12 @@ const cwdTooltip = computed(() => {
 // anything. A tooltip alone wouldn't do it — PrimeVue's is not wired up as an
 // aria-describedby — so the destination goes in the name itself.
 const cwdAriaLabel = computed(() => {
-  const label = `${t("dirLabel")} ${props.cwd}`;
+  const label = props.sshHost
+    ? `${t("dirLabel")} ${props.cwd} on ${props.sshHost}`
+    : `${t("dirLabel")} ${props.cwd}`;
   if (props.agentWorking) return `${label} — ${t("cwdChangeBusy")}`;
   if (!props.onChangeConversationCwd) return label;
+  if (props.sshHost) return `${label} — change it with Move to another machine`;
   return `${label} — ${t("cwdChangeHint")}`;
 });
 </script>

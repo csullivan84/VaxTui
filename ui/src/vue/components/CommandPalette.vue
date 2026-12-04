@@ -34,7 +34,8 @@
          (e: "previous-conversation"): void                   // onPreviousConversation
          (e: "next-user-message"): void                       // onNextUserMessage
          (e: "previous-user-message"): void                   // onPreviousUserMessage
-         (e: "focus-running-work"): void                      // ChatInterface.focusRunningWork -->
+         (e: "focus-running-work"): void                      // ChatInterface.focusRunningWork
+         (e: "move-machine"): void                            // ChatInterface.openMoveMachine -->
 <template>
   <div v-if="isOpen" class="command-palette-overlay" @click="emit('close')">
     <div class="command-palette" @click.stop>
@@ -217,6 +218,7 @@ const emit = defineEmits<{
   (e: "next-user-message"): void;
   (e: "previous-user-message"): void;
   (e: "focus-running-work"): void;
+  (e: "move-machine"): void;
 }>();
 
 const { markdownMode, setMarkdownMode } = useMarkdownMode();
@@ -467,6 +469,24 @@ const actionItems = computed<CommandItem[]>(() => {
         emit("focus-running-work");
       },
       keywords: ["running", "work", "tasks", "background", "jobs", "subagents", "commands"],
+    });
+  }
+
+  // A started top-level conversation can move to another machine.
+  const current = props.currentConversation;
+  if (current && !current.parent_conversation_id && !current.is_draft && !current.archived) {
+    items.push({
+      id: "move-machine",
+      type: "action",
+      title: t("moveToMachine"),
+      subtitle: current.ssh_host
+        ? `Works on ${current.ssh_host}; move it, or back to this host`
+        : "Work on an SSH host, in a directory there",
+      action: () => {
+        emit("close");
+        emit("move-machine");
+      },
+      keywords: ["move", "machine", "ssh", "host", "remote", "server", "lifecore"],
     });
   }
 

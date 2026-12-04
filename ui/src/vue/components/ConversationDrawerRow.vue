@@ -722,7 +722,9 @@ const conversationAriaLabel = computed(() => {
     isDraft.value || itemArchived.value
       ? ""
       : delegatedAriaText(convState.value, subagentsWorkingAriaText.value);
-  return `${slug}, ${status}${work}${unreadAriaText.value}, model ${props.conversation.model || "unknown"}${updatedAriaText(props.conversation)}`;
+  // Upstream shows the machine visually only; it is spoken here.
+  const machine = convState.value.ssh_host ? `, on ${convState.value.ssh_host}` : "";
+  return `${slug}, ${status}${work}${unreadAriaText.value}${machine}, model ${props.conversation.model || "unknown"}${updatedAriaText(props.conversation)}`;
 });
 const conversationTags = computed(() => {
   perfCount("drawerRow.tags");

@@ -14,11 +14,22 @@ export function terminalOutputLabel(command: string): string {
   return `Terminal output for \`${cmd}\``;
 }
 
-export function terminalToggleLabel(expanded: boolean, command: string): string {
+export function terminalToggleLabel(expanded: boolean, command: string, machine = ""): string {
   const cmd = shortCommand(command) || "command";
+  const on = machine ? ` on ${machine}` : "";
   return expanded
-    ? `Collapse terminal output for \`${cmd}\``
-    : `Expand terminal output for \`${cmd}\``;
+    ? `Collapse terminal output for \`${cmd}\`${on}`
+    : `Expand terminal output for \`${cmd}\`${on}`;
+}
+
+/** The machine a bash or patch call ran on, from its ssh_target: "" for this
+ *  host ("localhost", or no target). Upstream shows it visually only. */
+export function sshTargetOf(toolInput: unknown): string {
+  const target =
+    typeof toolInput === "object" && toolInput !== null
+      ? (toolInput as { ssh_target?: unknown }).ssh_target
+      : undefined;
+  return typeof target === "string" && target !== "localhost" ? target : "";
 }
 
 export type BashCompletionKind = "success" | "error" | "cancelled" | "background";

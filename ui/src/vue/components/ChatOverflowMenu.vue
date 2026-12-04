@@ -106,7 +106,7 @@
           <path d="M4 17h6" />
           <path d="M14 17h6M17 15v4" />
         </svg>
-        {{ t("diffs") }}
+        {{ t("diffs") }}<template v-if="sshHost"> (this host only)</template>
         <span class="overflow-menu-shortcut"
           ><kbd>{{ menuShortcutLabel("diffs") }}</kbd></span
         >
@@ -129,17 +129,28 @@
           <circle cx="17" cy="5" r="2.4" />
           <circle cx="6" cy="19" r="2.4" />
         </svg>
-        {{ t("gitGraph") }}
+        {{ t("gitGraph") }}<template v-if="sshHost"> (this host only)</template>
         <span class="overflow-menu-shortcut"
           ><kbd>{{ menuShortcutLabel("gitGraph") }}</kbd></span
         >
       </button>
       <button class="overflow-menu-item" @click="onTerminal">
         <i class="pi pi-desktop chat-menu-icon" aria-hidden="true" />
-        {{ t("terminal") }}
+        {{ t("terminal") }}<template v-if="sshHost"> on {{ sshHost }}</template>
         <span class="overflow-menu-shortcut"
           ><kbd>{{ menuShortcutLabel("terminal") }}</kbd></span
         >
+      </button>
+      <button
+        v-if="canMove"
+        class="overflow-menu-item"
+        aria-haspopup="dialog"
+        data-testid="move-machine"
+        @click="onMoveMachine"
+      >
+        <i class="pi pi-server chat-menu-icon" aria-hidden="true" />
+        {{ t("moveToMachine") }}
+        <span v-if="sshHost" class="overflow-menu-cwd">{{ sshHost }}</span>
       </button>
       <button v-if="showDirectory" class="overflow-menu-item" @click="onDirectory">
         <i class="pi pi-folder chat-menu-icon" aria-hidden="true" />
@@ -436,6 +447,10 @@ const props = defineProps<{
   // The conversation has the message_user tool: offer the brief (chat only)
   // view instead of end-of-turn.
   messageUser: boolean;
+  // The conversation can move to another machine (the move dialog).
+  canMove: boolean;
+  // The SSH host it works on; "" for this host.
+  sshHost: string;
 }>();
 
 const emit = defineEmits<{
@@ -452,6 +467,7 @@ const emit = defineEmits<{
   (e: "edit-file"): void;
   (e: "open-mcp-servers"): void;
   (e: "check-version"): void;
+  (e: "move-machine"): void;
 }>();
 
 const { t, locale, setLocale } = useI18n();
@@ -499,6 +515,7 @@ const onEditAgentsMd = () => (emit("edit-agents-md"), hide());
 const onEditFile = () => (emit("edit-file"), hide());
 const onMcpServers = () => (emit("open-mcp-servers"), hide());
 const onCheckVersion = () => (emit("check-version"), hide());
+const onMoveMachine = () => (emit("move-machine"), hide());
 function onExternalLink(url: string) {
   emit("open-external-link", url);
   hide();

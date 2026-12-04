@@ -142,6 +142,7 @@ export const upgoer5: TranslationKeys = {
   rename: "Give New Name",
   editTags: "Change Word Stickers",
   markUnread: "Mark as Not Read",
+  moveToMachine: "Move to another computer…",
   markedUnread: "Marked as not read.",
   addTagPlaceholder: "Add a Word Sticker…",
   removeTag: "Take off Word Sticker",

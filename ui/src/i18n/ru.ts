@@ -144,6 +144,7 @@ export const ru: TranslationKeys = {
   rename: "Переименовать",
   editTags: "Редактировать теги",
   markUnread: "Отметить как непрочитанное",
+  moveToMachine: "Перенести на другую машину…",
   markedUnread: "Отмечено как непрочитанное.",
   addTagPlaceholder: "Добавить тег…",
   removeTag: "Удалить тег",

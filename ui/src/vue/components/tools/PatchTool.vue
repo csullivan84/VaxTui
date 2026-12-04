@@ -210,6 +210,7 @@ import RunningToolTime from "./RunningToolTime.vue";
 import ToolStatusIcon from "./ToolStatusIcon.vue";
 import { toolOutcomeSuffix } from "../../utils/toolStatus";
 import PatchFileDiff from "./PatchFileDiff.vue";
+import { sshTargetOf } from "./bashToolA11y";
 
 const DIFF_THEMES: ThemesType = { dark: "github-dark", light: "github-light" };
 
@@ -307,6 +308,7 @@ const toggleLabel = computed(
     (isExpanded.value
       ? `Collapse patch for \`${filename.value}\``
       : `Expand patch for \`${filename.value}\``) +
+    (machine.value ? ` on ${machine.value}` : "") +
     toolOutcomeSuffix(isComplete.value, props.hasError),
 );
 const collapsedPlainText = computed(() => {
@@ -377,13 +379,10 @@ const path = computed(() => {
 });
 
 // A patch to a file on another machine (an ssh_target other than this
-// host's "localhost"; older calls said ""): its display path is
-// "MACHINE:PATH", and the editor here can't open it.
-const onVM = computed(() => {
-  const ti = props.toolInput;
-  const target = typeof ti === "object" && ti !== null ? (ti as { ssh_target?: unknown }).ssh_target : undefined;
-  return typeof target === "string" && target !== "" && target !== "localhost";
-});
+// host's "localhost"): its display path is "MACHINE:PATH", the editor here
+// can't open it, and its label names the machine.
+const machine = computed(() => sshTargetOf(props.toolInput));
+const onVM = computed(() => machine.value !== "");
 
 const displayData = computed<PatchDisplayData | null>(() => {
   const d = props.display;

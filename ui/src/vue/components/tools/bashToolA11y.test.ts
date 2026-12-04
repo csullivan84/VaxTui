@@ -5,6 +5,7 @@ import {
   shortCommand,
   terminalOutputLabel,
   terminalToggleLabel,
+  sshTargetOf,
 } from "./bashToolA11y";
 
 function check(name: string, actual: unknown, expected: unknown) {
@@ -28,6 +29,23 @@ check(
   terminalToggleLabel(true, "pwd"),
   "Collapse terminal output for `pwd`",
 );
+
+check(
+  "toggle label names another machine",
+  terminalToggleLabel(false, "pwd", "lifecore-a"),
+  "Expand terminal output for `pwd` on lifecore-a",
+);
+check(
+  "ssh_target of a call on another machine",
+  sshTargetOf({ command: "pwd", ssh_target: "lifecore-a" }),
+  "lifecore-a",
+);
+check(
+  "ssh_target localhost is this host",
+  sshTargetOf({ command: "pwd", ssh_target: "localhost" }),
+  "",
+);
+check("no ssh_target is this host", sshTargetOf({ command: "pwd" }), "");
 
 check("success announce", bashCompletionAnnouncement("ls", "success"), "Command finished: `ls`");
 check("error announce", bashCompletionAnnouncement("false", "error"), "Command failed: `false`");

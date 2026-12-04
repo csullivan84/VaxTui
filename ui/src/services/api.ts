@@ -1291,6 +1291,25 @@ class ApiService {
     return response.json();
   }
 
+  // Moves an idle conversation, with its subagents, to a directory on an SSH
+  // host, or back to this host (host ""; dir "" is the one it had here). The
+  // server checks the host and directory first and says why it refuses.
+  async moveConversation(
+    conversationId: string,
+    host: string,
+    dir: string,
+  ): Promise<{ conversation: Conversation; ssh_host: string }> {
+    const response = await fetch(`${this.baseUrl}/conversation/${conversationId}/machine`, {
+      method: "PUT",
+      headers: this.postHeaders,
+      body: JSON.stringify({ host, dir }),
+    });
+    if (!response.ok) {
+      throw new Error(`Could not move the conversation: ${await responseDetail(response)}`);
+    }
+    return response.json();
+  }
+
   // Turns the compact_in_place tool on in a conversation started without it
   // (the Compact in Place button). Refused mid-turn; the message says so.
   async enableCompactInPlace(conversationId: string): Promise<Conversation> {

@@ -141,6 +141,7 @@ export interface TranslationKeys {
   rename: string;
   editTags: string;
   markUnread: string;
+  moveToMachine: string;
   markedUnread: string;
   addTagPlaceholder: string;
   removeTag: string;

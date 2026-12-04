@@ -92,6 +92,8 @@
           :can-export="!!(conversationId && messages.length > 0)"
           :has-update="hasUpdate"
           :message-user="messageUserEnabled"
+          :can-move="canMoveMachine"
+          :ssh-host="sshHost"
           @open-command-palette="props.onOpenCommandPalette?.()"
           @open-directory-picker="showDirectoryPicker = true"
           @open-diffs="showDiffViewer = true"
@@ -105,6 +107,7 @@
           @edit-file="props.onOpenFileFinder?.()"
           @open-mcp-servers="props.onOpenMcpServersModal?.()"
           @check-version="openVersionModal"
+          @move-machine="openMoveMachine"
         />
       </div>
     </div>
@@ -528,6 +531,14 @@
       />
     </Teleport>
 
+    <ConversationMachineDialog
+      v-if="showMachineDialog && conversationId"
+      :conversation-id="conversationId"
+      :ssh-host="sshHost"
+      :cwd="currentConversation?.cwd ?? ''"
+      @close="closeMachineDialog"
+      @moved="closeMachineDialog"
+    />
     <TagCommandModal
       v-if="tagDraft && tagDraft.id === conversationId"
       :key="tagDraft.id"
@@ -917,6 +928,9 @@ import { resourceNoticeTitle } from "./resourceNoticeCopy";
 import { announceNotice } from "../../services/noticeAnnouncer";
 import SkillSourceNotice from "./SkillSourceNotice.vue";
 import HookHealthNotice from "./HookHealthNotice.vue";
+import ConversationMachineDialog from "./ConversationMachineDialog.vue";
+import { remoteViewRefusal } from "../../utils/conversationMachine";
+import { shellQuote } from "../../utils/shellQuote";
 
 // Props mirror ChatInterfaceProps in the React source. Callbacks that
 // ChatInterface awaits or simply invokes are passed as function props
@@ -938,7 +952,7 @@ const props = withDefaults(
     onArchiveConversation?: (conversationId: string) => Promise<void>;
     /** Marks the conversation unread; absent when it can't be (it is unread). */
     onMarkUnread?: () => Promise<void>;
-    currentConversation?: Conversation;
+    currentConversation?: Conversation & { ssh_host?: string };
     onConversationUpdate?: (conversation: Conversation) => void;
     /** A message the user wrote here reached the server (sent or queued). */
     onMessageSent?: (conversationId: string) => void;
@@ -1086,6 +1100,8 @@ defineExpose({
     nextTick(() => {
       if (!runningWorkStripRef.value?.focus()) announceA11y("No running work.");
     }),
+  // For the command palette: the move dialog, after the palette has closed.
+  openMoveMachine: () => nextTick(openMoveMachine),
   draftGoalCommand: () => {
     if (/^\s*\/goal(\s|$)/.test(composerText)) return;
     const value = `/goal ${composerText}`;
@@ -1643,6 +1659,45 @@ async function applyPickedCwd(path: string) {
 const isMobile = ref(window.innerWidth < 768);
 const showDiffViewer = ref(false);
 const showGitGraph = ref(false);
+// The SSH host the conversation works on (its root's, for a subagent); "" for
+// this host. Views of this host's files would show the wrong directory for
+// one: they refuse, saying why, however they were opened.
+const sshHost = computed(() => props.currentConversation?.ssh_host ?? "");
+for (const [view, name] of [
+  [showDiffViewer, "Diffs"],
+  [showGitGraph, "Git graph"],
+  [showDirectoryPicker, "The directory picker"],
+] as const) {
+  watch(view, (open) => {
+    if (!open || !sshHost.value) return;
+    view.value = false;
+    announceA11y(remoteViewRefusal(name, sshHost.value));
+  });
+}
+// The move dialog: a top-level conversation that has started.
+const showMachineDialog = ref(false);
+const canMoveMachine = computed(
+  () =>
+    !!props.conversationId &&
+    !props.currentConversation?.parent_conversation_id &&
+    !props.currentConversation?.is_draft &&
+    !props.currentConversation?.archived,
+);
+function openMoveMachine() {
+  if (!canMoveMachine.value) {
+    announceA11y(
+      props.currentConversation?.parent_conversation_id
+        ? "A subagent works on its conversation's machine."
+        : "Only a started conversation can move to another machine.",
+    );
+    return;
+  }
+  showMachineDialog.value = true;
+}
+function closeMachineDialog() {
+  showMachineDialog.value = false;
+  nextTick(() => document.getElementById("shelley-message-input")?.focus());
+}
 const showAgentsMdEditor = ref(false);
 const diffViewerInitialCommit = ref<string | undefined>(undefined);
 const diffViewerCwd = ref<string | undefined>(undefined);
@@ -4948,14 +5003,23 @@ function openExternalLink(url: string) {
 // "Open Terminal" action (and the openTerminalTrigger watch below). Used by the
 // overflow menu's Terminal item and its keyboard shortcut.
 function openInAppTerminal() {
-  const cwd =
-    props.currentConversation?.cwd ||
-    selectedCwd.value ||
-    window.__SHELLEY_INIT__?.default_cwd ||
-    "/";
+  // A conversation on an SSH host gets a terminal there, in its directory,
+  // through this host's ssh; it starts here, where its directory exists.
+  const host = sshHost.value;
+  const cwd = host
+    ? window.__SHELLEY_INIT__?.default_cwd || "/"
+    : props.currentConversation?.cwd ||
+      selectedCwd.value ||
+      window.__SHELLEY_INIT__?.default_cwd ||
+      "/";
+  const command = host
+    ? `exec ssh -t -- ${shellQuote(host)} ${shellQuote(
+        `cd ${shellQuote(props.currentConversation?.cwd ?? "")} && exec "\${SHELL:-bash}" -l`,
+      )}`
+    : 'exec "${SHELL:-bash}" -i';
   const terminal: EphemeralTerminal = {
     id: `term-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-    command: 'exec "${SHELL:-bash}" -i',
+    command,
     closeOnExit: true,
     cwd,
     createdAt: new Date(),
@@ -5471,7 +5535,10 @@ const statusContentProps = computed(() => {
     onManageModels: () => props.onOpenModelsModal?.(),
     onRefreshModels: handleRefreshModels,
     onThinkingChange: setThinkingLevel,
-    onOpenDirectoryPicker: () => (showDirectoryPicker.value = true),
+    // This host's picker can't choose a directory on an SSH host: the move
+    // dialog can.
+    onOpenDirectoryPicker: () =>
+      sshHost.value ? openMoveMachine() : (showDirectoryPicker.value = true),
     onUsageNeeded: () => (usageWanted.value = true),
   };
 });

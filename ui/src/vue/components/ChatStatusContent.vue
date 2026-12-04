@@ -109,12 +109,16 @@
       </button>
     </div>
     <span v-else class="status-message status-ready">
-      <span class="hide-on-mobile">Ready on </span>{{ hostname }}
+      <span class="hide-on-mobile">Ready on </span>{{ hostname
+      }}<template v-if="currentConversation?.ssh_host"
+        >, working on {{ currentConversation.ssh_host }}</template
+      >
     </span>
     <GoalStatus :conversation="currentConversation" />
     <StatusReadout
       v-bind="readoutProps"
       :cwd="cwd"
+      :ssh-host="currentConversation?.ssh_host"
       :conversation-id="conversationId"
       :agent-working="agentWorking"
     />
@@ -169,7 +173,7 @@ import GoalStatus from "./GoalStatus.vue";
 import StatusReadout from "./StatusReadout.vue";
 
 const props = defineProps<{
-  currentConversation?: Conversation;
+  currentConversation?: Conversation & { ssh_host?: string };
   conversationId: string | null;
   streamStatus: "connected" | "reconnecting" | "disconnected";
   error: string | null;

@@ -146,6 +146,7 @@ export const fr: TranslationKeys = {
   rename: "Renommer",
   editTags: "Modifier les étiquettes",
   markUnread: "Marquer comme non lu",
+  moveToMachine: "Déplacer vers une autre machine…",
   markedUnread: "Marqué comme non lu.",
   addTagPlaceholder: "Ajouter une étiquette…",
   removeTag: "Supprimer l’étiquette",

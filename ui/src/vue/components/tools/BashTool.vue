@@ -163,6 +163,7 @@ import {
   completionKind,
   terminalOutputLabel,
   terminalToggleLabel,
+  sshTargetOf,
 } from "./bashToolA11y";
 import ToolChevron from "./ToolChevron.vue";
 import RunningToolTime from "./RunningToolTime.vue";
@@ -335,7 +336,7 @@ const isComplete = computed(() => !props.isRunning && props.toolResult !== undef
 
 const regionLabel = computed(() => terminalOutputLabel(command.value));
 const toggleLabel = computed(() => {
-  const label = terminalToggleLabel(isExpanded.value, command.value);
+  const label = terminalToggleLabel(isExpanded.value, command.value, sshTargetOf(props.toolInput));
   if (isComplete.value && isCancelled.value) return `${label}, cancelled`;
   if (background.value) return `${label}, ${backgroundState.value}`;
   if (props.returnState) return `${label}, ${returnLabels[props.returnState].toLowerCase()}`;

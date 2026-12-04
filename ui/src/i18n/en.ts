@@ -142,6 +142,7 @@ export const en: TranslationKeys = {
   rename: "Rename",
   editTags: "Edit tags",
   markUnread: "Mark as unread",
+  moveToMachine: "Move to another machine…",
   markedUnread: "Marked as unread.",
   addTagPlaceholder: "Add tag…",
   removeTag: "Remove tag",

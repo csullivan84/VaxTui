@@ -141,6 +141,7 @@ export const zhCN: TranslationKeys = {
   rename: "重命名",
   editTags: "编辑标签",
   markUnread: "标记为未读",
+  moveToMachine: "移到另一台机器…",
   markedUnread: "已标记为未读。",
   addTagPlaceholder: "添加标签…",
   removeTag: "删除标签",
