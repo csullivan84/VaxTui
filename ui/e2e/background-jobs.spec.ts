@@ -80,7 +80,7 @@ test("running work exposes long commands and output in one expansion and stops t
   await expect(strip).toHaveCount(0, { timeout: 15000 });
   const notice = page.getByTestId("bash-tool-finished-job");
   await expect(notice).toBeVisible({ timeout: 15000 });
-  await expect(notice).toHaveText("Failed");
+  await expect(notice).toHaveText("Stopped");
   const card = page.locator(".bash-tool", { has: notice });
   await expect(card).toContainText("echo ready; sleep 600");
   await expect(card.locator(".bash-tool-header")).toHaveAttribute("aria-expanded", "false");

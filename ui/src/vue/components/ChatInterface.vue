@@ -5971,7 +5971,16 @@ function loadReviewedSeq(id: string | null): number {
   }
 }
 
+// Focus that comes with a press waits for the press to end: hiding "Resume
+// from unread" moves the transcript up, so the release would land on whatever
+// slid under the pointer and the click would be lost.
 function markTranscriptReviewed() {
+  if (pressActive) {
+    window.addEventListener("pointerup", () => setTimeout(markTranscriptReviewed), {
+      once: true,
+    });
+    return;
+  }
   const id = props.conversationId;
   if (!id || messages.value.length === 0) return;
   const maxSeq = messages.value.reduce((m, msg) => Math.max(m, msg.sequence_id || 0), 0);
