@@ -20,7 +20,9 @@ type Profile struct {
 	Name string `json:"name"`
 	// Default marks the profile new conversations use when they name none.
 	// Exactly one profile is the default.
-	Default bool `json:"default"`
+	Default    bool `json:"default"`
+	Builtin    bool `json:"builtin"`
+	UserEdited bool `json:"user_edited"`
 	Settings
 }
 
@@ -29,13 +31,14 @@ func (s *Server) registerProfileRoutes(api *http.ServeMux) {
 	api.HandleFunc("POST /api/profiles", s.handleCreateProfile)
 	api.HandleFunc("PUT /api/profiles/{name}", s.handleUpdateProfile)
 	api.HandleFunc("POST /api/profiles/{name}/default", s.handleSetDefaultProfile)
+	api.HandleFunc("POST /api/profiles/{name}/restore", s.handleRestoreProfile)
 	api.HandleFunc("DELETE /api/profiles/{name}", s.handleDeleteProfile)
 	api.HandleFunc("GET /api/system-prompt", s.handleGetSystemPrompt)
 	api.HandleFunc("POST /api/system-prompt/check", s.handleCheckSystemPrompt)
 }
 
 func profileFromRow(row generated.Profile) (Profile, error) {
-	p := Profile{Name: row.Name, Default: row.IsDefault}
+	p := Profile{Name: row.Name, Default: row.IsDefault, Builtin: row.Builtin, UserEdited: row.UserEdited}
 	if err := json.Unmarshal([]byte(row.Settings), &p.Settings); err != nil {
 		return p, fmt.Errorf("profile %q: %w", row.Name, err)
 	}
@@ -185,6 +188,10 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
+	if existing.Settings.equal(st) {
+		writeJSON(w, http.StatusOK, existing)
+		return
+	}
 	var row generated.Profile
 	err = s.db.QueriesTx(r.Context(), func(q *generated.Queries) (err error) {
 		row, err = q.UpdateProfile(r.Context(), generated.UpdateProfileParams{Name: name, Settings: encodeSettings(st)})
@@ -204,6 +211,40 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)
+}
+
+// handleRestoreProfile replaces a built-in's settings with its shipped
+// defaults without changing its default selection or existing conversations.
+func (s *Server) handleRestoreProfile(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	existing, err := s.getProfile(r.Context(), name)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, fmt.Sprintf("profile %q not found", name), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		s.internalError(w, "Failed to load profile", err)
+		return
+	}
+	if !existing.Builtin {
+		http.Error(w, "custom profiles have no defaults to restore", http.StatusBadRequest)
+		return
+	}
+	row, err := s.db.RestoreBuiltinProfile(r.Context(), name)
+	if errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, fmt.Sprintf("profile %q not found", name), http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		s.internalError(w, "Failed to restore profile", err)
+		return
+	}
+	restored, err := profileFromRow(*row)
+	if err != nil {
+		s.internalError(w, "Failed to restore profile", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, restored)
 }
 
 // handleSetDefaultProfile handles POST /api/profiles/{name}/default: the

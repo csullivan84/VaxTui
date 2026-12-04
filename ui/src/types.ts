@@ -182,6 +182,10 @@ export interface Settings {
 export interface Profile extends Settings {
   name: string;
   default: boolean;
+  /** Built-in profiles can be restored to the current shipped defaults. */
+  builtin: boolean;
+  /** Saved by the user rather than following shipped defaults. */
+  user_edited: boolean;
 }
 
 /** GET /api/conversation/<id>/settings: the settings and the profile they
