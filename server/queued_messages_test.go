@@ -650,3 +650,30 @@ func TestSettingsChangeKeepsQueue(t *testing.T) {
 		}
 	})
 }
+
+// A turn's end wakes the queue drain. With nothing queued, the drain must not
+// wait for the loop lifecycle lock: a new message holds it while it starts the
+// next turn, and under synctest a drain parked behind it (or holding it across
+// a database read) hung TestNextPromptQuickRepliesReachClients.
+func TestDrainWithNothingQueuedLeavesTheLifecycleLockAlone(t *testing.T) {
+	database, cleanup := setupTestDB(t)
+	t.Cleanup(cleanup)
+	id := seedConversation(t, database, 2)
+	_, server := newTestStreamServer(t, database)
+	cm, err := server.getOrCreateConversationManager(t.Context(), id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cm.loopLifecycleMu.Lock()
+	defer cm.loopLifecycleMu.Unlock()
+	drained := make(chan struct{})
+	go func() {
+		<-cm.drainPendingMessages()
+		close(drained)
+	}()
+	select {
+	case <-drained:
+	case <-time.After(10 * time.Second):
+		t.Fatal("an empty drain waited for the loop lifecycle lock")
+	}
+}
