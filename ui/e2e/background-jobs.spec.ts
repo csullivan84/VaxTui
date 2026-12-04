@@ -29,7 +29,8 @@ test("running work exposes long commands and output in one expansion and stops t
   const running = page.getByTestId("bash-tool-running-indicator");
   await expect(running).toBeVisible({ timeout: 15000 });
   // The header's name carries the state the dot shows.
-  const header = page.locator(".bash-tool", { has: running }).locator(".bash-tool-header");
+  // The first card is the original command; the finished-job notice comes later.
+  const header = page.locator(".bash-tool-header").first();
   await expect(header).toHaveAttribute("aria-label", /, running in background$/);
   const jobsResponse = await request.get(`/api/conversation/${conversationId}/background-jobs`);
   expect(jobsResponse.ok()).toBeTruthy();
