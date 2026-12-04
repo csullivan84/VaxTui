@@ -294,7 +294,12 @@ async function selectConversationFromDrawer(page: Page, conversationId: string) 
   await expect(row).toHaveClass(/active/);
 }
 
-async function pasteAttachment(page: Page, filename: string, contents = "attachment", type = "text/plain") {
+async function pasteAttachment(
+  page: Page,
+  filename: string,
+  contents = "attachment",
+  type = "text/plain",
+) {
   await page.getByTestId("message-input").evaluate(
     (input, file) => {
       const transfer = new DataTransfer();
@@ -763,7 +768,9 @@ test.describe("media recording composer", () => {
       await draftStarted.promise;
       await page.getByTestId("recording-stop-button").click();
       await expect(page.locator(".recording-status")).toHaveAttribute("data-state", "stopping");
-      await expect(page.getByTestId("recording-preserved-text")).toHaveText("Context for the early stop.");
+      await expect(page.getByTestId("recording-preserved-text")).toHaveText(
+        "Context for the early stop.",
+      );
       await expect.poll(() => uploadCount).toBe(1);
       await expect.poll(() => page.evaluate(() => window.__recordingMock.stoppedTracks)).toBe(1);
       expect(chatRequests).toEqual([]);
@@ -807,7 +814,9 @@ test.describe("media recording composer", () => {
     await expect(page.locator(".status-error")).toContainText(
       "Retry with /transcription /tmp/shelley-uploads/orphaned.webm",
     );
-    await expect(page.getByTestId("recording-cancel-button")).toHaveAccessibleName("Discard recording");
+    await expect(page.getByTestId("recording-cancel-button")).toHaveAccessibleName(
+      "Discard recording",
+    );
     await page.getByTestId("recording-cancel-button").click();
     await expect(input).toHaveValue("Context that stays after the failed draft.");
     expect(chatRequests).toBe(0);
@@ -949,9 +958,7 @@ test.describe("media recording composer", () => {
     });
   }
 
-  test("retains an upload that finishes after draft failure", async ({
-    page,
-  }) => {
+  test("retains an upload that finishes after draft failure", async ({ page }) => {
     const uploadStarted = deferred();
     const releaseUpload = deferred();
     const releaseDraft = deferred();
@@ -1096,7 +1103,8 @@ test.describe("media recording composer", () => {
       expect(submissions).toHaveLength(1);
       expect(new URL(submissions[0]!.url).pathname).toBe(`/api/conversation/${source}/chat`);
       expect(submissions[0]!.body).toMatchObject({
-        message: "/transcription /tmp/shelley-uploads/retained.webm\nOriginal recording context. [/tmp/shelley-uploads/original-context.txt]",
+        message:
+          "/transcription /tmp/shelley-uploads/retained.webm\nOriginal recording context. [/tmp/shelley-uploads/original-context.txt]",
         model: "predictable",
       });
       expect(uploads).toBe(1);
@@ -1145,7 +1153,9 @@ test.describe("media recording composer", () => {
     expect(await page.evaluate(() => window.__recordingMock.recorderStarts)).toBe(1);
   });
 
-  test("discards retained audio while its destination is pending without submitting later", async ({ page }) => {
+  test("discards retained audio while its destination is pending without submitting later", async ({
+    page,
+  }) => {
     const draftCreated = deferred();
     const releaseDraft = deferred();
     let source = "";
@@ -2659,7 +2669,9 @@ declare global {
   }
 }
 
-test("recording unavailable event reaches ChatInterface as an actionable status error", async ({ page }) => {
+test("recording unavailable event reaches ChatInterface as an actionable status error", async ({
+  page,
+}) => {
   await installMediaMocks(page, true, false);
   await page.goto("/new");
   await page.getByTestId("voice-button").click();
@@ -2692,8 +2704,11 @@ test("an unaccepted recording re-enables draft autosave after release", async ({
   await expect.poll(() => draftId).not.toBe("");
   const updatesBeforeRelease = updates;
   await page.getByTestId("recording-cancel-button").click();
-  await expect.poll(() => updates).toBeGreaterThan(updatesBeforeRelease);
   await expect(input).toHaveValue("Keep this unaccepted recording draft.");
+  // The server holds that text already (the recording's draft), so autosave
+  // shows itself back on with the next edit.
+  await input.fill("Keep this unaccepted recording draft, edited.");
+  await expect.poll(() => updates).toBeGreaterThan(updatesBeforeRelease);
 });
 
 test("an accepted recording does not restart draft autosave on release", async ({ page }) => {

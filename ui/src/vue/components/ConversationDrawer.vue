@@ -223,13 +223,13 @@
         ref="dayButtonRef"
         class="drawer-day-label"
         title="Choose a day"
-        :aria-label="`Choose day: ${selectedDayLabel}, ${chatCount(displayedConversations.length)}`"
+        :aria-label="`Choose day: ${selectedDayLabel}, ${chatCount(shownChatCount)}`"
         aria-haspopup="dialog"
         :aria-expanded="dayCalendarOpen"
         @click="dayCalendarRef?.toggle($event)"
       >
         <span class="drawer-day-date">{{ selectedDayLabel }}</span>
-        <span class="drawer-day-count">{{ displayedConversations.length }}</span>
+        <span class="drawer-day-count">{{ shownChatCount }}</span>
       </button>
       <button
         type="button"
@@ -436,11 +436,8 @@
         <span v-if="isSearching && askShelleyEnabled" id="drawer-ask-shelley-cost" class="sr-only">
           Opens a search chat with AI. Provider billing applies.
         </span>
-        <span
-          class="drawer-filter-result-count"
-          :aria-label="`${displayedConversations.length} results`"
-        >
-          {{ displayedConversations.length }}
+        <span class="drawer-filter-result-count" :aria-label="`${shownChatCount} results`">
+          {{ shownChatCount }}
         </span>
         <Button
           ref="selectButtonRef"
@@ -1173,7 +1170,7 @@ async function chooseDay(day: Date) {
   // Today and Next day vanish or disable at today; keep focus in the bar.
   const active = document.activeElement as HTMLButtonElement | null;
   if (!active || active === document.body || active.disabled) dayButtonRef.value?.focus();
-  const count = displayedConversations.value.length;
+  const count = shownChatCount.value;
   announceA11y(
     count === 0
       ? `No matching chats for ${selectedDayLabel.value}.`
@@ -2168,7 +2165,9 @@ const calendarDayCounts = computed(() => {
     ? (searchResults.value ?? [])
     : showArchived.value
       ? archivedConversations.value
-      : props.conversations.filter((c) => !c.parent_conversation_id);
+      : props.conversations.filter(
+          (c) => !c.parent_conversation_id && c.conversation_id !== COMPOSER_ROW_ID,
+        );
   const matches = filterDrawerQuery(
     filterConversationsByParticipantQuery(
       pool,
@@ -2218,6 +2217,11 @@ const displayedConversations = computed<(Conversation | ConversationWithState)[]
     );
   return showArchived.value ? stableArchivedConversations.value : topLevelConversations.value;
 });
+// What counts and day labels say: the composer's row stands in for a chat
+// the server has yet to create, so it isn't counted.
+const shownChatCount = computed(
+  () => displayedConversations.value.filter((c) => c.conversation_id !== COMPOSER_ROW_ID).length,
+);
 const displayedConversationIds = computed(
   () => new Set(displayedConversations.value.map((conversation) => conversation.conversation_id)),
 );
