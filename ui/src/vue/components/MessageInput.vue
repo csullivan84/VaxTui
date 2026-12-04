@@ -29,7 +29,7 @@
        use the `:on-send` / `:on-queue` function props. -->
 <template>
   <div
-    :class="`message-input-container ${isDraggingOver ? 'drag-over' : ''} ${isShellMode ? 'shell-mode' : ''} ${showSlashMenu || showFileMenu || showSkillMenu ? 'slash-menu-open' : ''}`"
+    :class="`message-input-container ${isDraggingOver ? 'drag-over' : ''} ${isShellMode ? 'shell-mode' : ''} ${showSlashMenu || showProfileMenu || showFileMenu || showSkillMenu ? 'slash-menu-open' : ''}`"
     @dragover="handleDragOver"
     @dragenter="handleDragEnter"
     @dragleave="handleDragLeave"
@@ -103,7 +103,9 @@
         aria-label="Secrets in this message"
         data-testid="secret-bar"
       >
-        <span class="secret-bar-label">{{ secretsKept ? "Sent as text" : "Captured on send" }}</span>
+        <span class="secret-bar-label">{{
+          secretsKept ? "Sent as text" : "Captured on send"
+        }}</span>
         <button
           v-for="(c, i) in secretChips"
           :key="i"
@@ -138,15 +140,29 @@
           class="skill-chip"
           data-testid="skill-chip"
         >
-          <span class="skill-chip-label truncate" :title="skill.description">{{ skill.mcp_tool || skill.name }}</span>
+          <span class="skill-chip-label truncate" :title="skill.description">{{
+            skill.mcp_tool || skill.name
+          }}</span>
           <span v-if="skill.mcp_server" class="skill-mcp-badge">{{ skill.mcp_server }}</span>
           <button
             type="button"
             class="skill-chip-x"
-            :aria-label="skill.mcp_server ? `Remove tool ${skill.mcp_tool} from ${skill.mcp_server}` : `Remove skill ${skill.name}`"
+            :aria-label="
+              skill.mcp_server
+                ? `Remove tool ${skill.mcp_tool} from ${skill.mcp_server}`
+                : `Remove skill ${skill.name}`
+            "
             @click="removeSelectedSkill(skill.name)"
           >
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+            <svg
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
           </button>
         </span>
         <div
@@ -207,10 +223,14 @@
             ref="skillMenuRef"
             class="slash-command-menu skill-picker"
             :class="{ 'skill-picker-mobile': mobileSkillPicker }"
-            :style="mobileSkillPicker ? {
-              top: `${skillViewport.top + 12}px`,
-              height: `${skillViewport.height - 12}px`,
-            } : undefined"
+            :style="
+              mobileSkillPicker
+                ? {
+                    top: `${skillViewport.top + 12}px`,
+                    height: `${skillViewport.height - 12}px`,
+                  }
+                : undefined
+            "
             :role="mobileSkillPicker ? 'dialog' : undefined"
             :aria-modal="mobileSkillPicker ? true : undefined"
             :aria-label="mobileSkillPicker ? 'Choose a skill' : undefined"
@@ -225,7 +245,15 @@
                 aria-label="Close skills"
                 @click="closeSkillPicker"
               >
-                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                <svg
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
               </button>
               <span v-else>↑↓ choose · Enter add · Esc close</span>
             </div>
@@ -248,15 +276,13 @@
               @keydown.enter.prevent="chooseSkill(skillSelected)"
               @keydown.esc="closeSkillPicker"
             />
-            <div v-if="skillWarning" class="skill-picker-warning" role="status">{{ skillWarning }}</div>
+            <div v-if="skillWarning" class="skill-picker-warning" role="status">
+              {{ skillWarning }}
+            </div>
             <div v-if="skillLoading || skillError" class="file-completion-status" role="status">
               {{ skillError || "Loading skills…" }}
             </div>
-            <div
-              v-else-if="!skillMatches.length"
-              class="file-completion-status"
-              role="status"
-            >
+            <div v-else-if="!skillMatches.length" class="file-completion-status" role="status">
               No matching skills
             </div>
             <div v-else class="skill-picker-split">
@@ -279,29 +305,62 @@
                   <span class="slash-command-name skill-picker-label">
                     <span class="truncate">{{ item.mcp_tool || item.name }}</span>
                     <span v-if="item.unavailable">{{ t("skillSourceUnavailable") }}</span>
-                    <span v-if="item.mcp_server" class="skill-mcp-badge">{{ item.mcp_server }}</span>
+                    <span v-if="item.mcp_server" class="skill-mcp-badge">{{
+                      item.mcp_server
+                    }}</span>
                   </span>
-                  <span v-if="mobileSkillPicker" class="skill-picker-description">{{ item.description }}</span>
+                  <span v-if="mobileSkillPicker" class="skill-picker-description">{{
+                    item.description
+                  }}</span>
                   <span v-if="mobileSkillPicker" class="skill-picker-add" aria-hidden="true">
-                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" d="M12 5v14M5 12h14" /></svg>
+                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" d="M12 5v14M5 12h14" />
+                    </svg>
                   </span>
                 </button>
               </div>
               <div
                 v-if="!mobileSkillPicker && skillMatches[skillSelected]"
-                class="skill-picker-detail" aria-hidden="true">
-                <div class="skill-picker-detail-name">{{ skillMatches[skillSelected].mcp_tool || skillMatches[skillSelected].name }}</div>
+                class="skill-picker-detail"
+                aria-hidden="true"
+              >
+                <div class="skill-picker-detail-name">
+                  {{ skillMatches[skillSelected].mcp_tool || skillMatches[skillSelected].name }}
+                </div>
                 <p>{{ skillMatches[skillSelected].description }}</p>
-                <p v-if="skillMatches[skillSelected].unavailable">{{ t("skillUnavailableHint") }}</p>
+                <p v-if="skillMatches[skillSelected].unavailable">
+                  {{ t("skillUnavailableHint") }}
+                </p>
                 <template v-if="skillMatches[skillSelected].mcp_server">
-                  <dl v-if="Object.keys(skillMatches[skillSelected].parameters?.properties || {}).length" class="skill-mcp-parameters">
-                    <template v-for="(parameter, name) in skillMatches[skillSelected].parameters?.properties" :key="name">
+                  <dl
+                    v-if="
+                      Object.keys(skillMatches[skillSelected].parameters?.properties || {}).length
+                    "
+                    class="skill-mcp-parameters"
+                  >
+                    <template
+                      v-for="(parameter, name) in skillMatches[skillSelected].parameters
+                        ?.properties"
+                      :key="name"
+                    >
                       <dt>
                         <code>{{ name }}</code>
-                        <span class="text-secondary">{{ Array.isArray(parameter.type) ? parameter.type.join(" | ") : parameter.type }}</span>
-                        <span v-if="skillMatches[skillSelected].parameters?.required?.includes(String(name))" class="text-secondary">required</span>
+                        <span class="text-secondary">{{
+                          Array.isArray(parameter.type)
+                            ? parameter.type.join(" | ")
+                            : parameter.type
+                        }}</span>
+                        <span
+                          v-if="
+                            skillMatches[skillSelected].parameters?.required?.includes(String(name))
+                          "
+                          class="text-secondary"
+                          >required</span
+                        >
                       </dt>
-                      <dd v-if="parameter.description" class="text-secondary">{{ parameter.description }}</dd>
+                      <dd v-if="parameter.description" class="text-secondary">
+                        {{ parameter.description }}
+                      </dd>
                     </template>
                   </dl>
                   <div class="skill-picker-source">Read tool schema before calling</div>
@@ -397,6 +456,34 @@
           </div>
         </div>
         <div
+          v-if="showProfileMenu"
+          :id="profileMenuId"
+          ref="profileMenuRef"
+          class="slash-command-menu"
+          role="listbox"
+          aria-label="Profiles"
+          data-testid="profile-menu"
+        >
+          <button
+            v-for="(profile, index) in profileSuggestions"
+            :key="profile.name"
+            :id="`${profileMenuId}-${index}`"
+            type="button"
+            :class="`slash-command-item profile-menu-item${index === profileMenuSelectedIndex ? ' selected' : ''}`"
+            role="option"
+            :aria-selected="index === profileMenuSelectedIndex"
+            @mousedown.prevent
+            @mouseenter="profileMenuSelectedIndex = index"
+            @click="chooseProfile(index)"
+          >
+            <span class="profile-menu-topline">
+              <span class="slash-command-name">+{{ profile.name }}</span>
+              <span class="profile-menu-meta">{{ profileMeta(profile) }}</span>
+            </span>
+            <span class="slash-command-description">{{ profileDescription(profile) }}</span>
+          </button>
+        </div>
+        <div
           v-if="showSlashMenu"
           ref="slashMenuRef"
           class="slash-command-menu"
@@ -476,14 +563,26 @@
             id="shelley-message-input"
             aria-label="Message input"
             data-testid="message-input"
-            :aria-autocomplete="showSkillMenu || showFileMenu ? 'list' : undefined"
-            :aria-controls="showSkillMenu ? skillMenuId : showFileMenu ? fileMenuId : undefined"
+            :aria-autocomplete="
+              showSkillMenu || showFileMenu || showProfileMenu ? 'list' : undefined
+            "
+            :aria-controls="
+              showSkillMenu
+                ? skillMenuId
+                : showFileMenu
+                  ? fileMenuId
+                  : showProfileMenu
+                    ? profileMenuId
+                    : undefined
+            "
             :aria-activedescendant="
               showSkillMenu && skillMatches.length
                 ? `${skillMenuId}-${skillSelected}`
                 : showFileMenu && fileMatches.length
                   ? `${fileMenuId}-${fileSelected}`
-                  : undefined
+                  : showProfileMenu && profileSuggestions.length
+                    ? `${profileMenuId}-${profileMenuSelectedIndex}`
+                    : undefined
             "
             @input="onTextareaInput"
             @select="syncFileSelection"
@@ -667,7 +766,9 @@
                     <polyline points="12 6 12 12 16 14" />
                   </svg>
                   Queue after agent finishes
-                  <span class="overflow-menu-shortcut"><kbd>{{ queueShortcut }}</kbd></span>
+                  <span class="overflow-menu-shortcut"
+                    ><kbd>{{ queueShortcut }}</kbd></span
+                  >
                 </template>
               </button>
               <!-- Compact the conversation, then queue this message to run once
@@ -740,6 +841,7 @@ import { announceA11y } from "../../services/a11yAnnouncer";
 import type { SecretSpan, SkillDescriptor } from "../../services/api";
 import { useFeatureFlag } from "../composables/featureFlags";
 import { useSecretPreview } from "../composables/secretPreview";
+import type { Profile } from "../../types";
 import { useI18n } from "../composables/i18n";
 import { skillAttachedText, skillOptionLabel, skillRemovedText } from "../../utils/skillSpeech";
 import { pickPlaceholderHint } from "../../utils/placeholderHints";
@@ -763,6 +865,7 @@ import type {
 } from "./recordingDestination";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
 import { isMac } from "../../utils/menuShortcuts";
+import { prettyModelName } from "../../utils/modelNames";
 import {
   CONCRETE_THINKING_LEVELS,
   supportedThinkingLevels,
@@ -840,10 +943,17 @@ const props = withDefaults(
     lazyDraftId?: string | null;
     /** Ready models (id + reasoning capabilities), used to autocomplete the
      * /model command arguments with only the levels the target model accepts. */
-    modelOptions?: ({ id: string } & ReasoningModelCapabilities)[];
+    modelOptions?: ({
+      id: string;
+      default_reasoning_level?: string;
+    } & ReasoningModelCapabilities)[];
     /** Currently selected model id; the levels offered for "/model <level>"
      * (no model argument) are the ones this model accepts. */
     currentModelId?: string;
+    /** Concrete server default used by profiles that do not name a model. */
+    defaultModelId?: string;
+    /** Profiles offered when the message starts with +. */
+    profiles?: Profile[];
     /** Working directory for server-side @ filename completion. */
     cwd?: string;
     /** Child conversations cannot start nested BTW readers. */
@@ -862,6 +972,7 @@ const props = withDefaults(
     autoFocus: false,
     initialRows: 1,
     isChildConversation: false,
+    profiles: () => [],
   },
 );
 
@@ -1119,6 +1230,8 @@ const skillViewport = ref({
 });
 const showQueueMenu = ref(false);
 const slashMenuSelectedIndex = ref(0);
+const profileMenuSelectedIndex = ref(0);
+const profileMenuDismissed = ref(false);
 const slashMenuDismissed = ref(false);
 // Set once the user has moved the highlight in the /model argument menu (via
 // Arrow keys). When they then press Enter we complete the highlighted option
@@ -1127,6 +1240,7 @@ const modelArgMenuNavigated = ref(false);
 
 const queueMenuRef = ref<HTMLDivElement | null>(null);
 const slashMenuRef = ref<HTMLDivElement | null>(null);
+const profileMenuRef = ref<HTMLDivElement | null>(null);
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const screenRecordingAvailable =
@@ -1591,6 +1705,7 @@ function clearAlt() {
 
 // --- @ filename autocomplete --------------------------------------------
 const fileMenuId = useId();
+const profileMenuId = useId();
 const fileMenuRef = ref<HTMLDivElement | null>(null);
 // useFileCompletion keys its results on the session and reacts synchronously,
 // so it must not observe the session mid-update. conversationId and
@@ -1670,7 +1785,8 @@ function interceptSkillSubmission() {
   if (!activeSkillCommand.value) {
     // A restored draft or selected text may put the caret outside the token.
     // A standalone /skills command still opens the picker, never dispatches.
-    if (isDisabled.value || !/^\/skills(?:[ \t]+[^\r\n]*)?$/.test(message.value.trim())) return false;
+    if (isDisabled.value || !/^\/skills(?:[ \t]+[^\r\n]*)?$/.test(message.value.trim()))
+      return false;
     const cursor = message.value.trimEnd().length;
     textareaRef.value?.setSelectionRange(cursor, cursor);
     updateSkillSelection(cursor, cursor);
@@ -1756,6 +1872,10 @@ const {
 });
 
 const menuAnnouncement = computed(() => {
+  if (showProfileMenu.value) {
+    const count = profileSuggestions.value.length;
+    return `${count} profile${count === 1 ? "" : "s"} for this message. Up and Down to choose, Enter or Tab to pick, Escape to dismiss.`;
+  }
   if (showSkillMenu.value) {
     if (skillError.value) return skillError.value;
     if (skillLoading.value) return "Loading skills…";
@@ -1825,6 +1945,67 @@ const showSlashMenu = computed(
     !isDisabled.value &&
     !isShellMode.value,
 );
+
+const profileQuery = computed(() => {
+  const match = message.value.match(/^\+([^\s]*)$/);
+  return match ? match[1].toLowerCase() : null;
+});
+const profileSuggestions = computed(() => {
+  if (profileQuery.value === null) return [];
+  return props.profiles.filter((profile) =>
+    profile.name.toLowerCase().startsWith(profileQuery.value!),
+  );
+});
+const showProfileMenu = computed(
+  () =>
+    profileQuery.value !== null &&
+    !profileMenuDismissed.value &&
+    profileSuggestions.value.length > 0 &&
+    !isDisabled.value &&
+    !isShellMode.value,
+);
+
+watch(profileQuery, () => {
+  profileMenuSelectedIndex.value = 0;
+  profileMenuDismissed.value = false;
+});
+
+async function chooseProfile(index: number) {
+  const profile = profileSuggestions.value[index];
+  if (!profile) return;
+  setMessage(`+${profile.name} `);
+  announceA11y(`This message runs as ${profile.name}; the conversation keeps its settings.`);
+  await nextTick();
+  textareaRef.value?.focus();
+  textareaRef.value?.setSelectionRange(message.value.length, message.value.length);
+}
+
+function profileDescription(profile: Profile): string {
+  return profile.system_prompt.trim().split(/\r?\n/, 1)[0] || "Built-in system prompt";
+}
+
+function profileMeta(profile: Profile): string {
+  const model = profile.model || props.defaultModelId || "";
+  const info = (props.modelOptions ?? []).find((option) => option.id === model);
+  const reasoning = profile.thinking_level || info?.default_reasoning_level || "";
+  return [prettyModelName(model), reasoning].filter(Boolean).join(" · ");
+}
+
+function onProfileMenuOutside(e: MouseEvent) {
+  if (profileMenuRef.value?.contains(e.target as Node) || e.target === textareaRef.value) return;
+  profileMenuDismissed.value = true;
+}
+
+watch(showProfileMenu, (open) => {
+  if (open) document.addEventListener("mousedown", onProfileMenuOutside);
+  else document.removeEventListener("mousedown", onProfileMenuOutside);
+});
+watch(profileMenuSelectedIndex, async () => {
+  await nextTick();
+  profileMenuRef.value
+    ?.querySelector('[aria-selected="true"]')
+    ?.scrollIntoView({ block: "nearest" });
+});
 
 // --- /model argument autocomplete ---------------------------------------
 // As soon as "/model" has been typed (with or without a trailing space), offer
@@ -2283,6 +2464,28 @@ function handleKeyDown(e: KeyboardEvent) {
       return;
     }
   }
+  if (showProfileMenu.value) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      profileMenuDismissed.value = true;
+      return;
+    }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      profileMenuSelectedIndex.value =
+        (profileMenuSelectedIndex.value +
+          (e.key === "ArrowDown" ? 1 : -1) +
+          profileSuggestions.value.length) %
+        profileSuggestions.value.length;
+      return;
+    }
+    if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      void chooseProfile(profileMenuSelectedIndex.value);
+      return;
+    }
+  }
   if (showSlashMenu.value) {
     if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -2446,6 +2649,7 @@ onUnmounted(() => {
   }
   document.removeEventListener("mousedown", onQueueMenuOutside);
   document.removeEventListener("mousedown", onSlashMenuOutside);
+  document.removeEventListener("mousedown", onProfileMenuOutside);
   document.removeEventListener("mousedown", onFileMenuOutside);
   document.removeEventListener("mousedown", onSkillMenuOutside);
   for (const session of sessions) clearAttachments(session);

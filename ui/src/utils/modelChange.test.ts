@@ -26,7 +26,10 @@ assert.equal(
 
 // The Compact in Place button and /goal turn one tool on.
 assert.equal(
-  modelChangeAnnouncement({ tools_on: ["compact_in_place"], text: "Enabled the compact_in_place tool." }),
+  modelChangeAnnouncement({
+    tools_on: ["compact_in_place"],
+    text: "Enabled the compact_in_place tool.",
+  }),
   "Tools turned on: compact_in_place.",
 );
 
@@ -34,8 +37,20 @@ assert.equal(
 assert.equal(modelChangeAnnouncement({ text: "Current model: predictable" }), "");
 assert.equal(modelChangeAnnouncement(modelChangeData({ user_data: "not json" })), "");
 assert.equal(
-  modelChangeAnnouncement(modelChangeData({ user_data: JSON.stringify({ profile_to: "Default" }) })),
+  modelChangeAnnouncement(
+    modelChangeData({ user_data: JSON.stringify({ profile_to: "Default" }) }),
+  ),
   "Profile changed to Default.",
+);
+
+// A +Profile turn's boundaries say whose settings run, not a change.
+assert.equal(
+  modelChangeAnnouncement({ profile_to: "Probe", profile_mention_phase: "start" }),
+  "Running as Probe.",
+);
+assert.equal(
+  modelChangeAnnouncement({ profile_to: "Default", profile_mention_phase: "end" }),
+  "Back to Default.",
 );
 
 console.log("modelChange announcements passed");

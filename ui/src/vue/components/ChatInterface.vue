@@ -472,6 +472,8 @@
         :lazy-draft-id="lazyDraftId"
         :model-options="readyModels"
         :current-model-id="selectedModel"
+        :default-model-id="profileDefaultModel"
+        :profiles="agentWorking || currentConversation?.parent_conversation_id ? [] : profiles"
         :is-child-conversation="!!currentConversation?.parent_conversation_id"
         :next-prompt-suggestion="nextPromptSuggestion"
         @clear-injected-text="
@@ -767,7 +769,7 @@ import {
   type OtherUsageRow,
   type UsageEntry,
 } from "../../utils/tokenCostGraph";
-import { coalesceMessages, type CoalescedItem } from "./coalesce";
+import { coalesceMessages, profileTurnBoundaries, type CoalescedItem } from "./coalesce";
 import type { RenderNode, RenderChunk, GenerationBlock } from "./renderNode";
 import type { EphemeralTerminal } from "./terminalTypes";
 import { isInteractiveShellLaunch } from "./terminalHelpers";
@@ -1206,6 +1208,7 @@ const readyModelIds = computed(() => models.value.filter((m) => m.ready).map((m)
 // Ready models with reasoning capabilities, for the same autocomplete to offer
 // only levels the target model accepts.
 const readyModels = computed(() => models.value.filter((m) => m.ready));
+const profileDefaultModel = computed(() => serverDefaultModel() || pickReadyModel(models.value));
 
 // Copy for the empty-model-list state. The server tells us WHY the list is
 // empty (missing exe.dev reflection/llm integration, or not on exe.dev at
@@ -3913,6 +3916,8 @@ watch(
 // Settings markers are spoken as they arrive (see ModelChangeMessage), never
 // when a conversation loads: the first messages seen for a conversation are
 // the baseline, and only markers after them are announced.
+// The server's warning for a queued +Profile message that cannot start.
+const QUEUED_PROFILE_BLOCKED = "Queued message could not start:";
 let spokenMarkers: { id: string; seq: number } | null = null;
 watch(
   () => [props.conversationId, loading.value, messages.value.at(-1)?.sequence_id] as const,
@@ -3928,14 +3933,24 @@ watch(
       spokenMarkers = { id, seq: lastSeq };
       return;
     }
-    const fresh: string[] = [];
-    for (let i = list.length - 1; i >= 0 && list[i].sequence_id > spokenMarkers.seq; i--) {
-      if (list[i].type !== "modelchange") continue;
-      const text = modelChangeAnnouncement(modelChangeData(list[i]));
-      if (text) fresh.unshift(text);
+    // A +Profile turn's closing boundary is drawn from the reply that ends
+    // it (see profileTurnBoundaries), so it is spoken with that reply.
+    const marked = profileTurnBoundaries(list);
+    const fresh: { text: string; urgent: boolean }[] = [];
+    for (let i = marked.length - 1; i >= 0 && marked[i].sequence_id > spokenMarkers.seq; i--) {
+      const message = marked[i];
+      if (message.type === "modelchange" || message.type === "profileturn") {
+        const text = modelChangeAnnouncement(modelChangeData(message));
+        if (text) fresh.unshift({ text, urgent: false });
+      } else if (message.type === "warning") {
+        // A queued +Profile message that cannot run holds the queue until it
+        // is fixed or cancelled; say so at once.
+        const text = modelChangeData(message).text ?? "";
+        if (text.startsWith(QUEUED_PROFILE_BLOCKED)) fresh.unshift({ text, urgent: true });
+      }
     }
     spokenMarkers.seq = Math.max(spokenMarkers.seq, lastSeq);
-    for (const text of fresh) announceA11y(text);
+    for (const { text, urgent } of fresh) announceA11y(text, urgent ? "assertive" : "polite");
   },
 );
 

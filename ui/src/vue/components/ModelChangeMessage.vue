@@ -14,13 +14,19 @@
        chips are for the eye. -->
   <div
     v-if="isSwitch"
-    class="message message-gitinfo msg-modelchange-container msg-modelchange-switch"
+    :class="[
+      'message',
+      'message-gitinfo',
+      'msg-modelchange-container',
+      'msg-modelchange-switch',
+      { 'msg-profile-mention-boundary': profileMentionPhase },
+    ]"
     data-testid="message-modelchange"
   >
     <span class="sr-only">{{ switchAnnouncement }}</span>
-    <span class="msg-modelchange-icon" aria-hidden="true">🤖</span>
+    <span v-if="!profileMentionPhase" class="msg-modelchange-icon" aria-hidden="true">🤖</span>
     <span v-if="data.profile_to" class="msg-modelchange-group" aria-hidden="true">
-      <span class="msg-modelchange-label">profile</span>
+      <span class="msg-modelchange-label">{{ profileLabel }}</span>
       <span class="msg-modelchange-chip msg-modelchange-to">{{ data.profile_to }}</span>
     </span>
     <span v-if="modelChanged" class="msg-modelchange-group" aria-hidden="true">
@@ -76,6 +82,14 @@ const props = defineProps<{ message: MessageType }>();
 
 const data = computed(() => modelChangeData(props.message));
 const text = computed(() => data.value.text || "Model changed");
+const profileMentionPhase = computed(() => data.value.profile_mention_phase || "");
+const profileLabel = computed(() =>
+  profileMentionPhase.value === "start"
+    ? "running as"
+    : profileMentionPhase.value === "end"
+      ? "back to"
+      : "profile",
+);
 const modelChanged = computed(() => !!data.value.to);
 const tools = computed(() => [
   ...(data.value.tools_on || []).map((name) => ({ name, on: true })),

@@ -16,6 +16,9 @@ export interface ModelChangeData {
   tools_off?: string[];
   compact_nudge_tokens?: number;
   system_prompt_changed?: boolean;
+  /** Set on a "profileturn" marker: a +Profile message's one turn starts
+   *  ("running as") or ends ("back to"). Not a settings change. */
+  profile_mention_phase?: "start" | "end";
   text?: string;
 }
 
@@ -52,6 +55,9 @@ export function isSettingsChange(d: ModelChangeData): boolean {
 /** One sentence for a settings change, since its chips ("+", "−", arrows)
  *  read poorly one by one; "" for an informational marker. */
 export function modelChangeAnnouncement(d: ModelChangeData): string {
+  if (d.profile_mention_phase && d.profile_to) {
+    return `${d.profile_mention_phase === "start" ? "Running as" : "Back to"} ${d.profile_to}.`;
+  }
   if (!isSettingsChange(d)) return "";
   const parts: string[] = [];
   if (d.profile_to) parts.push(`profile changed to ${d.profile_to}`);

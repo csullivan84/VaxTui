@@ -38,7 +38,11 @@ test("profile radios move focus with the arrows and switch only when chosen", as
     // Arrows walk the radios without switching: switching a conversation's
     // profile interrupts its turn.
     const target = pills.getByRole("radio", { name, exact: true });
-    for (let i = 0; i < 20 && !(await target.evaluate((el) => el === document.activeElement)); i++) {
+    for (
+      let i = 0;
+      i < 20 && !(await target.evaluate((el) => el === document.activeElement));
+      i++
+    ) {
       await page.keyboard.press("ArrowRight");
     }
     await expect(target).toBeFocused();
@@ -101,10 +105,7 @@ test("profile actions are named, and deleting asks with focus on the answer", as
   }
 });
 
-test("editing a profile starts in the editor and returns to its row", async ({
-  page,
-  request,
-}) => {
+test("editing a profile starts in the editor and returns to its row", async ({ page, request }) => {
   const name = `VO edit ${Date.now()}`;
   expect((await request.post("/api/profiles", { data: { name } })).ok()).toBeTruthy();
   const spoken = await captureSpeech(page);
@@ -121,9 +122,7 @@ test("editing a profile starts in the editor and returns to its row", async ({
     await expect(dialog.locator(".modal-title")).toHaveText(`Profile: ${name}`);
     await expect(dialog.locator(".profiles-editor")).toContainText("Model");
     await expect
-      .poll(() =>
-        page.evaluate(() => !!document.activeElement?.closest(".profiles-editor")),
-      )
+      .poll(() => page.evaluate(() => !!document.activeElement?.closest(".profiles-editor")))
       .toBe(true);
 
     // A template problem is described on the textarea, not shouted while
@@ -134,9 +133,7 @@ test("editing a profile starts in the editor and returns to its row", async ({
     await expect(prompt).toHaveAccessibleDescription("Line 1: unknown variable .WorkingDir");
     await expect(dialog.locator('[role="alert"]', { hasText: "unknown variable" })).toHaveCount(0);
     await prompt.blur();
-    await expect
-      .poll(spoken)
-      .toContain("Template problem. Line 1: unknown variable .WorkingDir");
+    await expect.poll(spoken).toContain("Template problem. Line 1: unknown variable .WorkingDir");
     await prompt.fill("Be brief in {{.WorkingDirectory}}.");
     await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled();
     await dialog.getByRole("button", { name: "Save" }).click();
@@ -193,4 +190,51 @@ test("a settings change is spoken when it arrives, not when the conversation loa
   ).toBeTruthy();
   await expect.poll(spoken).toContain("Tools turned on: browser.");
   expect(await spoken()).not.toContain("Tools turned off: browser.");
+});
+
+test("a +Profile message is offered as a combobox and its turn is spoken", async ({
+  page,
+  request,
+}) => {
+  const name = `VOturn${Date.now()}`;
+  expect((await request.post("/api/profiles", { data: { name } })).ok()).toBeTruthy();
+  const spoken = await captureSpeech(page);
+  try {
+    const { slug } = await createConversationViaAPIWithDetails(request, "echo: before the turn");
+    await page.goto(`/c/${slug}`);
+    await expect(page.getByText("before the turn").first()).toBeVisible();
+
+    // The suggestions belong to the message box, the way skills and files do:
+    // focus stays in the text, and the highlighted profile is its active
+    // descendant.
+    const input = page.getByTestId("message-input");
+    await input.fill(`+${name.slice(0, -2)}`);
+    const menu = page.getByTestId("profile-menu");
+    const option = menu.getByRole("option", { selected: true });
+    await expect(option).toContainText(`+${name}`);
+    await expect(input).toHaveAttribute("aria-autocomplete", "list");
+    await expect(input).toHaveAttribute("aria-controls", (await menu.getAttribute("id"))!);
+    await expect(input).toHaveAttribute(
+      "aria-activedescendant",
+      (await option.getAttribute("id"))!,
+    );
+    await expect
+      .poll(spoken)
+      .toContainEqual(expect.stringMatching(/^1 profile for this message\./));
+    await input.press("Enter");
+    await expect(input).toHaveValue(`+${name} `);
+    await expect(input).toBeFocused();
+    await expect
+      .poll(spoken)
+      .toContain(`This message runs as ${name}; the conversation keeps its settings.`);
+
+    // The turn's start and end are each said once, as they happen.
+    await input.pressSequentially("echo: profile turn");
+    await input.press("Enter");
+    await expect(page.getByText("profile turn").last()).toBeVisible();
+    await expect.poll(spoken).toContain(`Running as ${name}.`);
+    await expect.poll(spoken).toContainEqual(expect.stringMatching(/^Back to /));
+  } finally {
+    await request.delete(`/api/profiles/${encodeURIComponent(name)}`);
+  }
 });
