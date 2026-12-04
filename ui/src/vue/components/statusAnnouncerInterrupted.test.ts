@@ -65,7 +65,8 @@ const pairBuild = await build({
             }),
             h(ChatStatusContent, {
               conversationId: "fixture-conversation", streamStatus: props.streamStatus,
-              error: props.error, agentWorking: props.agentWorking, interrupted: props.interrupted,
+              error: props.error, agentWorking: props.agentWorking, working: props.agentWorking,
+              interrupted: props.interrupted,
               resumingInterrupted: false, cancelling: false, selectedCwd: "/fixture",
               contextWindowSize: 0, maxContextTokens: 0, usageEntries: [], otherUsageRows: [],
               messages: [], hostname: "fixture", models: props.noModels ? [] : [{ id: "fixture-model" }],
