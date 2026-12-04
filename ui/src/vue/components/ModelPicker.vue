@@ -2,7 +2,9 @@
      One quiet control replaces the previous pair of labeled dropdowns: the
      trigger reads "Claude Opus 4.8 · medium" and opens a single popover with
      search, the model list, an inline reasoning-effort pill row, and a
-     "Manage models…" / refresh footer.
+     "Manage models…" / refresh footer. As the settings knob it also shows
+     the tools in effect and the profiles, with what differs from the
+     profile the settings came from.
 
      Design notes for the default (non-customized) install:
      - Model ids are humanized via prettyModelLabels (claude-opus-4.8 ->
@@ -52,7 +54,7 @@
     :focus-on-hover="false"
     @update:model-value="handleSelect"
     @filter="onFilter"
-    @hide="filterValue = ''"
+    @hide="onHide"
   >
     <template #value>
       <span class="model-picker-value">
@@ -152,6 +154,146 @@
           </div>
         </div>
       </template>
+      <!-- Clicks stay in here: a choice re-renders the panel, and PrimeVue,
+           finding the clicked element gone from it, would take the click for
+           one outside and close the panel. -->
+      <div v-if="knob" class="model-picker-knob" @click.stop>
+        <div class="model-picker-divider" />
+        <section
+          class="model-picker-section"
+          data-testid="model-picker-tools"
+          :aria-labelledby="toolsLabelId"
+        >
+          <div class="model-picker-section-head">
+            <span :id="toolsLabelId">{{ t("toolsLabel") }}</span>
+            <button
+              class="model-picker-link"
+              type="button"
+              :aria-label="t('editToolsAction')"
+              @click="handleKnob(knob.configureTools)"
+            >
+              {{ t("editAction") }}
+            </button>
+          </div>
+          <div class="model-picker-section-text">
+            {{ knob.toolChanges.length ? describe(knob.toolChanges) : t("toolsAtDefaults") }}
+          </div>
+        </section>
+        <section
+          v-if="knob.profiles.length > 0"
+          class="model-picker-section"
+          data-testid="model-picker-profiles"
+          :aria-labelledby="profileLabelId"
+        >
+          <div class="model-picker-section-head">
+            <span :id="profileLabelId">{{ t("profileLabel") }}</span>
+            <button
+              class="model-picker-link"
+              type="button"
+              :aria-label="t('editProfilesAction')"
+              @click="handleKnob(knob.editProfiles)"
+            >
+              {{ t("editAction") }}
+            </button>
+          </div>
+          <!-- Radios that move focus with the arrows but switch only on
+               Space, Enter or a click: switching a conversation's profile
+               interrupts its turn, which a pass over the choices must not. -->
+          <div
+            ref="profilePills"
+            class="model-picker-profile-pills"
+            role="radiogroup"
+            :aria-labelledby="profileLabelId"
+          >
+            <button
+              v-for="p in knob.profiles"
+              :key="p.name"
+              type="button"
+              role="radio"
+              :aria-checked="p.name === knob.profile"
+              :tabindex="p.name === tabbableProfile ? 0 : -1"
+              :class="[
+                'model-picker-profile-pill',
+                {
+                  active: p.name === knob.profile,
+                  modified: p.name === knob.profile && knob.changes.length > 0,
+                },
+              ]"
+              @click="profileAction(() => knob!.selectProfile(p.name), switchedTo(p.name))"
+              @keydown="onProfileKeydown"
+            >
+              {{ p.name }}
+            </button>
+          </div>
+          <div
+            v-if="knob.changes.length > 0 || !profileSaved"
+            class="model-picker-profile-changed"
+            data-testid="model-picker-profile-changed"
+          >
+            <div class="model-picker-section-text">{{ changedText }}</div>
+            <form
+              v-if="newProfileName !== null"
+              class="model-picker-profile-new"
+              @submit.prevent="
+                profileAction(
+                  () => knob!.saveAsProfile(newProfileName!.trim()),
+                  `Saved as profile ${newProfileName!.trim()}`,
+                )
+              "
+            >
+              <input
+                ref="newProfileInput"
+                v-model="newProfileName"
+                class="model-picker-profile-name"
+                :placeholder="t('profileNewName')"
+                :aria-label="t('profileNewName')"
+                autocomplete="off"
+                @keydown.escape.stop="cancelSaveAsNew"
+              />
+              <button class="model-picker-link" type="submit" :disabled="!newProfileName.trim()">
+                {{ t("save") }}
+              </button>
+              <button class="model-picker-link" type="button" @click="cancelSaveAsNew">
+                {{ t("cancel") }}
+              </button>
+            </form>
+            <div v-else class="model-picker-profile-actions">
+              <button
+                v-if="profileSaved"
+                class="model-picker-link"
+                type="button"
+                @click="profileAction(() => knob!.updateProfile(), `Saved profile ${knob!.profile}`)"
+              >
+                {{ t("profileUpdate").replace("{name}", knob.profile) }}
+              </button>
+              <button
+                ref="saveAsNewButton"
+                class="model-picker-link"
+                type="button"
+                @click="startSaveAsNew"
+              >
+                {{ t("profileSaveAsNew") }}
+              </button>
+              <button
+                v-if="profileSaved"
+                class="model-picker-link"
+                type="button"
+                @click="
+                  profileAction(
+                    () => knob!.selectProfile(knob!.profile),
+                    `Reverted to profile ${knob!.profile}`,
+                  )
+                "
+              >
+                {{ t("profileRevert") }}
+              </button>
+            </div>
+          </div>
+          <div v-if="profileError" class="model-picker-profile-error" role="alert">
+            {{ profileError }}
+          </div>
+        </section>
+      </div>
       <template v-if="catalogActions">
         <div class="model-picker-divider" />
         <div class="model-picker-footer-row">
@@ -185,7 +327,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Select from "primevue/select";
 import { statusPickerDt } from "./statusPickerDt";
 import { prettyModelLabels } from "../../utils/modelNames";
@@ -194,6 +336,9 @@ import { useI18n } from "../composables/i18n";
 import type { Model } from "../../types";
 import { ConversationsListKey } from "../composables/subagentLive";
 import { recentModelCombinations, type RecentThinkingLevel } from "./recentModelCombinations";
+import type { SettingsDifference, SettingsKnob } from "../composables/profiles";
+import { COMPACT_IN_PLACE_TOOL } from "./autoCompaction";
+import { announceA11y } from "../../services/a11yAnnouncer";
 
 type PickerModel = Model & { label: string };
 type PickerOption = PickerModel & {
@@ -242,6 +387,9 @@ const props = withDefaults(
      *  ARIA has to come from here because the disabled element is the thing
      *  assistive tech actually focuses. */
     disabledReason?: string;
+    /** Makes the picker the settings knob: profiles, tools, and the profiles
+     *  manager join models and reasoning. */
+    knob?: SettingsKnob;
   }>(),
   {
     disabled: false,
@@ -272,6 +420,8 @@ const onMobileChange = (event: MediaQueryListEvent) => {
 mobileMq.addEventListener("change", onMobileChange);
 onBeforeUnmount(() => mobileMq.removeEventListener("change", onMobileChange));
 const effortLabelId = `model-picker-effort-label-${Math.random().toString(36).slice(2, 8)}`;
+const toolsLabelId = `${effortLabelId}-tools`;
+const profileLabelId = `${effortLabelId}-profile`;
 const conversations = inject(ConversationsListKey);
 if (!conversations) throw new Error("ModelPicker requires ConversationsListKey");
 
@@ -543,4 +693,142 @@ function handleManageModels() {
 function handleRefreshModels() {
   emit("refreshModels");
 }
+
+// ---- settings knob -----------------------------------------------------
+
+// An action that opens a dialog. Focus goes back on the trigger first, so the
+// dialog returns it there.
+function handleKnob(action: () => void) {
+  selectRef.value?.hide(true);
+  action();
+}
+
+// Whether the settings' profile is still saved; it may have been deleted, or
+// a conversation from before profiles has none.
+const profileSaved = computed(
+  () => !!props.knob?.profiles.some((p) => p.name === props.knob?.profile),
+);
+const tabbableProfile = computed(() =>
+  profileSaved.value ? props.knob?.profile : props.knob?.profiles[0]?.name,
+);
+const newProfileName = ref<string | null>(null);
+const newProfileInput = ref<HTMLInputElement | null>(null);
+const saveAsNewButton = ref<HTMLButtonElement | null>(null);
+const profilePills = ref<HTMLElement | null>(null);
+let profileBusy = false;
+const profileError = ref("");
+
+function switchedTo(name: string): string {
+  return name === props.knob?.profile && props.knob.changes.length > 0
+    ? `Reverted to profile ${name}`
+    : `Profile ${name}`;
+}
+
+// Saving the settings into a profile, or switching profiles, from the panel.
+// The panel stays open to show the result; done says it, and a failure says
+// why there.
+async function profileAction(action: () => Promise<void>, done: string) {
+  if (profileBusy) return;
+  profileBusy = true;
+  profileError.value = "";
+  try {
+    await action();
+    newProfileName.value = null;
+    announceA11y(done);
+  } catch (err) {
+    profileError.value = err instanceof Error ? err.message : String(err);
+  } finally {
+    profileBusy = false;
+  }
+  // The action may have taken its button away (Revert and Update take the
+  // whole row), which leaves focus on <body>, out of reach of the panel's
+  // Escape; it goes to the profile in use.
+  await nextTick();
+  if (document.activeElement && document.activeElement !== document.body) return;
+  focusProfilePill();
+}
+function focusProfilePill() {
+  const pills = profilePills.value;
+  (
+    pills?.querySelector<HTMLElement>('[aria-checked="true"]') ?? pills?.querySelector("button")
+  )?.focus();
+}
+function onProfileKeydown(event: KeyboardEvent) {
+  const buttons = [
+    ...(profilePills.value?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? []),
+  ];
+  const index = buttons.indexOf(event.currentTarget as HTMLButtonElement);
+  let next: number;
+  switch (event.key) {
+    case "ArrowRight":
+    case "ArrowDown":
+      next = (index + 1) % buttons.length;
+      break;
+    case "ArrowLeft":
+    case "ArrowUp":
+      next = (index - 1 + buttons.length) % buttons.length;
+      break;
+    case "Home":
+      next = 0;
+      break;
+    case "End":
+      next = buttons.length - 1;
+      break;
+    default:
+      return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  buttons[next]?.focus();
+}
+function onHide() {
+  filterValue.value = "";
+  newProfileName.value = null;
+  profileError.value = "";
+}
+async function startSaveAsNew() {
+  newProfileName.value = "";
+  await nextTick();
+  newProfileInput.value?.focus();
+}
+async function cancelSaveAsNew() {
+  newProfileName.value = null;
+  await nextTick();
+  saveAsNewButton.value?.focus();
+}
+
+// What differs, in words: "Claude Opus 5.5 → GLM 5.3, browser off".
+function describe(changes: SettingsDifference[]): string {
+  const level = (l: string) => l || t("effortAuto");
+  const swap = (key: Parameters<typeof t>[0], from: string, to: string) =>
+    t(key).replace("{from}", from).replace("{to}", to);
+  return changes
+    .map((c) => {
+      switch (c.kind) {
+        case "model":
+          return `${labels.value.get(c.from) || c.from} → ${labels.value.get(c.to) || c.to}`;
+        case "reasoning":
+          return swap("changeReasoning", level(c.from), level(c.to));
+        case "tool":
+          return t(c.on ? "changeToolOn" : "changeToolOff").replace(
+            "{name}",
+            c.name === COMPACT_IN_PLACE_TOOL ? t("autoCompactionName") : c.name,
+          );
+        case "nudge":
+          return swap("changeNudge", `${c.from / 1000}k`, `${c.to / 1000}k`);
+        case "systemPrompt":
+          return t("changeSystemPrompt");
+      }
+    })
+    .join(", ");
+}
+
+const changedText = computed(() => {
+  const knob = props.knob;
+  if (!knob) return "";
+  if (!profileSaved.value) {
+    return t(knob.profile ? "profileDeleted" : "profileUnsaved").replace("{name}", knob.profile);
+  }
+  return `${t("profileDiffersFrom").replace("{name}", knob.profile)}: ${describe(knob.changes)}`;
+});
 </script>

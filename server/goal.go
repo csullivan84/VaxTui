@@ -350,7 +350,7 @@ func (s *Server) startGoal(ctx context.Context, cm *ConversationManager, service
 	}
 	s.cancelGoalCheck(cm.conversationID)
 	if !hadTool {
-		if err := cm.recordModelChangeMarker(ctx, ModelChangeUserData{ToolEnabled: claudetool.GoalDoneName, Text: "Enabled the goal_done tool for the goal."}); err != nil {
+		if err := cm.recordModelChangeMarker(ctx, ModelChangeUserData{ToolsOn: []string{claudetool.GoalDoneName}, Text: "Enabled the goal_done tool for the goal."}); err != nil {
 			cm.logger.Error("goal_done enabled, but its marker was not recorded", "error", err)
 		}
 	}

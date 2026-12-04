@@ -144,6 +144,12 @@ type NotificationChannel struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+type Profile struct {
+	Name      string `json:"name"`
+	IsDefault bool   `json:"is_default"`
+	Settings  string `json:"settings"`
+}
+
 type Workspace struct {
 	ID        string    `json:"id"`
 	Slug      string    `json:"slug"`

@@ -192,7 +192,11 @@ test.describe("Model picker (PrimeVue)", () => {
       });
     });
 
-    await page.addInitScript(() => localStorage.setItem("shelley.thinkingLevel.v2", "high"));
+    // The composer has taken on the default profile already; its picks stand.
+    await page.addInitScript(() => {
+      localStorage.setItem("shelley.thinkingLevel.v2", "high");
+      localStorage.setItem("shelley.profileApplied", "Default");
+    });
     await page.goto("/new");
     const picker = page.locator(".model-picker.p-select");
     await expect(picker).toBeVisible({ timeout: 10000 });

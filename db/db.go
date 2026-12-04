@@ -296,9 +296,6 @@ type ConversationOptions struct {
 	// discord, ntfy) for this conversation. Useful for cron-style or
 	// self-invoked conversations that shouldn't ping the user.
 	DisableNotifications bool `json:"disable_notifications,omitempty"`
-	// SystemPrompt, if set, is the conversation's system prompt in place of
-	// the generated one.
-	SystemPrompt string `json:"system_prompt,omitempty"`
 	// CompactNudgeTokens is the context size at which the agent is first told
 	// the size of its context while the compact_in_place tool is enabled.
 	// Zero means the default (250k).
@@ -312,6 +309,13 @@ type ConversationOptions struct {
 	// toward until a verify command and a reviewer accept it. Internal: only
 	// the /goal command sets it.
 	Goal *Goal `json:"goal,omitempty"`
+	// Profile names the profile the settings were last taken from. It is a
+	// label: the settings themselves are stored here and in the model column.
+	Profile string `json:"profile,omitempty"`
+	// SystemPrompt is the text/template the system prompt is rendered from,
+	// set by a profile, the user, or a channel's first message. Empty means
+	// the built-in one.
+	SystemPrompt string `json:"system_prompt,omitempty"`
 }
 
 // ParseConversationOptions parses a JSON string into ConversationOptions.
@@ -1699,7 +1703,7 @@ const (
 // CreateMessageParams contains parameters for creating a message
 type CreateMessageParams struct {
 	// AfterInsert can persist related state in the same transaction.
-	AfterInsert    func(context.Context, *generated.Queries) error
+	AfterInsert func(context.Context, *generated.Queries) error
 	// MessageID, when set, is the new row's message_id; otherwise a fresh
 	// UUID is assigned. The agent loop picks a reply's id before the reply
 	// streams so clients can match stream deltas to the row (see

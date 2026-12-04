@@ -55,8 +55,9 @@ func compactedContext(logger logWarner, rows []generated.Message) (history []con
 			continue
 		}
 		if row.Type == string(db.MessageTypeSystem) {
-			// A compaction may store a fresh system prompt (see
-			// createInPlaceCompaction); the latest one is in effect.
+			// A compaction or a settings change may store a fresh system
+			// prompt (see createInPlaceCompaction and ApplySettings); the
+			// latest one is in effect.
 			system = []llm.Message{msg}
 			continue
 		}
@@ -230,7 +231,10 @@ func (cm *ConversationManager) createInPlaceCompaction(ctx context.Context, c db
 		BumpTimestamp:  true,
 	}}
 	if len(system) > 0 {
-		prompt, err := cm.renderSystemPrompt(ctx)
+		cm.mu.Lock()
+		opts := cm.conversationOptions
+		cm.mu.Unlock()
+		prompt, err := cm.renderSystemPrompt(ctx, opts)
 		if err != nil {
 			return nil, fmt.Errorf("render system prompt: %w", err)
 		}

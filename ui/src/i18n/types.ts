@@ -229,6 +229,27 @@ export interface TranslationKeys {
   showFewerModels: string;
   manageModelsAction: string;
   effortLabel: string;
+  toolsLabel: string;
+  toolsAtDefaults: string;
+  profileLabel: string;
+  editAction: string;
+  editToolsAction: string;
+  editProfilesAction: string;
+  profileDiffersFrom: string;
+  profileUpdate: string;
+  profileSaveAsNew: string;
+  profileRevert: string;
+  profileDeleted: string;
+  profileUnsaved: string;
+  profileNewName: string;
+  changeReasoning: string;
+  autoCompaction: string;
+  /** The name inside a sentence, as in "auto compaction on". */
+  autoCompactionName: string;
+  changeToolOn: string;
+  changeToolOff: string;
+  changeNudge: string;
+  changeSystemPrompt: string;
   effortAuto: string;
   modelSwitchBusy: string;
   modelSwitchHint: string;
