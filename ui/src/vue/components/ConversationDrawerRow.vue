@@ -93,6 +93,31 @@
         <!-- When it last changed, in a column right-aligned beside the ⋯, whose
              place every row keeps so the times line up. -->
         <CompactTime :timestamp="conversation.updated_at" />
+        <!-- While search is open, rows with chapters can show them; the
+             others keep the column so the times line up. -->
+        <button
+          v-if="chaptersAvailable"
+          type="button"
+          class="btn-icon-sm drawer-chapters-toggle"
+          aria-label="Chapters"
+          :aria-expanded="chaptersExpanded"
+          :aria-controls="chaptersId"
+          v-tooltip.top="chaptersExpanded ? 'Hide chapters' : 'Show chapters'"
+          @click.stop="chaptersExpanded = !chaptersExpanded"
+          @auxclick.stop
+          @keydown.enter.stop
+          @keydown.space.stop
+        >
+          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              d="M4 6h16M8 12h12M8 18h12"
+            />
+          </svg>
+        </button>
+        <span v-else-if="chapterSlot" class="drawer-chapters-slot" aria-hidden="true" />
         <div class="conversation-actions drawer-actions-row drawer-actions-top">
           <template v-if="hasActions">
             <Button
@@ -391,6 +416,16 @@
     </div>
   </div>
 
+  <ConversationThemes
+    v-if="chaptersAvailable && chaptersExpanded"
+    :id="chaptersId"
+    :conversation-id="conversation.conversation_id"
+    :conversation-slug="conversation.slug"
+    :conversation-title="conversation.slug || 'untitled'"
+    :chapters="chapters"
+    :search-text="ctx.searchText.value"
+  />
+
   <!-- Subagents -->
   <div
     v-if="!itemArchived && isExpanded && conversationSubagents.length > 0"
@@ -456,6 +491,7 @@ import Button from "primevue/button";
 import Menu from "primevue/menu";
 import OverflowDotsIcon from "./OverflowDotsIcon.vue";
 import CompactTime from "./CompactTime.vue";
+import ConversationThemes from "./ConversationThemes.vue";
 import type { Conversation, ConversationWithState } from "../../types";
 import { isImeComposing } from "../../utils/imeComposing";
 import { formatAbsolute } from "../../utils/messageTime";
@@ -555,6 +591,27 @@ const isPlaceholder = computed(() => props.conversation.conversation_id === COMP
 
 const deletable = computed(
   () => isDraft.value && (!isPlaceholder.value || !!composerPreview?.leavable.value),
+);
+
+const chapters = computed(() => ctx.chapterIndex.value[props.conversation.conversation_id] ?? []);
+const chapterSlot = computed(() => ctx.searchOpen.value && !ctx.selectionMode.value);
+const chaptersAvailable = computed(
+  () =>
+    chapterSlot.value &&
+    !isDraft.value &&
+    chapters.value.length > 0 &&
+    (!ctx.searchText.value.trim() ||
+      ctx.chapterScores.value.has(props.conversation.conversation_id)),
+);
+const chaptersId = computed(() => `conversation-chapters-${props.conversation.conversation_id}`);
+// Outlines start collapsed in an empty search and open for a typed one.
+const chaptersExpanded = ref(false);
+watch(
+  [() => ctx.searchOpen.value, () => ctx.searchText.value],
+  ([open, text]) => {
+    chaptersExpanded.value = open && !!text.trim();
+  },
+  { immediate: true },
 );
 
 const isActive = computed(

@@ -5639,7 +5639,8 @@ select:disabled {
   cursor: pointer;
 }
 
-.status-button svg {
+.status-button svg,
+.drawer-chapters-toggle svg {
   width: 0.875rem;
   height: 0.875rem;
 }
@@ -6205,6 +6206,18 @@ svg {
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
+}
+.toc-entry-chapter {
+  margin-top: 8px;
+  border-top: 1px solid var(--border);
+  font-weight: 700;
+  height: auto;
+  min-height: 36px;
+  padding: 10px 0.875rem 7px;
+}
+.toc-entry-chapter .toc-entry-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .toc-entry-top .toc-entry-label,
 .toc-entry-bottom .toc-entry-label {
@@ -14624,6 +14637,59 @@ kbd {
   align-self: flex-start;
   flex-shrink: 0;
   min-width: 1.75rem;
+}
+
+/* A chapters toggle, or its place on rows without chapters. */
+.drawer-chapters-toggle,
+.drawer-chapters-slot {
+  flex-shrink: 0;
+  width: 1.25rem;
+  min-width: 1.25rem;
+}
+
+.drawer-chapters-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+}
+
+.drawer-chapters-toggle[aria-expanded="true"] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.conversation-themes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  list-style: none;
+  margin: 0 0.5rem 0.5rem 1.25rem;
+  padding: 0 0 0 0.75rem;
+  border-left: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  font-size: var(--font-size-12);
+  line-height: 1.5;
+}
+
+.conversation-themes-list a {
+  display: block;
+  color: inherit;
+  opacity: 0.85;
+  text-decoration: none;
+  padding: 0.25rem 0.375rem;
+  margin: -0.25rem -0.375rem;
+  border-radius: 0.25rem;
+}
+
+.conversation-themes-list a:hover,
+.conversation-themes-list a:focus-visible {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  text-decoration: underline;
+}
+
+.conversation-themes-list a.conversation-chapter-match {
+  opacity: 1;
+  font-weight: 600;
 }
 
 .conversation-time {

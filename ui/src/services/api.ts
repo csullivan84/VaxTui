@@ -25,6 +25,7 @@ import {
   TemplateProblem,
 } from "../types";
 import type { CostTier } from "../utils/tokenCostGraph";
+import type { Chapter, ChapterIndex } from "../utils/chapterSearch";
 import { ownError, responseDetail } from "./responseDetail";
 
 // A failed request's error, its message "<prefix>: <responseDetail>".
@@ -416,6 +417,27 @@ class ApiService {
 
   // searchConversationsFTS performs a full-text search across both active AND
   // archived top-level conversations, using SQLite FTS5 over message bodies.
+  // A conversation's chapters, oldest first, each anchored to the message it
+  // starts at.
+  async getConversationChapters(conversationId: string): Promise<Chapter[]> {
+    const response = await fetch(
+      `${this.baseUrl}/conversation/${encodeURIComponent(conversationId)}/themes`,
+    );
+    if (!response.ok) {
+      throw await responseError(response, "Failed to load chapters");
+    }
+    return (await response.json()).chapters;
+  }
+
+  // The chapters of every top-level conversation that has any.
+  async getConversationChapterIndex(): Promise<ChapterIndex> {
+    const response = await fetch(`${this.baseUrl}/conversations/themes`);
+    if (!response.ok) {
+      throw await responseError(response, "Failed to load chapters");
+    }
+    return response.json();
+  }
+
   async searchConversationsFTS(
     query: string,
     signal?: AbortSignal,

@@ -45,13 +45,18 @@
       <span class="toc-popover-title">Jump to…</span>
     </div>
     <div ref="listRef" class="toc-popover-list">
+      <p v-if="chaptersError" role="alert">{{ chaptersError }}</p>
       <button
         v-for="entry in entries"
         :key="entry.id"
         :class="`toc-entry toc-entry-${entry.kind}${entry.category ? ' toc-category-' + entry.category : ''}${activeId === entry.id ? ' toc-entry-active' : ''}`"
         @click="handleGoto(entry)"
       >
-        <span v-if="entry.kind !== 'gen'" class="toc-entry-icon" aria-hidden="true">
+        <span
+          v-if="entry.kind !== 'gen' && entry.kind !== 'chapter'"
+          class="toc-entry-icon"
+          aria-hidden="true"
+        >
           <template v-if="entry.kind === 'top'">↑</template>
           <template v-else-if="entry.kind === 'bottom'">↓</template>
           <svg
@@ -138,7 +143,8 @@
             +{{ entry.thumbnails.length - 1 }}
           </span>
         </span>
-        <span v-if="entry.category && entry.category !== 'user'" class="sr-only"
+        <span v-if="entry.kind === 'chapter'" class="sr-only">Chapter: </span>
+        <span v-else-if="entry.category && entry.category !== 'user'" class="sr-only"
           >{{ SPOKEN_CATEGORY[entry.category] }}:
         </span>
         <span class="toc-entry-label">{{ entry.label }}</span>
@@ -160,8 +166,10 @@ import {
   type LLMContent,
 } from "../../types";
 import { perfCount, perfWrap } from "../../utils/perf";
-import { replaceLocationFragment } from "../../utils/locationFragment";
+import { fragmentForMessage, replaceLocationFragment } from "../../utils/locationFragment";
+import type { Chapter } from "../../utils/chapterSearch";
 import { chunkMountKey } from "./chunkMount";
+import { focusInPlace } from "../../utils/focusInPlace";
 import { messageTOCCategory, type TOCCategory } from "../../utils/conversationTOCCategory";
 // The category icons are aria-hidden, so VoiceOver hears the source as a word.
 const SPOKEN_CATEGORY: Record<Exclude<TOCCategory, "user">, string> = {
@@ -178,7 +186,7 @@ interface TOCThumbnail {
 
 interface TOCEntry {
   id: string;
-  kind: "top" | "user" | "eot" | "image" | "gen" | "compaction" | "bottom";
+  kind: "top" | "user" | "eot" | "image" | "gen" | "compaction" | "bottom" | "chapter";
   label: string;
   category?: TOCCategory;
   messageId?: string;
@@ -193,6 +201,8 @@ const props = defineProps<{
   containerRef: HTMLElement | null;
   nearBottom: boolean;
   conversationId: string;
+  chapters: Chapter[];
+  chaptersError: string;
 }>();
 const emit = defineEmits<{
   (e: "scroll-bottom"): void;
@@ -216,11 +226,6 @@ function extractMessageLabel(message: Message, maxLen = 70): string {
   s = tidyLabel(s).replace(/^[#>*\-`\s]+/, "");
   if (s.length > maxLen) s = s.slice(0, maxLen - 1) + "…";
   return s;
-}
-
-function fragmentForMessage(messageId: string): string {
-  const short = messageId.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8);
-  return `m-${short}`;
 }
 
 function fragmentForToolUse(toolUseId: string): string {
@@ -376,8 +381,10 @@ function fallbackToolThumbnails(toolUse: LLMContent, toolResult?: LLMContent): T
 function buildEntries(
   messages: Message[],
   thumbnailsByTarget: Map<string, TOCThumbnail[]>,
+  chapters: Chapter[],
 ): TOCEntry[] {
   const entries: TOCEntry[] = [];
+  const chaptersByMessageId = new Map(chapters.map((chapter) => [chapter.message_id, chapter]));
   entries.push({ id: "top", kind: "top", label: "Top of conversation" });
 
   const toolResultsById = new Map<string, LLMContent>();
@@ -401,6 +408,16 @@ function buildEntries(
         });
       }
       prevGen = m.generation;
+    }
+
+    const chapter = chaptersByMessageId.get(m.message_id);
+    if (chapter) {
+      entries.push({
+        id: `chapter-${m.message_id}`,
+        kind: "chapter",
+        label: chapter.title,
+        messageId: m.message_id,
+      });
     }
 
     if (m.type === "inplacecompaction") {
@@ -557,17 +574,30 @@ function scrollToFragment(container: HTMLElement, fragment: string): boolean {
   }
   emit("scroll-away");
   el.scrollIntoView({
-    behavior: el.classList.contains("tool-card-mount-placeholder") ? "auto" : "smooth",
+    behavior: fragment.startsWith("m-")
+      ? "instant"
+      : el.classList.contains("tool-card-mount-placeholder")
+        ? "auto"
+        : "smooth",
     block: "start",
   });
   const toolUseId = fragment.startsWith("t-") ? toolUseIdForElement(el) : null;
   if (toolUseId) highlightTool(container, toolUseId, el);
   else highlight(el);
+  focusChapterHeading(el);
   return true;
 }
 
+// A jump to where a chapter starts takes VoiceOver to its heading.
+function focusChapterHeading(message: HTMLElement) {
+  const heading = message.querySelector<HTMLElement>("[data-chapter-heading]");
+  if (heading) focusInPlace(heading);
+}
+
 const entries = computed(
-  perfWrap("toc.buildEntries", () => buildEntries(props.messages, renderedThumbnails.value)),
+  perfWrap("toc.buildEntries", () =>
+    buildEntries(props.messages, renderedThumbnails.value, props.chapters),
+  ),
 );
 const activeEntryByMessageId = computed(() => {
   const entriesBySourceMessageId = new Map<string, TOCEntry[]>();
@@ -610,7 +640,7 @@ function handleShow() {
       list.scrollTop = 0;
       return;
     }
-    const el = list.children[index] as HTMLElement | undefined;
+    const el = list.querySelector<HTMLElement>(".toc-entry-active");
     // Center the active entry (block: "center" without scrolling ancestors).
     if (el) list.scrollTop = el.offsetTop - (list.clientHeight - el.offsetHeight) / 2;
   });
@@ -757,9 +787,13 @@ function handleGoto(entry: TOCEntry) {
     if (!isCurrentNavigation(navigation)) return;
     const el = findMessageElement(container, messageId);
     if (!el) return;
-    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    el.scrollIntoView({
+      behavior: entry.kind === "chapter" ? "instant" : "smooth",
+      block: "start",
+    });
     highlight(el);
-    replaceFragment(entry.id);
+    replaceFragment(fragmentForMessage(messageId));
+    if (entry.kind === "chapter") focusChapterHeading(el);
   });
 }
 
@@ -839,11 +873,17 @@ watch(
   { immediate: true, flush: "post" },
 );
 
+// Chapter links in the drawer pushState without a hashchange, so listen for
+// popstate too. Both go straight to the resolver: it restarts on a changed
+// conversation, container or fragment, and keeping the navigation it owns
+// stops a repeated event from replaying a jump that already landed.
+window.addEventListener("popstate", resolveFragmentWithRetry);
 window.addEventListener("hashchange", resolveFragmentWithRetry);
 
 onUnmounted(() => {
   cancelFragmentNavigation();
   detachScroll();
+  window.removeEventListener("popstate", resolveFragmentWithRetry);
   window.removeEventListener("hashchange", resolveFragmentWithRetry);
 });
 </script>

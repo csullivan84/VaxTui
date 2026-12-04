@@ -585,6 +585,7 @@
       <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {{ searchAnnouncement }}
       </div>
+      <p v-if="searchOpen && chapterError && !searchError" role="alert">{{ chapterError }}</p>
       <div
         v-if="isSearching && searching && searchResults === null"
         class="text-secondary drawer-empty-state"
@@ -837,6 +838,11 @@ import {
 import { errorMessage } from "../../utils/errorMessage";
 import { focusInPlace } from "../../utils/focusInPlace";
 import { useFeatureFlag } from "../composables/featureFlags";
+import {
+  mergeChapterResults,
+  scoreChapterIndex,
+  type ChapterIndex,
+} from "../../utils/chapterSearch";
 
 const props = defineProps<{
   isOpen: boolean;
@@ -1220,7 +1226,50 @@ const searchTooltip = computed(() => ({
 }));
 const queryEditorRef = ref<InstanceType<typeof ConversationQueryEditor> | null>(null);
 const activeStructuredEdit = ref<ActiveStructuredQueryEdit | null>(null);
-const searchResults = ref<ConversationWithState[] | null>(null);
+// The server's full-text hits; searchResults adds conversations whose
+// chapter titles match.
+const ftsResults = ref<ConversationWithState[] | null>(null);
+const searchResults = computed(() =>
+  ftsResults.value === null
+    ? null
+    : mergeChapterResults<ConversationWithState>(
+        ftsResults.value,
+        props.conversations.filter((c) => !c.parent_conversation_id),
+        chapterScores.value,
+      ),
+);
+// Chapters, behind the conversation-chapters flag: the index loads when
+// search opens and again when a conversation is indexed while it is open.
+const chaptersEnabled = useFeatureFlag("conversation-chapters");
+const chapterIndex = ref<ChapterIndex>({});
+const chapterError = ref<string | null>(null);
+const chapterScores = computed(() =>
+  chaptersEnabled.value
+    ? scoreChapterIndex(chapterIndex.value, searchText.value)
+    : new Map<string, number>(),
+);
+let chapterSeq = 0;
+async function loadSearchChapters() {
+  const mine = ++chapterSeq;
+  if (!searchOpen.value || !chaptersEnabled.value) {
+    chapterIndex.value = {};
+    chapterError.value = null;
+    return;
+  }
+  try {
+    const index = await api.getConversationChapterIndex();
+    if (mine !== chapterSeq) return;
+    chapterIndex.value = index;
+    chapterError.value = null;
+  } catch (error) {
+    if (mine !== chapterSeq) return;
+    chapterError.value = error instanceof Error ? error.message : String(error);
+  }
+}
+function onChaptersUpdated() {
+  if (searchOpen.value) void loadSearchChapters();
+}
+window.addEventListener("shelley-chapters-updated", onChaptersUpdated);
 const searching = ref(false);
 const searchError = ref<string | null>(null);
 const enhancing = ref(false);
@@ -1457,10 +1506,10 @@ async function fetchSearchResults(query: string, seq: number) {
   searchController = controller;
   try {
     const results = await api.searchConversationsFTS(query, controller.signal);
-    if (!controller.signal.aborted && seq === searchSeq) searchResults.value = results;
+    if (!controller.signal.aborted && seq === searchSeq) ftsResults.value = results;
   } catch (error) {
     if (controller.signal.aborted || seq !== searchSeq) return;
-    searchResults.value = [];
+    ftsResults.value = [];
     searchError.value = error instanceof Error ? error.message : String(error);
   } finally {
     if (searchController === controller) searchController = null;
@@ -1470,8 +1519,10 @@ async function fetchSearchResults(query: string, seq: number) {
 
 // Debounced FTS search across active + archived conversations. Only the free
 // text goes to the server; `tag:` terms are applied client-side.
+watch([searchOpen, chaptersEnabled], () => void loadSearchChapters());
+
 watch(searchText, () => {
-  searchResults.value = null;
+  ftsResults.value = null;
   searchError.value = null;
   searchController?.abort();
   if (searchTimeout) {
@@ -1481,7 +1532,7 @@ watch(searchText, () => {
   const seq = ++searchSeq;
   const query = searchText.value.trim();
   if (!query) {
-    searchResults.value = null;
+    ftsResults.value = null;
     searching.value = false;
     return;
   }
@@ -1494,7 +1545,10 @@ const searchAnnouncement = computed(() => {
   if (!query) return "";
   if (searching.value) return `Searching conversations for ${query}.`;
   const count = searchResults.value?.length ?? 0;
-  return `${count} ${count === 1 ? "hit" : "hits"} for ${query}. Select a result to open it.`;
+  const byChapter =
+    searchResults.value?.filter((c) => chapterScores.value.has(c.conversation_id)).length ?? 0;
+  const chapterNote = byChapter ? ` ${byChapter} by chapter title.` : "";
+  return `${count} ${count === 1 ? "hit" : "hits"} for ${query}.${chapterNote} Select a result to open it.`;
 });
 
 async function refreshSearchResults() {
@@ -1504,7 +1558,7 @@ async function refreshSearchResults() {
     clearTimeout(searchTimeout);
     searchTimeout = null;
   }
-  searchResults.value = null;
+  ftsResults.value = null;
   searchError.value = null;
   searching.value = true;
   await fetchSearchResults(query, ++searchSeq);
@@ -2751,6 +2805,7 @@ watch(
 );
 
 onUnmounted(() => {
+  window.removeEventListener("shelley-chapters-updated", onChaptersUpdated);
   stopEnhancement();
   searchController?.abort();
   if (searchTimeout) clearTimeout(searchTimeout);
@@ -2777,6 +2832,9 @@ provide(DrawerCtxKey, {
   toggleSelection,
   currentConversationId: computed(() => props.currentConversationId),
   searchText,
+  searchOpen,
+  chapterIndex,
+  chapterScores,
   showParticipantBadges: multipleParticipantsAvailable,
   terminalCounts: computed(() => {
     const counts: Record<string, number> = {};

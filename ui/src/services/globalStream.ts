@@ -296,9 +296,20 @@ export function connectGlobalStream({
       // Clear streaming text / tool progress for tools that just produced results.
       const toolIds: string[] = [];
       let sawAgentMsg = false;
+      let chapterUpdated = false;
       let maxSeq = 0;
       for (const m of data.messages) {
         toolIds.push(...extractToolUseIds(m));
+        // A chapter index records its usage on a slug marker.
+        if (
+          m.type === "slug" &&
+          m.other_usage_data &&
+          (JSON.parse(m.other_usage_data) as { purpose: string }[]).some(
+            (usage) => usage.purpose === "chapter_index",
+          )
+        ) {
+          chapterUpdated = true;
+        }
         if (m.type === "agent") sawAgentMsg = true;
         if (m.sequence_id > maxSeq) maxSeq = m.sequence_id;
       }
@@ -306,6 +317,9 @@ export function connectGlobalStream({
       if (sawAgentMsg) messageStore.resetStreaming(convId);
       messageStore.upsertMessages(convId, data.messages);
       if (maxSeq > 0) messageStore.setMaxSequenceIdKnown(convId, maxSeq);
+      if (chapterUpdated) {
+        window.dispatchEvent(new CustomEvent("shelley-chapters-updated", { detail: convId }));
+      }
     }
     if (data.conversation) {
       // NB: we deliberately do NOT mirror data.conversation.agent_working

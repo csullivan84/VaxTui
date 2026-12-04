@@ -3,6 +3,7 @@
 // React components/ConversationDrawer.tsx.
 import type { ComputedRef, InjectionKey, Ref } from "vue";
 import type { MenuItem } from "primevue/menuitem";
+import type { Chapter } from "../../utils/chapterSearch";
 import type { Conversation, ConversationWithState } from "../../types";
 import type { TranslationKeys } from "../../i18n/types";
 import type { OfferedTag } from "../../utils/tagFilter";
@@ -68,6 +69,9 @@ export interface DrawerCtx {
   t: (key: keyof TranslationKeys) => string;
   currentConversationId: ComputedRef<string | null>;
   searchText: ComputedRef<string>;
+  searchOpen: Ref<boolean>;
+  chapterIndex: Ref<Record<string, Chapter[]>>;
+  chapterScores: ComputedRef<Map<string, number>>;
   showParticipantBadges: ComputedRef<boolean>;
   // Number of live terminals pinned to each conversation. Rows show a badge
   // when a conversation has more than one.

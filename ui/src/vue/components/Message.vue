@@ -149,6 +149,8 @@
       @mouseenter="hoveredRow = true"
       @mouseleave="hoveredRow = false"
     >
+      <!-- A chapter starts here: VoiceOver's heading rotor reaches it. -->
+      <h2 v-if="chapterTitle" class="sr-only" data-chapter-heading>Chapter: {{ chapterTitle }}</h2>
       <h2 class="sr-only">{{ messageLandmarkLabel }}</h2>
       <div class="message-content message-content-entities" data-testid="message-content">
         <div
@@ -328,6 +330,7 @@ import MessageContentBlock from "./MessageContentBlock.vue";
 import CitedText from "./CitedText.vue";
 import { coalesceContent, splitContentEntities } from "../../utils/coalesceContent";
 import { perfCount } from "../../utils/perf";
+import { chapterTitlesKey } from "../composables/conversationChapters";
 import {
   messageSource,
   mcpNoticeSource,
@@ -710,6 +713,8 @@ const messageClasses = computed(() => {
   if (isTool.value) return "message message-tool";
   return "message message-agent";
 });
+const chapterTitles = inject(chapterTitlesKey, null);
+const chapterTitle = computed(() => chapterTitles?.value.get(props.message.message_id));
 const messageLandmarkLabel = computed(() => {
   if (jobNotice.value) return "Background job notice";
   if (conversationSender.value) return "Conversation message";

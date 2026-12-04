@@ -521,6 +521,8 @@
         :container-ref="messagesContainerRef"
         :near-bottom="!showScrollToBottom"
         :conversation-id="conversationId"
+        :chapters="conversationChapters"
+        :chapters-error="chaptersError"
         @scroll-bottom="scrollToBottom"
         @scroll-away="markUserScrolledUp"
       />
@@ -735,6 +737,7 @@ import { closeMarkdownDoc, useMarkdownDoc } from "../composables/markdownDoc";
 import { llmData } from "../../utils/llmData";
 import { isImeComposing } from "../../utils/imeComposing";
 import { focusInPlace } from "../../utils/focusInPlace";
+import { chapterTitlesKey, useConversationChapters } from "../composables/conversationChapters";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
 import { buildMessageQuote } from "../../utils/messageQuote";
 import { hasMultipleUsers } from "../../utils/messageAuthors";
@@ -1061,6 +1064,13 @@ const lastMessageId = computed(() => {
   return null;
 });
 provide("lastMessageId", lastMessageId);
+
+const {
+  chapters: conversationChapters,
+  error: chaptersError,
+  titles: chapterTitles,
+} = useConversationChapters(() => props.conversationId);
+provide(chapterTitlesKey, chapterTitles);
 
 // Tours are built by subagents, which only started top-level conversations
 // can spawn (server/commit_tour_request.go).
@@ -3008,6 +3018,7 @@ function stopSavedBottomRestoration() {
 }
 
 function markUserScrolledUp() {
+  pendingScroll = undefined;
   stopBottomPin();
   followExplicitSelectionToBottom = false;
   suppressExplicitSelectionClamp = false;
@@ -6020,6 +6031,7 @@ watch(
     const key = `${props.conversationId}:${id}`;
     if (
       !id ||
+      window.location.hash ||
       loading.value ||
       key === appliedMessageLink ||
       !messages.value.some((m) => m.message_id === id)
