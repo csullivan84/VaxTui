@@ -831,7 +831,6 @@ import {
   toggleUnreadInQuery,
 } from "../../utils/tagFilter";
 import type { OfferedTag, ParsedQuery } from "../../utils/tagFilter";
-import { workingConversationIds } from "../../utils/workingConversations";
 import { perfCount } from "../../utils/perf";
 import { focusMessageInputAfterSelection } from "../../utils/focusMessageInput";
 import { errorMessage } from "../../utils/errorMessage";
@@ -2748,7 +2747,7 @@ provide(DrawerCtxKey, {
     return counts;
   }),
   subagentsByParent,
-  workingIds: computed(() => workingConversationIds(props.conversations)),
+  workingIds,
   expandedSubagents,
   seenIds,
   copiedConvId,
