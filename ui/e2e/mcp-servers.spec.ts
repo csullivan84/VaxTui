@@ -37,7 +37,7 @@ const servers: McpServer[] = [
 
 async function openPanel(page: Page) {
   await page.goto("/new");
-  await page.keyboard.press("Control+k");
+  await page.keyboard.press("ControlOrMeta+k");
   await page.locator(".command-palette-input").fill("MCP Servers");
   await page.locator(".command-palette-item").first().click();
   const panel = page.getByRole("dialog", { name: "MCP Servers", exact: true });
