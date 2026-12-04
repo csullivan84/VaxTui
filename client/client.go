@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -498,8 +499,15 @@ func waitForEndOfTurn(cc *clientConfig, client *http.Client, baseURL, conversati
 		}
 		return false
 	})
+	if err == nil && end.SequenceID == 0 {
+		err = errStreamEndedEarly
+	}
 	return end, err
 }
+
+// errStreamEndedEarly is the wait helpers' error when the stream closes
+// (the server restarted, a proxy cut it) before the turn they wait for ends.
+var errStreamEndedEarly = errors.New("the stream ended before the turn ended")
 
 // waitForTurnOf streams the conversation from row sentAfter on until the turn
 // that answers message messageID ends, and returns the message that ended it.
@@ -571,6 +579,9 @@ func waitForTurnOf(cc *clientConfig, client *http.Client, baseURL, conversationI
 	})
 	if waitErr != nil {
 		return messageWire{}, waitErr
+	}
+	if err == nil && end.SequenceID == 0 {
+		err = errStreamEndedEarly
 	}
 	return end, err
 }

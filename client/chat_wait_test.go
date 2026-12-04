@@ -1,8 +1,10 @@
 package client
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -236,5 +238,22 @@ func TestWaitForRemovedQueuedMessageFails(t *testing.T) {
 	}
 	if _, err := waitForTurnOf(cc, httpClient, baseURL, id, sentAfter, messageID); err == nil || !strings.Contains(err.Error(), "left the queue") {
 		t.Fatalf("wait = %v, want an error that the message left the queue", err)
+	}
+}
+
+// When the stream closes before the awaited turn ends (the server restarted,
+// a proxy cut it), the wait fails instead of reporting an empty "done".
+func TestWaitFailsWhenStreamEndsBeforeTheTurn(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"messages":[{"message_id":"m1","sequence_id":5,"type":"user"},{"message_id":"a1","sequence_id":6,"type":"agent"}],"conversation":{"queued_messages":""}}`+"\n\n")
+	}))
+	t.Cleanup(ts.Close)
+	cc := &clientConfig{serverURL: ts.URL}
+	if _, err := waitForEndOfTurn(cc, ts.Client(), ts.URL, "c1", 4); !errors.Is(err, errStreamEndedEarly) {
+		t.Errorf("waitForEndOfTurn = %v, want %v", err, errStreamEndedEarly)
+	}
+	if _, err := waitForTurnOf(cc, ts.Client(), ts.URL, "c1", 4, "m1"); !errors.Is(err, errStreamEndedEarly) {
+		t.Errorf("waitForTurnOf = %v, want %v", err, errStreamEndedEarly)
 	}
 }
