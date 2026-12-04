@@ -58,7 +58,7 @@ test.describe("Move to another machine", () => {
     const slug = await createConversationViaAPI(request, "Hello");
     await page.goto(`/c/${slug}`);
     await page.getByRole("button", { name: "More options" }).click();
-    await page.getByRole("button", { name: /^Command palette/ }).click();
+    await page.locator(".overflow-menu-item", { hasText: /Command menu/ }).click();
     const input = page.locator(".command-palette-input");
     await expect(input).toBeFocused();
     await input.fill("move to another machine");
