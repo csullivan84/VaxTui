@@ -847,6 +847,7 @@ import InlineText from "./InlineText.vue";
 import ThinkingContent from "./tools/ThinkingContent.vue";
 import ResourceNotice from "./ResourceNotice.vue";
 import SpendNotice from "./SpendNotice.vue";
+import { spendNoticeKey } from "../../utils/dailySpend";
 import type { DailySpendStatus } from "../../generated-types";
 import { resourceNoticeTitle } from "./resourceNoticeCopy";
 import { announceNotice } from "../../services/noticeAnnouncer";
@@ -1170,18 +1171,18 @@ const loadingProgress = ref<{
 const sending = ref(false);
 const error = ref<string | null>(null);
 
-// The spend notice shows from the warning on, until dismissed for that level
-// and day.
+// The spend notice shows from the warning on, until dismissed for that level,
+// limit and day.
 const SPEND_DISMISSED_KEY = "shelley_spend_notice_dismissed";
 const spendDismissed = ref(localStorage.getItem(SPEND_DISMISSED_KEY));
 const visibleSpendNotice = computed(() => {
   const s = props.dailySpend;
-  return s?.level && spendDismissed.value !== `${s.day}:${s.level}` ? s : null;
+  return s?.level && spendDismissed.value !== spendNoticeKey(s) ? s : null;
 });
 function dismissSpendNotice() {
   const s = props.dailySpend;
   if (!s) return;
-  spendDismissed.value = `${s.day}:${s.level}`;
+  spendDismissed.value = spendNoticeKey(s);
   localStorage.setItem(SPEND_DISMISSED_KEY, spendDismissed.value);
   focusMessageInputIfUnfocused();
 }
