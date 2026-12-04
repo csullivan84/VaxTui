@@ -805,6 +805,7 @@ func (s *Server) searchConversationsFTSWithState(ctx context.Context, query stri
 	decorated := s.decorateConversations(conversations)
 	for i := range decorated {
 		decorated[i].SearchSnippet = hits[i].Snippet
+		decorated[i].SearchSnippetMessageID = hits[i].SnippetMessageID
 	}
 	if err := s.addConversationAttention(ctx, decorated); err != nil {
 		return nil, err

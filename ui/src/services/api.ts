@@ -376,6 +376,36 @@ class ApiService {
     return response.json();
   }
 
+  // Ask Shelley: seed a search chat with the ordinary results. Off (404)
+  // unless the ask-shelley-search flag is on.
+  async startSearchChat(
+    query: string,
+    signal: AbortSignal,
+    matches: Array<
+      Pick<Conversation, "conversation_id" | "slug"> & {
+        search_snippet?: string;
+        search_snippet_message_id?: string;
+      }
+    >,
+  ): Promise<{ conversation: ConversationWithState }> {
+    const response = await fetch(`${this.baseUrl}/conversations/search/enhance`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Shelley-Request": "1" },
+      body: JSON.stringify({
+        q: query,
+        matches: matches.map((c) => ({
+          conversation_id: c.conversation_id,
+          slug: c.slug,
+          snippet: c.search_snippet ?? "",
+          message_id: c.search_snippet_message_id ?? "",
+        })),
+      }),
+      signal,
+    });
+    if (!response.ok) throw await responseError(response, "Could not start search chat");
+    return response.json();
+  }
+
   // searchConversationsFTS performs a full-text search across both active AND
   // archived top-level conversations, using SQLite FTS5 over message bodies.
   async searchConversationsFTS(
@@ -1443,7 +1473,11 @@ export const secretsApi = {
     await secretsRequest("DELETE", `/${encodeURIComponent(id)}`);
   },
   async reveal(id: string): Promise<string> {
-    return ((await (await secretsRequest("POST", `/${encodeURIComponent(id)}/reveal`)).json()) as { value: string }).value;
+    return (
+      (await (await secretsRequest("POST", `/${encodeURIComponent(id)}/reveal`)).json()) as {
+        value: string;
+      }
+    ).value;
   },
 };
 
@@ -1570,11 +1604,7 @@ export const contextPartsApi = {
 
 // Custom models API
 export type ModelProviderType =
-  | "anthropic"
-  | "openai"
-  | "openai-responses"
-  | "gemini"
-  | "gemini-interactions";
+  "anthropic" | "openai" | "openai-responses" | "gemini" | "gemini-interactions";
 
 export interface CustomModel {
   model_id: string;

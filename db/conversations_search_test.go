@@ -394,3 +394,73 @@ func TestSearchConversationsFTSStripsCitationMarkers(t *testing.T) {
 		t.Errorf("snippet lost text following the citation: %q", snippet)
 	}
 }
+
+func TestSearchConversationsFTSBodyPaginationUsesUpdatedOrder(t *testing.T) {
+	database := setupTestDB(t)
+	defer database.Close()
+	var ids []string
+	for _, name := range []string{"first", "second"} {
+		slug := name
+		c, err := database.CreateConversation(t.Context(), &slug, true, nil, nil, ConversationOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = database.CreateMessage(t.Context(), CreateMessageParams{ConversationID: c.ConversationID, Type: MessageTypeUser, LLMData: map[string]any{"Content": []any{map[string]any{"Type": 2, "Text": "needle"}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, c.ConversationID)
+	}
+	if err := database.Pool().Exec(t.Context(), "UPDATE conversations SET updated_at='2099-01-01T00:00:00Z' WHERE conversation_id=?", ids[0]); err != nil {
+		t.Fatal(err)
+	}
+	for offset, want := range ids {
+		hits, err := database.SearchConversationsFTS(t.Context(), "needle", 1, int64(offset))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(hits) != 1 || hits[0].ConversationID != want {
+			t.Fatalf("page %d: %#v, want %s", offset, hits, want)
+		}
+	}
+}
+
+// Ask Shelley's own search chats stay out of search, and each hit names the
+// message its snippet came from so Ask Shelley can quote around it.
+func TestSearchConversationsFTSSkipsSearchChatsAndNamesSnippetMessage(t *testing.T) {
+	database := setupTestDB(t)
+	defer database.Close()
+	ctx := t.Context()
+	normal, err := database.CreateConversation(ctx, stringPtr("normal-chat"), true, nil, nil, ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	search, err := database.CreateConversation(ctx, stringPtr("ask-shelley-0000"), true, nil, nil, ConversationOptions{Kind: "search"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hit *generated.Message
+	for _, c := range []*generated.Conversation{normal, search} {
+		m, err := database.CreateMessage(ctx, CreateMessageParams{ConversationID: c.ConversationID, Type: MessageTypeUser, LLMData: map[string]any{"Content": []any{map[string]any{"Type": 2, "Text": "find the walrus"}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c == normal {
+			hit = m
+		}
+	}
+	for _, query := range []string{"walrus", "ask-shelley"} {
+		results, err := database.SearchConversationsFTS(ctx, query, 50, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range results {
+			if r.ConversationID == search.ConversationID {
+				t.Fatalf("%q found the search chat: %#v", query, results)
+			}
+		}
+		if query == "walrus" && (len(results) != 1 || results[0].SnippetMessageID != hit.MessageID) {
+			t.Fatalf("walrus: want the normal chat with snippet message %s, got %#v", hit.MessageID, results)
+		}
+	}
+}

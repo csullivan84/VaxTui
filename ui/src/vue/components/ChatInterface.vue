@@ -8,6 +8,7 @@
     class="full-height flex flex-col"
     role="main"
     aria-label="Shelley conversation"
+    @click="onConversationLinkClick"
   >
     <a href="#shelley-message-input" class="skip-link">Skip to message input</a>
     <StatusAnnouncer
@@ -131,7 +132,10 @@
         >
           <div v-if="!loading || renderingConversation" ref="messagesListRef" class="messages-list">
             <!-- empty state -->
-            <div v-if="messages.length === 0" class="empty-state">
+            <div
+              v-if="conversationOptions.kind !== 'search' && messages.length === 0"
+              class="empty-state"
+            >
               <div class="empty-state-content">
                 <p class="text-base chat-welcome-text">
                   <template v-for="(part, i) in welcomeParts" :key="i">
@@ -381,7 +385,11 @@
       @dismiss="dismissHookHealth"
     />
     <SkillSourceNotice
-      :cwd="!conversationId || currentConversation?.is_draft ? selectedCwd : currentConversation?.cwd || selectedCwd"
+      :cwd="
+        !conversationId || currentConversation?.is_draft
+          ? selectedCwd
+          : currentConversation?.cwd || selectedCwd
+      "
       :conversation-id="conversationId"
     />
 
@@ -5215,7 +5223,7 @@ async function jumpToMessage(messageId: string) {
   if (pending) await nextTick();
   const container = messagesContainerRef.value;
   const el = container?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
-  if (!container || !el) return;
+  if (!container || !el) return false;
   // A message already in full view only needs the highlight. Scrolling to it
   // would not move, and marking the user scrolled up would then stop
   // following new messages with nothing to undo it.
@@ -5226,7 +5234,68 @@ async function jumpToMessage(messageId: string) {
     el.scrollIntoView({ behavior: "smooth", block: "center" });
   }
   highlightMessage(el);
+  return true;
 }
+
+// Match the native SubagentTool navigation path: no document reload.
+function onConversationLinkClick(event: MouseEvent) {
+  if (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  )
+    return;
+  const link =
+    event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+  if (!link || link.hasAttribute("download")) return;
+  const url = new URL(link.href, window.location.href);
+  if (url.origin !== window.location.origin || !/^\/c\/[^/]+\/?$/.test(url.pathname)) return;
+  event.preventDefault();
+  window.history.pushState({}, "", url.pathname + url.search + url.hash);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+}
+
+const messageLinkNavigation = ref(0);
+function onMessageLinkNavigation() {
+  appliedMessageLink = "";
+  messageLinkNavigation.value++;
+}
+onMounted(() => window.addEventListener("popstate", onMessageLinkNavigation));
+onUnmounted(() => window.removeEventListener("popstate", onMessageLinkNavigation));
+
+// Search citations link to full message IDs, independent of the optional TOC.
+let appliedMessageLink = "";
+watch(
+  [() => props.conversationId, messages, loading, messageLinkNavigation],
+  async () => {
+    const id = new URLSearchParams(window.location.search).get("message_id");
+    const key = `${props.conversationId}:${id}`;
+    if (
+      !id ||
+      loading.value ||
+      key === appliedMessageLink ||
+      !messages.value.some((m) => m.message_id === id)
+    )
+      return;
+    appliedMessageLink = key;
+    await nextTick();
+    if (!(await jumpToMessage(id))) {
+      appliedMessageLink = "";
+      return;
+    }
+    // A followed source link lands VoiceOver on the message it cites.
+    const el = messagesContainerRef.value?.querySelector<HTMLElement>(
+      `[data-message-id="${CSS.escape(id)}"]`,
+    );
+    if (!el) return;
+    focusInPlace(el);
+    announceA11y("Showing the linked message.");
+  },
+  { flush: "post" },
+);
 
 // Auto-scroll after DOM updates (mirrors the useLayoutEffect).
 watch(

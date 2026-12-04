@@ -349,9 +349,7 @@ async function onImageError(e: Event) {
   let reason: string;
   try {
     const response = await fetch(src);
-    reason = response.ok
-      ? t("imageBrowserCannotShow")
-      : await responseDetail(response);
+    reason = response.ok ? t("imageBrowserCannotShow") : await responseDetail(response);
   } catch (err) {
     reason = errorMessage(err);
   }
@@ -388,7 +386,9 @@ function onActivate(e: MouseEvent | KeyboardEvent) {
     }
     // Plain links to local images point at the file endpoint, and open the
     // image view like an embedded image.
-    const imageLink = target.closest<HTMLAnchorElement>("a[href^='/api/message/'][href*='/file?path=']");
+    const imageLink = target.closest<HTMLAnchorElement>(
+      "a[href^='/api/message/'][href*='/file?path=']",
+    );
     if (imageLink) {
       if (props.commentable) handleImageCommentClick(e, { src: imageLink.href });
       return;
@@ -409,3 +409,22 @@ function onActivate(e: MouseEvent | KeyboardEvent) {
   handleImageCommentClick(e, { src: img.src });
 }
 </script>
+
+<style scoped>
+:deep(a.message-source-link) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 4px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 12px;
+  text-decoration: none;
+  vertical-align: middle;
+}
+:deep(a.message-source-link:hover) {
+  background: var(--bg-secondary);
+}
+</style>

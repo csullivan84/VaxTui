@@ -121,7 +121,20 @@ function buildMarked(messageId?: string, localhostLinks?: LocalhostLinkOptions):
 }
 
 function setLinkTarget(node: Element): void {
-  node.setAttribute("target", "_blank");
+  const href = node.getAttribute("href") ?? "";
+  if (href.includes("message_id=") && node.textContent?.trim() === "↗") {
+    // The arrow says nothing to a screen reader; name the conversation it opens.
+    const slug = /^\/c\/([^/?#]+)/.exec(href)?.[1];
+    const label = slug
+      ? `Open supporting message in ${decodeURIComponent(slug).replaceAll("-", " ")}`
+      : "Open supporting message";
+    node.classList.add("message-source-link");
+    node.setAttribute("aria-label", label);
+    node.setAttribute("title", label);
+  }
+
+  if (node.getAttribute("href")?.startsWith("/c/")) node.removeAttribute("target");
+  else node.setAttribute("target", "_blank");
   node.setAttribute("rel", "noopener noreferrer");
 }
 

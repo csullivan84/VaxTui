@@ -101,7 +101,8 @@ type ConversationWithState struct {
 	// SearchSnippet is set on hits from /api/conversations/search. Matched
 	// terms are wrapped in \x02..\x03 sentinels (see db.SnippetMarkStart /
 	// SnippetMarkEnd) so the UI can substitute spans without HTML injection.
-	SearchSnippet string `json:"search_snippet,omitempty"`
+	SearchSnippet          string `json:"search_snippet,omitempty"`
+	SearchSnippetMessageID string `json:"search_snippet_message_id,omitempty"`
 }
 
 // StreamResponse represents the response format for conversation streaming
@@ -410,6 +411,7 @@ type Server struct {
 	stoppingParents          map[string]bool        // guarded by mu; a send during Stop must not reopen the fence
 	owedTurnEnds             map[string]owedTurnEnd // guarded by mu; see announceTurnEnd
 	owedTurnEndSeq           uint64                 // guarded by mu
+	searchChatMu             sync.Mutex             // one Ask Shelley chat setup at a time
 	mu                       sync.Mutex
 	deletingConversations    map[string]bool
 	logger                   *slog.Logger
@@ -639,6 +641,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	api.Handle("GET /api/conversations", compressionHandler(http.HandlerFunc(s.handleConversations)))
 	api.Handle("GET /api/conversations/snapshot", compressionHandler(http.HandlerFunc(s.handleConversationsSnapshot)))
 	api.Handle("GET /api/conversations/search", compressionHandler(http.HandlerFunc(s.handleSearchConversations)))
+	api.HandleFunc("POST /api/conversations/search/enhance", s.handleEnhanceSearch)
 	api.HandleFunc("GET /api/stream2", s.handleStream)
 	api.HandleFunc("POST /api/resources/{kind}/dismiss", s.handleDismissResource)
 	api.HandleFunc("POST /api/hooks/end-of-turn/dismiss", s.handleDismissHookHealth)

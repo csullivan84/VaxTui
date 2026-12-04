@@ -37,6 +37,16 @@ var FlagNextPromptSuggestions = featureflags.Register(featureflags.Flag{
 	Default:     false,
 })
 
+// FlagAskShelleySearch offers "Ask Shelley" in conversation search: it seeds a
+// reused search conversation with the ordinary results and lets the model
+// summarise them. Each ask costs at least one model request, and the model
+// may run tool turns against the history database.
+var FlagAskShelleySearch = featureflags.Register(featureflags.Flag{
+	Name:        "ask-shelley-search",
+	Description: "Offer Ask Shelley in conversation search: a search chat summarises the results. Each ask costs at least one model request, possibly more if it reads the history database.",
+	Default:     false,
+})
+
 // flagOn reports whether the boolean flag f is on: its stored override, or
 // else its default.
 func (s *Server) flagOn(ctx context.Context, f featureflags.Flag) (bool, error) {

@@ -420,6 +420,22 @@
         >
           # tag
         </button>
+        <button
+          v-if="isSearching && askShelleyEnabled"
+          ref="enhanceButtonRef"
+          type="button"
+          class="drawer-filter-action drawer-search-shelley"
+          :disabled="enhanceDisabled"
+          title="Open a search conversation with AI. Provider billing applies."
+          aria-describedby="drawer-ask-shelley-cost"
+          data-testid="ask-shelley"
+          @click="openEnhancement"
+        >
+          Ask Shelley
+        </button>
+        <span v-if="isSearching && askShelleyEnabled" id="drawer-ask-shelley-cost" class="sr-only">
+          Opens a search chat with AI. Provider billing applies.
+        </span>
         <span
           class="drawer-filter-result-count"
           :aria-label="`${displayedConversations.length} results`"
@@ -500,6 +516,9 @@
           @click="undoBulk"
         />
       </div>
+      <p v-if="enhanceError" ref="enhanceErrorRef" role="alert" data-testid="ask-shelley-error">
+        {{ enhanceError }}
+      </p>
       <!-- Tag dropdown. Opens on a `tag:` term, listing only tags carried by
            conversations still on screen, each with the count it would leave —
            so a suggestion can never lead to an empty list. -->
@@ -574,6 +593,10 @@
         class="text-secondary drawer-empty-state"
       >
         <p>{{ t("searching") }}</p>
+      </div>
+      <div v-else-if="isSearching && searchError" role="alert" class="drawer-empty-state">
+        <p>{{ searchError }}</p>
+        <Button text :label="t('retry')" @click="refreshSearchResults" />
       </div>
       <div
         v-else-if="loadingArchived && showArchived && !isSearching"
@@ -812,6 +835,7 @@ import { perfCount } from "../../utils/perf";
 import { focusMessageInputAfterSelection } from "../../utils/focusMessageInput";
 import { errorMessage } from "../../utils/errorMessage";
 import { focusInPlace } from "../../utils/focusInPlace";
+import { useFeatureFlag } from "../composables/featureFlags";
 
 const props = defineProps<{
   isOpen: boolean;
@@ -828,6 +852,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  (e: "open"): void;
   (e: "close"): void;
   (e: "toggle-collapse"): void;
   (e: "select-conversation", c: Conversation): void;
@@ -1172,9 +1197,69 @@ const queryEditorRef = ref<InstanceType<typeof ConversationQueryEditor> | null>(
 const activeStructuredEdit = ref<ActiveStructuredQueryEdit | null>(null);
 const searchResults = ref<ConversationWithState[] | null>(null);
 const searching = ref(false);
+const searchError = ref<string | null>(null);
+const enhancing = ref(false);
+const enhanceError = ref<string | null>(null);
+let enhanceController: AbortController | null = null;
+const askShelleyEnabled = useFeatureFlag("ask-shelley-search");
+const enhanceButtonRef = ref<HTMLButtonElement | null>(null);
+const enhanceErrorRef = ref<HTMLElement | null>(null);
+const enhanceDisabled = computed(
+  () =>
+    enhancing.value ||
+    searching.value ||
+    searchResults.value === null ||
+    !!searchError.value ||
+    !searchText.value.trim(),
+);
+function stopEnhancement() {
+  enhanceController?.abort();
+  enhanceController = null;
+  enhancing.value = false;
+}
+function clearEnhancement() {
+  stopEnhancement();
+  enhanceError.value = null;
+}
+async function openEnhancement() {
+  if (enhanceDisabled.value) return;
+  const query = searchText.value.trim();
+  announceA11y(`Asking Shelley about ${query}.`);
+  emit("close");
+  const controller = new AbortController();
+  enhanceController = controller;
+  enhanceError.value = null;
+  enhancing.value = true;
+  try {
+    const result = await api.startSearchChat(
+      query,
+      controller.signal,
+      displayedConversations.value,
+    );
+    if (!controller.signal.aborted) {
+      emit("select-conversation", result.conversation);
+      focusMessageInputAfterSelection();
+    }
+  } catch (err) {
+    if (!controller.signal.aborted) {
+      enhanceError.value = err instanceof Error ? err.message : String(err);
+      emit("open");
+      // The drawer comes back with the failure; land on it, not where focus was.
+      await nextTick();
+      if (enhanceErrorRef.value) focusInPlace(enhanceErrorRef.value);
+    }
+  } finally {
+    if (enhanceController === controller) {
+      enhanceController = null;
+      enhancing.value = false;
+    }
+  }
+}
+watch([searchQuery, showArchived], clearEnhancement);
 let searchTimeout: ReturnType<typeof setTimeout> | null = null;
 let searchSeq = 0;
-const SEARCH_DEBOUNCE_MS = 250;
+let searchController: AbortController | null = null;
+const SEARCH_DEBOUNCE_MS = 80;
 const editingId = ref<string | null>(null);
 const editingSlug = ref("");
 const tagEditorId = ref<string | null>(null);
@@ -1342,15 +1427,18 @@ watch(showArchived, (sa) => {
 });
 
 async function fetchSearchResults(query: string, seq: number) {
+  searchController?.abort();
+  const controller = new AbortController();
+  searchController = controller;
   try {
-    const results = await api.searchConversationsFTS(query);
-    if (seq !== searchSeq) return;
-    searchResults.value = results;
-  } catch (err) {
-    if (seq !== searchSeq) return;
-    console.error("Conversation search failed:", err);
+    const results = await api.searchConversationsFTS(query, controller.signal);
+    if (!controller.signal.aborted && seq === searchSeq) searchResults.value = results;
+  } catch (error) {
+    if (controller.signal.aborted || seq !== searchSeq) return;
     searchResults.value = [];
+    searchError.value = error instanceof Error ? error.message : String(error);
   } finally {
+    if (searchController === controller) searchController = null;
     if (seq === searchSeq) searching.value = false;
   }
 }
@@ -1358,6 +1446,9 @@ async function fetchSearchResults(query: string, seq: number) {
 // Debounced FTS search across active + archived conversations. Only the free
 // text goes to the server; `tag:` terms are applied client-side.
 watch(searchText, () => {
+  searchResults.value = null;
+  searchError.value = null;
+  searchController?.abort();
   if (searchTimeout) {
     clearTimeout(searchTimeout);
     searchTimeout = null;
@@ -1388,6 +1479,8 @@ async function refreshSearchResults() {
     clearTimeout(searchTimeout);
     searchTimeout = null;
   }
+  searchResults.value = null;
+  searchError.value = null;
   searching.value = true;
   await fetchSearchResults(query, ++searchSeq);
 }
@@ -2543,6 +2636,8 @@ watch(
 );
 
 onUnmounted(() => {
+  stopEnhancement();
+  searchController?.abort();
   if (searchTimeout) clearTimeout(searchTimeout);
   if (copyTimeout) clearTimeout(copyTimeout);
   document.removeEventListener("mousedown", onGroupMenuOutside);
@@ -2619,3 +2714,21 @@ provide(DrawerCtxKey, {
   handleCancelDelete,
 });
 </script>
+
+<style scoped>
+button.drawer-search-shelley {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 10px;
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+button.drawer-search-shelley:hover:not(:disabled) {
+  border-color: var(--link-color);
+  background: var(--bg-base);
+}
+button.drawer-search-shelley:disabled {
+  opacity: 0.5;
+}
+</style>

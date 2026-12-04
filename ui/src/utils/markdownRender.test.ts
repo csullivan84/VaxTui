@@ -494,5 +494,20 @@ assert(
   assert(calls === 2, "calls without a cacheKey are never cached (each one re-parses)");
 }
 
+// ---- Ask Shelley cites a message with a bare arrow link. A screen reader
+// would read only "link", so it is named after the chat it opens, and it
+// stays in this tab. ----
+
+{
+  const html = renderMarkdownToSafeHTML("Fonts moved. [↗](/c/font-picker-fix?message_id=m1)");
+  const link = JSDOM.fragment(html).querySelector("a");
+  assert(
+    link?.getAttribute("aria-label") === "Open supporting message in font picker fix" &&
+      !link.hasAttribute("target") &&
+      link.classList.contains("message-source-link"),
+    "a citation arrow is named after its chat and opens in place",
+  );
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

@@ -1131,7 +1131,8 @@ type ConversationSearchResult struct {
 	// as the regular list, computed in the search query itself (see
 	// SearchConversationsFTSList).
 	ConversationListItem
-	Snippet string // empty if matched only by slug
+	Snippet          string // empty if matched only by slug
+	SnippetMessageID string
 }
 
 // SnippetMarkStart and SnippetMarkEnd surround matched terms inside
@@ -1212,17 +1213,20 @@ func (db *DB) SearchConversationsFTS(ctx context.Context, query string, limit, o
 		if err != nil {
 			return err
 		}
-		snippets := make(map[string]string, len(convIDs))
+		snippets := make(map[string]generated.SearchConversationsFTSSnippetsRow, len(convIDs))
 		for _, r := range snipRows {
 			// The FTS source column is built from raw message JSON, so
 			// snippets carry citation markup. Strip before centering: the
 			// mark sentinels are outside the marker range, and stripping
 			// first keeps centerOnMark's byte slicing off a marker's
 			// 3-byte sequence.
-			snippets[r.ConversationID] = centerOnMark(llm.StripInlineCitationMarkers(r.Snippet), 120)
+			r.Snippet = centerOnMark(llm.StripInlineCitationMarkers(r.Snippet), 120)
+			snippets[r.ConversationID] = r
 		}
 		for i := range results {
-			results[i].Snippet = snippets[results[i].Conversation.ConversationID]
+			snippet := snippets[results[i].Conversation.ConversationID]
+			results[i].Snippet = snippet.Snippet
+			results[i].SnippetMessageID = snippet.MessageID
 		}
 		return nil
 	})
