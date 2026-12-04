@@ -25,7 +25,11 @@ import type {
   StreamResponse,
   Message,
 } from "../types";
-import type { DailySpendStatus, HerdAttention } from "../generated-types";
+import type {
+  DailySpendStatus,
+  HerdAttention,
+  McpServerStatusEvent,
+} from "../generated-types";
 import { api } from "./api";
 import { UNREACHABLE_ERROR_MS } from "./unreachable";
 import { messageStore } from "./messageStore";
@@ -100,6 +104,8 @@ export interface GlobalStreamOptions {
   onDailySpend?: (status: DailySpendStatus) => void;
   /** Herd members needing attention; speaks only a frame with a transition. */
   onHerdAttention?: (status: HerdAttention) => void;
+  /** An MCP server's connection or sign-in state changed. */
+  onMcpServerStatus?: (event: McpServerStatusEvent) => void;
   /** The server runs a different UI build: offer to reload (see staleBuild). */
   onStaleBuild?: () => void;
 }
@@ -147,6 +153,7 @@ export function connectGlobalStream({
   onHookHealth,
   onDailySpend,
   onHerdAttention,
+  onMcpServerStatus,
 }: GlobalStreamOptions): GlobalStreamHandle {
   let closed = false;
   let eventSource: EventSource | null = null;
@@ -277,6 +284,7 @@ export function connectGlobalStream({
       onDailySpend?.(data.daily_spend);
     }
     if (data.herd_attention) onHerdAttention?.(data.herd_attention);
+    if (data.mcp_server_status) onMcpServerStatus?.(data.mcp_server_status);
     const resource = data.resource_status;
     if (resourceSnapshot && resource) {
       resourceSnapshot.push(resource);

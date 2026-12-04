@@ -95,9 +95,20 @@ func (s *Server) registerMCPRoutes(api, mux *http.ServeMux) {
 // mcpServerJSON is a server in the API.
 type mcpServerJSON struct {
 	mcp.Server
-	Auth        string `json:"auth"`
-	LoginURL    string `json:"login_url,omitempty"`
-	Integration string `json:"integration,omitempty"`
+	Auth     string `json:"auth"`
+	LoginURL string `json:"login_url,omitempty"`
+	// Status is mcp.ServerStatus.State; StatusMessage says why it failed.
+	Status        string `json:"status"`
+	StatusMessage string `json:"status_message,omitempty"`
+	Integration   string `json:"integration,omitempty"`
+}
+
+// McpServerStatusEvent is a change of an MCP server's status, for the stream.
+type McpServerStatusEvent struct {
+	Server   string `json:"server"`
+	Status   string `json:"status"`
+	Message  string `json:"message,omitempty"`
+	Previous string `json:"previous"`
 }
 
 func (s *Server) mcpServerJSON(ctx context.Context, row generated.McpServer) (mcpServerJSON, error) {
@@ -109,7 +120,8 @@ func (s *Server) mcpServerJSON(ctx context.Context, row generated.McpServer) (mc
 	if err != nil {
 		return mcpServerJSON{}, err
 	}
-	v := mcpServerJSON{Server: srv, Auth: st.Auth}
+	status := s.mcp.Status(srv.Name)
+	v := mcpServerJSON{Server: srv, Auth: st.Auth, Status: status.State, StatusMessage: status.Message}
 	if srv.OAuthCapable() {
 		v.LoginURL = s.mcpLoginURL(srv.Name)
 	}

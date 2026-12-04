@@ -207,3 +207,70 @@ for (const { status, index } of [
     await expect(tools.getByRole("link")).toHaveCount(0);
   });
 }
+
+test("a server that cannot be reached is spoken once and shown in the Status column", async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(() => {
+    const heard: string[] = [];
+    window.addEventListener("shelley:a11y-announce", (event) => {
+      heard.push((event as CustomEvent<{ text: string }>).detail.text);
+    });
+    (window as Window & { mcpAnnouncements?: string[] }).mcpAnnouncements = heard;
+  });
+  const name = `unreachable${Date.now()}`;
+  // Nothing listens on the discard port, so connecting is refused at once.
+  expect(
+    (
+      await request.post("/api/mcp/servers", { data: { name, url: "http://127.0.0.1:9/mcp" } })
+    ).ok(),
+  ).toBeTruthy();
+  try {
+    const panel = await openPanel(page);
+    const row = panel.getByRole("row").filter({ has: page.getByText(name, { exact: true }) });
+    await expect(row.getByTestId("mcp-status")).toHaveText("Not connected yet");
+
+    for (const scope of ["first", "second"]) {
+      await request.post(`/api/mcp/servers/${name}/call`, {
+        data: { tool: "anything", arguments: {} },
+        headers: { "X-Shelley-Conversation-Id": scope },
+      });
+    }
+    const heard = () =>
+      page.evaluate(() => (window as Window & { mcpAnnouncements?: string[] }).mcpAnnouncements);
+    await expect
+      .poll(async () =>
+        (await heard())?.filter((text) => text.startsWith(`Could not connect to ${name}:`)),
+      )
+      .toHaveLength(1);
+    await expect(row.getByTestId("mcp-status")).toContainText("Could not connect:");
+    // A second failure in a row is not spoken again.
+    expect((await heard())?.filter((text) => text.includes(name))).toHaveLength(1);
+  } finally {
+    await request.delete(`/api/mcp/servers/${name}`);
+  }
+});
+
+test("the sign-in callback's result is spoken once, not also by a live region", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const heard: string[] = [];
+    window.addEventListener("shelley:a11y-announce", (event) => {
+      heard.push((event as CustomEvent<{ text: string }>).detail.text);
+    });
+    (window as Window & { mcpAnnouncements?: string[] }).mcpAnnouncements = heard;
+  });
+  await page.route("**/api/mcp/servers", (route) => route.fulfill({ json: [servers[3]] }));
+  await page.goto("/?mcp_login=logged-in");
+  const panel = page.getByRole("dialog", { name: "MCP Servers", exact: true });
+  const notice = panel.getByText("Signed in to logged-in.", { exact: true });
+  await expect(notice).toBeVisible();
+  await expect(notice).not.toHaveAttribute("role", /status|alert/);
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as Window & { mcpAnnouncements?: string[] }).mcpAnnouncements),
+    )
+    .toContain("Signed in to logged-in.");
+});

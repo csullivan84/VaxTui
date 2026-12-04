@@ -1954,8 +1954,21 @@ export interface McpServer {
   headers: Record<string, string>;
   auth?: "" | "logged_in" | "login_required";
   login_url?: string;
+  /** Connection or sign-in state; see utils/mcpStatus.ts. */
+  status?: McpStatus;
+  status_message?: string;
   integration?: string;
 }
+
+export type McpStatus =
+  | ""
+  | "connected"
+  | "failed"
+  | "signing_in"
+  | "signed_in"
+  | "sign_in_failed"
+  | "sign_in_required"
+  | "signed_out";
 
 // The parts of a tool's input JSON Schema that ToolDescriptionCard shows.
 export interface ToolSchema {

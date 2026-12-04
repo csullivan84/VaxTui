@@ -450,6 +450,7 @@ import { useFeatureFlag } from "./composables/featureFlags";
 import { useMobileDrawerSwipe } from "./composables/mobileDrawerSwipe";
 import PerfHud from "./components/PerfHud.vue";
 import { applyHerdAttention } from "./composables/herdAttention";
+import { applyMcpServerStatus } from "./composables/mcpStatus";
 
 const perfHudEnabled = useFeatureFlag("performance-hud");
 
@@ -1732,6 +1733,7 @@ onMounted(() => {
     onHookHealth: applyHookHealth,
     onDailySpend: (status) => (dailySpend.value = status),
     onHerdAttention: applyHerdAttention,
+    onMcpServerStatus: applyMcpServerStatus,
     onStaleBuild: () => (uiUpdated.value = true),
     onReconnect: () => {
       readMarks.reconnected();

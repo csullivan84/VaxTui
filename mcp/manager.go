@@ -34,6 +34,7 @@ type Manager struct {
 	client    *sdk.Client
 	transport func(Server, auth.OAuthHandler) sdk.Transport
 	events    events
+	statuses  statuses
 	authCtx   context.Context // for token refreshes, which outlive requests
 
 	// mu guards sessions, closed, and the sessions' users, lastUsed and
@@ -255,14 +256,23 @@ func (m *Manager) connect(s *session) {
 	}
 	s.cs, s.err = m.client.Connect(ctx, m.transport(s.cfg, h), nil)
 	if s.err != nil {
+		cause := s.err
 		s.err = fmt.Errorf("connecting to MCP server %q: %w", s.cfg.Name, s.err)
 		m.events.add(s.key.server, s.key.scope, "connect_failed", s.err.Error())
+		// A server that wants a login already says so (loginRequiredLocked).
+		m.authMu.Lock()
+		required := m.required[s.key.server]
+		m.authMu.Unlock()
+		if !required {
+			m.setStatus(s.key.server, "failed", cause.Error())
+		}
 		close(s.ready)
 		m.dropSession(s, s.err)
 		return
 	}
 	s.id = s.cs.ID()
 	m.events.add(s.key.server, s.key.scope, "connected", s.id)
+	m.setStatus(s.key.server, "connected", "")
 	close(s.ready)
 	go func() {
 		why := errors.New("the connection ended")

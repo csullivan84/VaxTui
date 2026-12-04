@@ -367,6 +367,13 @@ export interface TranslationKeys {
   mcpColumnLogin: string;
   mcpLoggedIn: string;
   mcpLoginRequired: string;
+  mcpColumnStatus: string;
+  mcpStatusConnected: string;
+  mcpStatusFailed: string;
+  mcpStatusSigningIn: string;
+  mcpStatusSignInFailed: string;
+  mcpStatusSignedOut: string;
+  mcpStatusNotConnected: string;
   mcpLogIn: string;
   mcpLogOut: string;
   mcpLoggedInTo: string;

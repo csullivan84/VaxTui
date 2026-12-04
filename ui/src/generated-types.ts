@@ -104,6 +104,13 @@ export interface HerdAttention {
   transition?: HerdAttentionItem | null;
 }
 
+export interface McpServerStatusEvent {
+  server: string;
+  status: string;
+  message?: string;
+  previous: string;
+}
+
 export interface ApiMessageForTS {
   message_id: string;
   conversation_id: string;
@@ -166,6 +173,7 @@ export interface StreamResponseForTS {
   hook_health?: HookHealthStatus | null;
   daily_spend?: DailySpendStatus | null;
   herd_attention?: HerdAttention | null;
+  mcp_server_status?: McpServerStatusEvent | null;
   max_sequence_id?: number;
 }
 

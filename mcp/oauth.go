@@ -102,6 +102,7 @@ func (m *Manager) Logout(ctx context.Context, name string) error {
 	m.CloseServer(name)
 	if n > 0 {
 		m.events.add(name, "", "logged_out", "")
+		m.setStatus(name, "signed_out", "")
 	}
 	return nil
 }
@@ -184,6 +185,7 @@ func (m *Manager) deleteLoginLocked(ctx context.Context, server string) (n int64
 
 func (m *Manager) loginRequiredLocked(server string) error {
 	m.required[server] = true
+	m.setStatus(server, "sign_in_required", "")
 	return &LoginRequiredError{Server: server, URL: m.loginURL(server)}
 }
 
@@ -370,6 +372,7 @@ func (m *Manager) runLogin(ctx context.Context, p *pendingLogin, srv Server) {
 				m.authMu.Unlock()
 				close(p.ready)
 				m.events.add(srv.Name, "", "login_started", "")
+				m.setStatus(srv.Name, "signing_in", "")
 				select {
 				case q := <-p.callback:
 					if e := q.Get("error"); e != "" {
@@ -410,8 +413,10 @@ func (m *Manager) runLogin(ctx context.Context, p *pendingLogin, srv Server) {
 	if err != nil {
 		err = fmt.Errorf("logging in to %s: %w", srv.Name, err)
 		m.events.add(srv.Name, "", "login_failed", err.Error())
+		m.setStatus(srv.Name, "sign_in_failed", err.Error())
 	} else {
 		m.events.add(srv.Name, "", "login_completed", "")
+		m.setStatus(srv.Name, "signed_in", "")
 		m.CloseServer(srv.Name) // its sessions reconnect with the new login
 	}
 	if asked {

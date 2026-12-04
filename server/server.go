@@ -139,6 +139,9 @@ type StreamResponse struct {
 	// HerdAttention is the set of herd members needing attention, with the
 	// new one on a live change; a snapshot on each connect has none.
 	HerdAttention *HerdAttention `json:"herd_attention,omitempty"`
+	// McpServerStatus is a change of one MCP server's connection or sign-in
+	// state, sent as it happens; the servers API has the current state.
+	McpServerStatus *McpServerStatusEvent `json:"mcp_server_status,omitempty"`
 	// DailySpend is today's estimated model spend against the daily limit,
 	// sent while a limit is set and when the limit changes.
 	DailySpend *models.SpendStatus `json:"daily_spend,omitempty"`
@@ -574,6 +577,11 @@ func NewServer(database *db.DB, llmManager LLMProvider, toolSetConfig claudetool
 	s.herdWatch = newHerdWatcher(s)
 
 	s.mcp = mcp.NewManager(database, s.mcpLoginURL)
+	s.mcp.OnStatusChange(func(name string, prev, next mcp.ServerStatus) {
+		s.streamPub.Broadcast(StreamResponse{McpServerStatus: &McpServerStatusEvent{
+			Server: name, Status: next.State, Message: next.Message, Previous: prev.State,
+		}})
+	})
 	s.conversationListStream = newConversationListStream(s)
 	s.streamPub = subpub.New[StreamResponse]()
 	s.conversationListGitCache = newConversationListGitCache()

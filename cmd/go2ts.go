@@ -80,6 +80,7 @@ func TS() *go2ts.Go2TS {
 	generator.AddWithName(models.SpendStatus{}, "DailySpendStatus")
 	generator.AddWithName(herdAttentionItemForTS{}, "HerdAttentionItem")
 	generator.AddWithName(herdAttentionForTS{}, "HerdAttention")
+	generator.AddWithName(mcpServerStatusEventForTS{}, "McpServerStatusEvent")
 
 	generator.AddMultiple(
 		apiMessageForTS{},
@@ -177,6 +178,7 @@ type streamResponseForTS struct {
 	HookHealth         *hookHealthStatusForTS                `json:"hook_health,omitempty"`
 	DailySpend         *models.SpendStatus                   `json:"daily_spend,omitempty"`
 	HerdAttention      *herdAttentionForTS                   `json:"herd_attention,omitempty"`
+	McpServerStatus    *mcpServerStatusEventForTS            `json:"mcp_server_status,omitempty"`
 	MaxSequenceID      int64                                 `json:"max_sequence_id,omitempty"`
 }
 
@@ -211,4 +213,12 @@ type herdAttentionItemForTS struct {
 type herdAttentionForTS struct {
 	Items      []herdAttentionItemForTS `json:"items"`
 	Transition *herdAttentionItemForTS  `json:"transition,omitempty"`
+}
+
+// Mirrors server.McpServerStatusEvent.
+type mcpServerStatusEventForTS struct {
+	Server   string `json:"server"`
+	Status   string `json:"status"`
+	Message  string `json:"message,omitempty"`
+	Previous string `json:"previous"`
 }

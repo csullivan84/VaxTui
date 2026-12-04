@@ -33,10 +33,12 @@
     </template>
 
     <div class="models-modal" :class="{ 'models-modal-list': showList }">
+      <!-- A sign-in result is spoken by announceA11y (spoken), so its notice
+           is not a live region too. -->
       <div
         v-if="notice"
         :class="notice.ok ? 'models-notice' : 'models-error'"
-        :role="notice.ok ? 'status' : 'alert'"
+        :role="notice.spoken ? undefined : notice.ok ? 'status' : 'alert'"
       >
         {{ notice.text }}
         <button class="models-error-dismiss" :aria-label="t('dismiss')" @click="notice = null">
@@ -94,6 +96,14 @@
                 text
                 :label="t('mcpLogIn')"
               />
+            </div>
+          </template>
+        </Column>
+        <Column :header="t('mcpColumnStatus')">
+          <template #body="{ data }">
+            <div class="mcp-cell-clip" :title="data.status_message" data-testid="mcp-status">
+              {{ t(mcpStatusLabelKey(data.status))
+              }}<template v-if="data.status_message">: {{ data.status_message }}</template>
             </div>
           </template>
         </Column>
@@ -185,7 +195,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import DataTable from "primevue/datatable";
 import Column from "primevue/column";
 import Button from "primevue/button";
@@ -195,6 +205,9 @@ import McpToolsModal from "./McpToolsModal.vue";
 import { modelsTableDt } from "./modelsTableDt";
 import { useI18n } from "../composables/i18n";
 import { mcpServersApi, type McpServer } from "../../services/api";
+import { announceA11y } from "../../services/a11yAnnouncer";
+import { mcpStatusLabelKey } from "../../utils/mcpStatus";
+import { useMcpStatusRevision } from "../composables/mcpStatus";
 
 const props = defineProps<{
   isOpen: boolean;
@@ -206,7 +219,7 @@ const { t } = useI18n();
 
 const servers = ref<McpServer[]>([]);
 const loading = ref(true);
-const notice = ref<{ text: string; ok?: boolean } | null>(null);
+const notice = ref<{ text: string; ok?: boolean; spoken?: boolean } | null>(null);
 const pendingDelete = ref<string | null>(null);
 const formOpen = ref(false);
 const editServer = ref<McpServer | null>(null);
@@ -259,14 +272,23 @@ function openForm(server: McpServer | null) {
   formOpen.value = true;
 }
 
-// The callback's error message names the server.
+// The callback's error message names the server. This tab opened after the
+// sign-in ended, so the stream will not say it; say it here, once.
 function loginNotice(r: typeof props.loginResult) {
   if (!r) return null;
-  if (r.error !== null) return { text: r.error };
-  return { ok: true, text: t("mcpLoggedInTo").replace("{name}", r.name ?? "") };
+  const n =
+    r.error !== null
+      ? { text: r.error, spoken: true }
+      : { ok: true, text: t("mcpLoggedInTo").replace("{name}", r.name ?? ""), spoken: true };
+  // After mount: on the callback's page load the app's announcer listens
+  // only once it has mounted.
+  void nextTick(() => announceA11y(n.text, n.ok ? "polite" : "assertive"));
+  return n;
 }
 
 const onFocus = () => props.isOpen && load();
+// A status change (spoken by the app) reloads the open list quietly.
+watch(useMcpStatusRevision(), () => props.isOpen && load());
 onMounted(() => window.addEventListener("focus", onFocus));
 onBeforeUnmount(() => window.removeEventListener("focus", onFocus));
 
