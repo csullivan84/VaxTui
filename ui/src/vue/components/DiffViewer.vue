@@ -1158,6 +1158,7 @@ let diffEditor: Monaco.editor.IStandaloneDiffEditor | null = null;
 let diffAriaPath = "";
 function updateDiffOptions(options: Monaco.editor.IDiffEditorOptions) {
   const labelled: Monaco.editor.IDiffEditorConstructionOptions = {
+    splitViewDefaultRatio: splitViewRatioVal,
     ...options,
     originalAriaLabel: diffAriaPath ? `Before, ${diffAriaPath}` : "Before",
     modifiedAriaLabel: diffAriaPath ? `After, ${diffAriaPath}` : "After",
