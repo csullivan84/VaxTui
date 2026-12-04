@@ -11408,7 +11408,9 @@ button.tour-visibility-control:focus-visible,
   height: 1rem;
 }
 
-.version-actions {
+.version-actions,
+.tag-command-form,
+.rename-command-form {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -16624,12 +16626,42 @@ kbd {
 }
 
 .conversation-tag-removable:hover .conversation-tag-remove,
-.conversation-tag-remove:focus {
+.conversation-tag-remove:focus,
+.tag-command-form .conversation-tag-remove {
   opacity: 0.7;
 }
 
 .conversation-tag-remove:hover {
   opacity: 1 !important;
+}
+
+/* The /tag and /rename editors. Their remove buttons stay visible: a
+   keyboard user reaches them by Tab. */
+.tag-command-form .conversation-tags {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tag-command-form .conversation-tag small {
+  margin-left: 0.25rem;
+  color: var(--text-secondary);
+}
+
+.tag-command-entry {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+}
+
+.tag-command-entry input {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.tag-command-suggest,
+.rename-command-suggest {
+  margin-right: auto;
 }
 
 /* While editing, chips and the inline text input share one flex row, so

@@ -46,6 +46,14 @@ var FlagConversationChapters = featureflags.Register(featureflags.Flag{
 	Default:     false,
 })
 
+// FlagNameSuggestions offers Suggest buttons in the /rename and /tag
+// editors.
+var FlagNameSuggestions = featureflags.Register(featureflags.Flag{
+	Name:        "name-and-tag-suggestions",
+	Description: "Offer Suggest a name and Suggest tags in the /rename and /tag editors. Each click costs one cheap-model request; nothing when no cheap model is available.",
+	Default:     false,
+})
+
 // FlagAskShelleySearch offers "Ask Shelley" in conversation search: it seeds a
 // reused search conversation with the ordinary results and lets the model
 // summarise them. Each ask costs at least one model request, and the model

@@ -77,6 +77,11 @@ export const SLASH_COMMANDS = {
     description: "renames this conversation",
     takesArgs: true,
   },
+  TAG: {
+    command: "/tag",
+    description: "edits tags or applies +tag and -tag changes",
+    takesArgs: true,
+  },
 } as const satisfies Record<string, SlashCommand>;
 
 export function slashCommandsForConversation(isChildConversation: boolean): SlashCommand[] {

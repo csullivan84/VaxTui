@@ -528,6 +528,58 @@
       />
     </Teleport>
 
+    <TagCommandModal
+      v-if="tagDraft && tagDraft.id === conversationId"
+      :key="tagDraft.id"
+      :conversation-id="tagDraft.id"
+      :initial-tags="tagDraft.tags"
+      :known-tags="knownTags"
+      @close="tagDraft = null"
+      @saved="onTagsSaved"
+    />
+    <Modal :is-open="renameDraft !== null" title="Rename chat" @close="closeRename">
+      <form id="slash-rename-form" class="rename-command-form" @submit.prevent="confirmRename">
+        <template v-if="renameDraft">
+          <label for="slash-rename-name">Chat name</label>
+          <input
+            id="slash-rename-name"
+            ref="renameInput"
+            v-model="renameDraft.name"
+            :readonly="renameSaving || renameDraft.generating"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </template>
+        <p v-if="renameError" class="error-line" role="alert">{{ renameError }}</p>
+      </form>
+      <template #footer>
+        <Button
+          v-if="nameSuggestionsOn"
+          type="button"
+          class="rename-command-suggest"
+          :label="renameDraft?.generating ? 'Suggesting…' : 'Suggest a new name'"
+          text
+          severity="secondary"
+          :loading="renameDraft?.generating"
+          :disabled="renameSaving"
+          @click="suggestRename"
+        />
+        <Button
+          :label="t('cancel')"
+          text
+          severity="secondary"
+          :disabled="renameSaving"
+          @click="closeRename"
+        />
+        <Button
+          type="submit"
+          form="slash-rename-form"
+          :label="t('save')"
+          :loading="renameSaving"
+          :disabled="renameDraft?.generating || !renameDraft?.name.trim()"
+        />
+      </template>
+    </Modal>
     <ToolsModal
       :is-open="showToolsModal"
       :tools="availableTools"
@@ -821,6 +873,11 @@ import SystemPromptView from "./SystemPromptView.vue";
 import DirectoryPickerModal from "./DirectoryPickerModal.vue";
 import ProfilesModal from "./ProfilesModal.vue";
 import ToolsModal from "./ToolsModal.vue";
+import Modal from "./Modal.vue";
+import TagCommandModal from "./TagCommandModal.vue";
+import { parseTags } from "./conversationDrawerShared";
+import { parseTagCommand, type TagEdit } from "../../utils/tagCommand";
+import { offeredTags } from "../../utils/tagFilter";
 import MessageSelectionToolbar from "./MessageSelectionToolbar.vue";
 import DiffViewer from "./DiffViewer.vue";
 import type { ReviewConversationStart } from "./useReviewRecording";
@@ -1064,6 +1121,102 @@ const lastMessageId = computed(() => {
   return null;
 });
 provide("lastMessageId", lastMessageId);
+
+// /tag opens the tag editor; /rename alone opens the name editor. Their
+// Suggest buttons show only while name-and-tag-suggestions is on.
+const nameSuggestionsOn = useFeatureFlag("name-and-tag-suggestions");
+const tagDraft = ref<{ id: string; tags: string[] } | null>(null);
+const knownTags = computed(() =>
+  offeredTags(conversations?.value ?? [], [])
+    .slice(0, 60)
+    .map(({ tag }) => tag),
+);
+function onTagsSaved(conversation: Conversation) {
+  tagDraft.value = null;
+  props.onConversationUpdate?.(conversation);
+}
+function tagEditsSpoken(edits: TagEdit[]): string {
+  const added = edits.filter((edit) => edit.add).map((edit) => edit.tag);
+  const removed = edits.filter((edit) => !edit.add).map((edit) => edit.tag);
+  return [
+    added.length ? `Added ${added.join(", ")}.` : "",
+    removed.length ? `Removed ${removed.join(", ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+const renameDraft = ref<{
+  conversationId: string;
+  originalName: string;
+  name: string;
+  generating: boolean;
+} | null>(null);
+const renameInput = ref<HTMLInputElement | null>(null);
+const renameSaving = ref(false);
+const renameError = ref("");
+watch(renameInput, (input) => {
+  input?.focus();
+  input?.select();
+});
+watch(
+  () => props.conversationId,
+  () => {
+    tagDraft.value = null;
+    renameDraft.value = null;
+  },
+);
+
+function closeRename() {
+  if (!renameSaving.value) renameDraft.value = null;
+}
+
+// The suggestion replaces the draft only; focus stays in the field.
+async function suggestRename() {
+  const draft = renameDraft.value;
+  if (!draft || draft.generating || renameSaving.value) return;
+  renameError.value = "";
+  draft.generating = true;
+  announceA11y("Suggesting a name…");
+  try {
+    const name = await api.suggestConversationName(draft.conversationId);
+    if (renameDraft.value === draft) {
+      draft.name = name;
+      announceA11y(`Suggested ${name}. Save to keep it.`);
+      renameInput.value?.focus();
+    }
+  } catch (err) {
+    if (renameDraft.value === draft) {
+      renameError.value = err instanceof Error ? err.message : "Failed to suggest a name";
+    }
+  } finally {
+    draft.generating = false;
+  }
+}
+
+async function confirmRename() {
+  const draft = renameDraft.value;
+  if (!draft || draft.generating || renameSaving.value) return;
+  if (draft.conversationId !== props.conversationId) return;
+  const name = draft.name.trim();
+  if (!name) return;
+  renameSaving.value = true;
+  renameError.value = "";
+  try {
+    if (name !== draft.originalName) {
+      const conversation = await api.renameConversation(draft.conversationId, name);
+      props.onConversationUpdate?.(conversation);
+      announceA11y(`Renamed to ${conversation.slug}.`);
+    }
+    if (renameDraft.value === draft) renameDraft.value = null;
+  } catch (err) {
+    if (renameDraft.value === draft) {
+      renameError.value = err instanceof Error ? err.message : "Failed to rename conversation";
+    }
+  } finally {
+    renameSaving.value = false;
+  }
+}
 
 const {
   chapters: conversationChapters,
@@ -3600,6 +3753,12 @@ function rejectSkillsOnCommand(message: string, skills: string[]) {
 }
 
 async function queueMessage(message: string, skills: string[] = [], keepFoundSecrets = false) {
+  // Renaming and tagging need no turn, so they run now rather than queue.
+  const command = message.trim().split(" ", 1)[0];
+  if (command === SLASH_COMMANDS.TAG.command || command === SLASH_COMMANDS.RENAME.command) {
+    await sendMessage(message, skills, keepFoundSecrets);
+    return;
+  }
   const id = props.conversationId;
   if (!id) return;
   const model = selectedModel.value;
@@ -4397,6 +4556,33 @@ async function sendMessage(
     return;
   }
   if (
+    trimmedMessage === SLASH_COMMANDS.TAG.command ||
+    trimmedMessage.startsWith(`${SLASH_COMMANDS.TAG.command} `)
+  ) {
+    try {
+      error.value = null;
+      const current = props.currentConversation;
+      if (!props.conversationId || !current || current.is_draft) {
+        throw new Error("Start a conversation before tagging it.");
+      }
+      const args = trimmedMessage.slice(SLASH_COMMANDS.TAG.command.length).trim();
+      if (!args) {
+        tagDraft.value = { id: props.conversationId, tags: parseTags(current) };
+      } else {
+        const edits = parseTagCommand(args);
+        sending.value = true;
+        props.onConversationUpdate?.(await api.editConversationTags(props.conversationId, edits));
+        announceA11y(tagEditsSpoken(edits));
+      }
+    } catch (err) {
+      error.value = err instanceof Error ? err.message : "Failed to update tags";
+      throw err;
+    } finally {
+      sending.value = false;
+    }
+    return;
+  }
+  if (
     trimmedMessage === SLASH_COMMANDS.RENAME.command ||
     trimmedMessage.startsWith(`${SLASH_COMMANDS.RENAME.command} `)
   ) {
@@ -4407,15 +4593,23 @@ async function sendMessage(
       throw err;
     }
     if (!requestedSlug) {
-      const err = new Error("Usage: /rename <new slug>");
-      error.value = err.message;
-      throw err;
+      error.value = null;
+      renameError.value = "";
+      const name = props.currentConversation?.slug ?? "";
+      renameDraft.value = {
+        conversationId: props.conversationId,
+        originalName: name,
+        name,
+        generating: false,
+      };
+      return;
     }
     try {
       sending.value = true;
       error.value = null;
       const conversation = await api.renameConversation(props.conversationId, requestedSlug);
       props.onConversationUpdate?.(conversation);
+      announceA11y(`Renamed to ${conversation.slug}.`);
     } catch (err) {
       console.error("Failed to run /rename:", err);
       error.value = err instanceof Error ? err.message : "Failed to rename conversation";

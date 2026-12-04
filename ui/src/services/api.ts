@@ -1223,6 +1223,57 @@ class ApiService {
     return response.json();
   }
 
+  // A suggested new name, from the cheap model. Only while suggestions are on.
+  async suggestConversationName(conversationId: string): Promise<string> {
+    const response = await fetch(
+      `${this.baseUrl}/conversation/${encodeURIComponent(conversationId)}/rename-suggestion`,
+      { method: "POST", headers: this.postHeaders },
+    );
+    if (!response.ok) {
+      throw await responseError(response, "Failed to suggest a name");
+    }
+    return (await response.json()).slug;
+  }
+
+  // Up to two suggested tags, from the cheap model. Only while suggestions
+  // are on.
+  async suggestConversationTags(
+    conversationId: string,
+    existingTags: string[],
+    knownTags: string[],
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const response = await fetch(
+      `${this.baseUrl}/conversation/${encodeURIComponent(conversationId)}/tag-suggestions`,
+      {
+        method: "POST",
+        headers: this.postHeaders,
+        body: JSON.stringify({ existing_tags: existingTags, known_tags: knownTags }),
+        signal,
+      },
+    );
+    if (!response.ok) {
+      throw await responseError(response, "Failed to suggest tags");
+    }
+    return (await response.json()).tags;
+  }
+
+  // Applies tag additions and removals to the stored tags, so a change made
+  // elsewhere meanwhile stays.
+  async editConversationTags(
+    conversationId: string,
+    edits: { tag: string; add: boolean }[],
+  ): Promise<Conversation> {
+    const response = await fetch(
+      `${this.baseUrl}/conversation/${encodeURIComponent(conversationId)}/tags`,
+      { method: "POST", headers: this.postHeaders, body: JSON.stringify({ edits }) },
+    );
+    if (!response.ok) {
+      throw await responseError(response, "Failed to update tags");
+    }
+    return response.json();
+  }
+
   // Moves an existing conversation to a different working directory: the
   // user-driven counterpart of the agent's change_dir tool. The server
   // validates the path, updates the live toolset, and tells the agent, so this

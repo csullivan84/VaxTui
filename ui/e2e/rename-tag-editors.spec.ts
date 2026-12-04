@@ -1,0 +1,138 @@
+import { expect, test, type Page } from "@playwright/test";
+import {
+  captureAnnouncements,
+  createConversationViaAPIWithDetails,
+  setPageFeatureFlag,
+} from "./helpers";
+
+// /rename and /tag open editors. Suggestions cost a model call, so these
+// specs serve the suggestion routes themselves and count every request.
+
+test.use({
+  viewport: { width: 1280, height: 720 },
+  isMobile: false,
+  hasTouch: false,
+});
+
+function countSuggestionRequests(page: Page) {
+  let count = 0;
+  page.on("request", (request) => {
+    if (/\/(rename-suggestion|tag-suggestions)$/.test(request.url())) count++;
+  });
+  return () => count;
+}
+
+async function runCommand(page: Page, command: string) {
+  await page.getByTestId("message-input").fill(command);
+  await page.getByTestId("send-button").click();
+}
+
+test("with suggestions off, the editors offer none and Save persists", async ({
+  page,
+  request,
+}) => {
+  const { slug, conversationId } = await createConversationViaAPIWithDetails(
+    request,
+    "echo: editors without suggestions",
+  );
+  await setPageFeatureFlag(page, "name-and-tag-suggestions", false);
+  const suggestionRequests = countSuggestionRequests(page);
+  const spoken = await captureAnnouncements(page);
+  await page.goto(`/c/${slug}`);
+  await expect(page.getByTestId("message").first()).toBeVisible();
+
+  await runCommand(page, "/rename");
+  const dialog = page.getByRole("dialog", { name: "Rename chat" });
+  const name = dialog.getByRole("textbox", { name: "Chat name" });
+  await expect(name).toBeFocused();
+  await expect(name).toHaveValue(slug);
+  await expect(dialog.getByRole("button", { name: "Suggest a new name" })).toHaveCount(0);
+  const renamed = `renamed-${Date.now().toString(36)}`;
+  await name.fill(renamed);
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect
+    .poll(
+      async () =>
+        (await (await request.get(`/api/conversation/${conversationId}`)).json()).conversation.slug,
+    )
+    .toBe(renamed);
+  expect(await spoken()).toContain(`Renamed to ${renamed}.`);
+
+  await runCommand(page, "/tag");
+  const tags = page.getByRole("dialog", { name: "Edit tags" });
+  await expect(tags.getByRole("button", { name: "Suggest tags" })).toHaveCount(0);
+  const input = tags.getByRole("textbox", { name: "New tag" });
+  await input.fill("#garden");
+  await input.press("Enter");
+  await input.fill("herbs");
+  await input.press("Enter");
+  await expect(tags.getByRole("list", { name: "Tags" }).getByRole("listitem")).toHaveCount(2);
+
+  // Removing the first tag moves focus to the next remove button.
+  await tags.getByRole("button", { name: "Remove tag: garden" }).click();
+  await expect(tags.getByRole("button", { name: "Remove tag: herbs" })).toBeFocused();
+  await tags.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(tags).toBeHidden();
+  await expect
+    .poll(
+      async () =>
+        (await (await request.get(`/api/conversation/${conversationId}`)).json()).conversation.tags,
+    )
+    .toBe(`["herbs"]`);
+
+  expect(suggestionRequests()).toBe(0);
+});
+
+test("with suggestions on, opening asks nothing and a suggestion only changes the draft", async ({
+  page,
+  request,
+}) => {
+  const { slug, conversationId } = await createConversationViaAPIWithDetails(
+    request,
+    "echo: editors with suggestions",
+  );
+  const suggested = `suggested-${Date.now().toString(36)}`;
+  await page.route(`**/api/conversation/${conversationId}/rename-suggestion`, (route) =>
+    route.fulfill({ json: { slug: suggested } }),
+  );
+  await page.route(`**/api/conversation/${conversationId}/tag-suggestions`, (route) =>
+    route.fulfill({ json: { tags: ["basil"] } }),
+  );
+  await setPageFeatureFlag(page, "name-and-tag-suggestions", true);
+  const suggestionRequests = countSuggestionRequests(page);
+  const spoken = await captureAnnouncements(page);
+  await page.goto(`/c/${slug}`);
+  await expect(page.getByTestId("message").first()).toBeVisible();
+
+  await runCommand(page, "/rename");
+  const dialog = page.getByRole("dialog", { name: "Rename chat" });
+  const suggest = dialog.getByRole("button", { name: "Suggest a new name" });
+  await expect(suggest).toBeVisible();
+  expect(suggestionRequests()).toBe(0);
+  await suggest.click();
+  const name = dialog.getByRole("textbox", { name: "Chat name" });
+  await expect(name).toHaveValue(suggested);
+  await expect(name).toBeFocused();
+  expect(await spoken()).toContain(`Suggested ${suggested}. Save to keep it.`);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  const stored = await (await request.get(`/api/conversation/${conversationId}`)).json();
+  expect(stored.conversation.slug).toBe(slug);
+
+  await runCommand(page, "/tag");
+  const tags = page.getByRole("dialog", { name: "Edit tags" });
+  await expect(tags.getByRole("button", { name: "Suggest tags" })).toBeVisible();
+  expect(suggestionRequests()).toBe(1);
+  await tags.getByRole("button", { name: "Suggest tags" }).click();
+  await expect(tags.getByRole("listitem")).toHaveText(/basil\s*suggested/);
+  await expect.poll(spoken).toContain("Suggested basil. Save to keep.");
+  await tags.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(tags).toBeHidden();
+  await expect
+    .poll(
+      async () =>
+        (await (await request.get(`/api/conversation/${conversationId}`)).json()).conversation.tags,
+    )
+    .toBe(`["basil"]`);
+});
