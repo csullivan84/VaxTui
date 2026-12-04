@@ -182,15 +182,21 @@ test("a value typed into a mark is never saved, and the draft keeps the rest", a
   // Closed, and typed on: the draft saved is the text without the mark.
   const full = `${open}}} later`;
   answer = checked(page, full);
-  const saved = page.waitForRequest((r) => (r.postData() ?? "").includes("later"));
+  // The draft saved without the mark, not the check of the text.
+  const saved = page.waitForResponse(
+    (r) =>
+      !r.url().endsWith("/api/secrets/detect") && (r.request().postData() ?? "").includes("later"),
+  );
   await input.pressSequentially("}} later");
   await answer;
   await saved;
   await expect.poll(stored).toContain("note  later");
   expect(await stored()).not.toContain(value);
   expect(sent.join("\n")).not.toContain(value);
+  // Its echo leaves the composer's text as it is.
   await page.waitForTimeout(500);
   await expect(input).toHaveValue(full);
+  expect(sent.join("\n")).not.toContain(value);
 });
 
 test("a key typed key by key is taken back out of the saved draft once found", async ({ page }) => {
