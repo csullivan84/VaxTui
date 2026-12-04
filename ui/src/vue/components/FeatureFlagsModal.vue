@@ -24,6 +24,7 @@
         <label v-if="isBool(flag)" class="feature-flag-bool">
           <input
             type="checkbox"
+            :aria-label="flag.name"
             :checked="effective(flag) === true"
             :disabled="busy[flag.name]"
             @change="toggleBool(flag, ($event.target as HTMLInputElement).checked)"
@@ -33,6 +34,7 @@
         <template v-else>
           <Textarea
             class="feature-flag-json"
+            :aria-label="flag.name"
             :model-value="draft[flag.name]"
             spellcheck="false"
             fluid
@@ -44,6 +46,7 @@
           <div class="feature-flag-actions">
             <Button
               label="Save"
+              :aria-label="`Save ${flag.name}`"
               :disabled="busy[flag.name] || draft[flag.name] === effectiveJSON(flag)"
               @click="commitJSON(flag)"
             />
@@ -59,6 +62,7 @@
             severity="secondary"
             class="feature-flag-clear"
             label="Reset to default"
+            :aria-label="`Reset ${flag.name} to default`"
             :disabled="busy[flag.name]"
             @click="clear(flag)"
           />
