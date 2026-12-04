@@ -8970,7 +8970,8 @@ button.tour-visibility-control:focus-visible,
 .diff-tree-status-deleted {
   color: var(--red-text, #dc2626);
 }
-.diff-tree-status-modified {
+.diff-tree-status-modified,
+.diff-tree-status-renamed {
   color: var(--text-secondary);
 }
 .diff-tree-row.active .diff-tree-status {

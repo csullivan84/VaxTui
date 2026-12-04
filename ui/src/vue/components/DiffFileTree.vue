@@ -251,7 +251,7 @@ function pushFile(
     realPath: entry.realPath,
     decoration: entry.decoration,
     decorationTitle: entry.decorationTitle,
-    statusInfo: statusLetter(entry.status),
+    statusInfo: statusLetter(entry),
     additions: entry.additions,
     deletions: entry.deletions,
     highlightCount: entry.highlightCount,

@@ -13,6 +13,8 @@ export interface DiffFileTreeEntry {
   realPath: string;
   treePath: string[];
   status?: "added" | "modified" | "deleted";
+  // Where a renamed file came from; its status stays "modified".
+  oldPath?: string;
   additions?: number;
   deletions?: number;
   decoration?: string;
@@ -155,8 +157,14 @@ export interface StatusInfo {
   label: string;
 }
 
-export function statusLetter(s: DiffFileTreeEntry["status"]): StatusInfo | null {
-  switch (s) {
+export function statusLetter({
+  status,
+  oldPath,
+}: Pick<DiffFileTreeEntry, "status" | "oldPath">): StatusInfo | null {
+  if (status === "modified" && oldPath) {
+    return { letter: "R", cls: "diff-tree-status-renamed", label: `Renamed from ${oldPath}` };
+  }
+  switch (status) {
     case "added":
       return { letter: "A", cls: "diff-tree-status-added", label: STATUS_LABEL.added };
     case "deleted":

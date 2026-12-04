@@ -2269,6 +2269,7 @@ const treeEntries = computed<DiffFileTreeEntry[]>(() => {
       realPath: f.path,
       treePath: f.path.split("/"),
       status: f.status,
+      oldPath: f.oldPath,
       additions: f.additions,
       deletions: f.deletions,
       highlightCount: highlightsByPath.value.get(f.path)?.length,
@@ -2390,6 +2391,7 @@ function fileOptionLabel(file: GitFileInfo): string {
     return label + (msg?.isHead ? " [HEAD]" : "");
   }
   let label = `${getStatusSymbol(file.status)} ${file.path}`;
+  if (file.oldPath) label += `, renamed from ${file.oldPath}`;
   if (file.additions > 0) label += ` (+${file.additions})`;
   if (file.deletions > 0) label += ` (-${file.deletions})`;
   if (file.isGenerated) label += " [generated]";

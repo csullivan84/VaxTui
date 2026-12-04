@@ -3,6 +3,7 @@ import {
   COMMIT_MESSAGES_DIR,
   matchTreePaths,
   orderedRealPathOrder,
+  statusLetter,
   treeRealPathOrder,
   type DiffFileTreeEntry,
   type DirNode,
@@ -114,4 +115,19 @@ run("ordered lists keep commit messages first and files in entry order", () => {
     ["docs/content/vm-backups.md", "exed/backup.go", "shelley/server/messages.go", "README.md"],
     "tree order ignores entry order",
   );
+});
+
+run("a renamed file's status says where it came from", () => {
+  assertEqual(
+    statusLetter({ status: "modified", oldPath: "server/old_name.go" }),
+    {
+      letter: "R",
+      cls: "diff-tree-status-renamed",
+      label: "Renamed from server/old_name.go",
+    },
+    "renamed",
+  );
+  assertEqual(statusLetter({ status: "modified" })?.label, "Modified", "modified in place");
+  assertEqual(statusLetter({ status: "added" })?.letter, "A", "added");
+  assertEqual(statusLetter({}), null, "no status");
 });
