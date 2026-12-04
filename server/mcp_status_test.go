@@ -109,3 +109,56 @@ func TestMCPServerStatusFollowsSignIn(t *testing.T) {
 		t.Fatalf("logout: %+v", got)
 	}
 }
+
+// A failed sign-in's message is the cause alone: the UI names the server.
+func TestMCPServerStatusSignInFailureNamesTheCauseOnce(t *testing.T) {
+	e, as := newOAuthEnv(t)
+	as.RefuseRegistration()
+	e.browse("/mcp/login/linear")
+	e.wantStatus("linear", "sign_in_failed", "refused to register")
+	if s := e.srv.mcp.Status("linear"); strings.Contains(s.Message, "logging in to") {
+		t.Fatalf("message repeats the server: %q", s.Message)
+	}
+}
+
+// Logging out while a sign-in waits on the browser cancels it quietly: it is
+// not a failed sign-in.
+func TestMCPServerStatusCancelledSignInIsNotAFailure(t *testing.T) {
+	e, _ := newOAuthEnv(t)
+	next, _ := e.srv.streamPub.SubscribeWithStatus(t.Context(), -1)
+	if loc := e.navigate(e.ts.URL + "/mcp/login/linear").Header.Get("Location"); loc == "" {
+		t.Fatal("login link gave no authorization URL")
+	}
+	if got := nextMCPStatus(t, next); got.Status != "signing_in" {
+		t.Fatalf("login started: %+v", got)
+	}
+	e.want(204, "POST", "/api/mcp/servers/linear/logout", "", "")
+	if got := nextMCPStatus(t, next); got.Status != "" || got.Previous != "signing_in" {
+		t.Fatalf("cancelled sign-in: %+v", got)
+	}
+	e.wantStatus("linear", "", "")
+}
+
+// Deleting a server forgets its status; moving it to another origin forgets
+// its sign-in status.
+func TestMCPServerStatusIsForgottenWithTheServer(t *testing.T) {
+	e := newMCPEnv(t, "")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := "http://" + ln.Addr().String() + "/mcp"
+	ln.Close()
+	e.add("t", dead)
+	e.do("POST", "/api/mcp/servers/t/call", "c1", `{"tool":"echo","arguments":{}}`)
+	e.wantStatus("t", "failed", "connect")
+	e.want(204, "DELETE", "/api/mcp/servers/t", "", "")
+	e.add("t", dead)
+	e.wantStatus("t", "", "")
+
+	o, _ := newOAuthEnv(t)
+	o.wantLoginRequired()
+	o.wantStatus("linear", "sign_in_required", "")
+	o.want(200, "PUT", "/api/mcp/servers/linear", "", fmt.Sprintf(`{"url":%q}`, mcptest.NewServer(t).URL))
+	o.wantStatus("linear", "", "")
+}

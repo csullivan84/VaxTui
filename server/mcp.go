@@ -360,6 +360,7 @@ func (s *Server) handleUpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 		// server exposes) keeps the login so the user needn't log in again.
 		if !srv.OAuthCapable() || !mcp.SameLoginScope(old.Url, srv.URL) {
 			err = s.mcp.Logout(r.Context(), srv.Name)
+			s.mcp.ForgetSignIn(srv.Name)
 		} else {
 			s.mcp.CloseServer(srv.Name)
 		}
@@ -391,6 +392,7 @@ func (s *Server) handleDeleteMCPServer(w http.ResponseWriter, r *http.Request) {
 	})
 	if err == nil && n > 0 {
 		err = s.mcp.Logout(r.Context(), name) // the login went with the server; this forgets the rest
+		s.mcp.ForgetStatus(name)
 	}
 	switch {
 	case err != nil:

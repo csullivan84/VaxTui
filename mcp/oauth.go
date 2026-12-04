@@ -411,9 +411,21 @@ func (m *Manager) runLogin(ctx context.Context, p *pendingLogin, srv Server) {
 	delete(m.states, p.state)
 	m.authMu.Unlock()
 	if err != nil {
+		cause := err.Error() // the UI names the server itself
+		canceled := errors.Is(ctx.Err(), context.Canceled)
 		err = fmt.Errorf("logging in to %s: %w", srv.Name, err)
 		m.events.add(srv.Name, "", "login_failed", err.Error())
-		m.setStatus(srv.Name, "sign_in_failed", err.Error())
+		if canceled {
+			// Logout, deletion or a newer login canceled it: not a failure.
+			m.authMu.Lock()
+			newer := m.pending[srv.Name] != nil
+			m.authMu.Unlock()
+			if !newer {
+				m.clearSigningIn(srv.Name)
+			}
+		} else {
+			m.setStatus(srv.Name, "sign_in_failed", cause)
+		}
 	} else {
 		m.events.add(srv.Name, "", "login_completed", "")
 		m.setStatus(srv.Name, "signed_in", "")
