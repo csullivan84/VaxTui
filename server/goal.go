@@ -883,8 +883,33 @@ func (s *Server) checkGoal(ctx context.Context, cm *ConversationManager, g db.Go
 	cm.mu.Unlock()
 	modelID = s.goalReviewerModel(ctx, modelID)
 
+	pause := func(reason string) {
+		if finish(func(goal *db.Goal) { goal.Status, goal.Reason = db.GoalPaused, reason }) {
+			s.announceSettledTurnEnds(cm.conversationID)
+			cm.recordGoalNotice(context.Background(), goalNoticePaused, "[Goal paused: "+reason+"] Wait for the user; the goal goes on only after /goal resume.",
+				"Goal paused: "+reason+".")
+		}
+	}
+
 	if g.Verify != "" {
-		out, err := runGoalVerify(ctx, cwd, g.Verify)
+		// The verify command runs where the conversation works: a moved
+		// conversation's cwd is a directory on its SSH host. A host that
+		// can't be reached pauses the goal: another turn would not fix it.
+		vm, _, _, err := s.conversationMachine(ctx, cm.conversationID, cwd)
+		if err == nil && vm != nil {
+			if err = vm.Prepare(ctx); err != nil {
+				err = fmt.Errorf("could not reach %s: %w", vm.Name(), err)
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			cm.logger.Error("Goal verify command could not start", "error", err)
+			pause("the verify command could not start: " + err.Error())
+			return
+		}
+		out, err := runGoalVerify(ctx, vm, cwd, g.Verify)
 		if ctx.Err() != nil {
 			return
 		}
@@ -900,13 +925,8 @@ func (s *Server) checkGoal(ctx context.Context, cm *ConversationManager, g db.Go
 	}
 	switch {
 	case err != nil:
-		reason := "the reviewer failed: " + err.Error()
-		if finish(func(goal *db.Goal) { goal.Status, goal.Reason = db.GoalPaused, reason }) {
-			cm.logger.Error("Goal reviewer failed", "error", err)
-			s.announceSettledTurnEnds(cm.conversationID)
-			cm.recordGoalNotice(context.Background(), goalNoticePaused, "[Goal paused: "+reason+"] Wait for the user; the goal goes on only after /goal resume.",
-				"Goal paused: "+reason+".")
-		}
+		cm.logger.Error("Goal reviewer failed", "error", err)
+		pause("the reviewer failed: " + err.Error())
 	case goalAccepted(verdict):
 		// goal_done goes with the goal: the notice drops an idle loop. Mid-turn
 		// (the user wrote during the check) the tool stays until the loop is
@@ -983,11 +1003,17 @@ func goalAccepted(reply string) bool {
 	return strings.Trim(last, " \t*_") == "VERDICT: DONE"
 }
 
-// runGoalVerify runs the verify command in dir and returns the end of its
-// output. Its output goes to a file, so a background child that keeps it
-// open does not hold up the result, and the command's process group is
-// killed when it exits, so no child outlives the check.
-func runGoalVerify(ctx context.Context, dir, command string) (string, error) {
+// goalVerifyOnVM is the verify command on a VM, run by VMJobScript: the
+// command (in $SHELLEY_GOAL_VERIFY) and then every process left in its group,
+// as runGoalVerify does here, so no child holds the ssh session open.
+const goalVerifyOnVM = `bash -c "$SHELLEY_GOAL_VERIFY"; s=$?; trap '' TERM; kill -TERM 0 2>/dev/null; exit $s`
+
+// runGoalVerify runs the verify command in dir, on vm when it is not nil,
+// and returns the end of its output. Its output goes to a file, so a
+// background child that keeps it open does not hold up the result, and the
+// command's process group is killed when it exits, so no child outlives the
+// check.
+func runGoalVerify(ctx context.Context, vm claudetool.VM, dir, command string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, goalVerifyTimeout)
 	defer cancel()
 	out, err := os.CreateTemp("", "shelley-goal-verify-*")
@@ -998,13 +1024,31 @@ func runGoalVerify(ctx context.Context, dir, command string) (string, error) {
 	defer out.Close()
 	cmd := exec.CommandContext(ctx, "bash", "-c", command)
 	cmd.Dir = dir
+	// On a VM the job lives while its stdin is open; closing it (or the ssh
+	// process dying) kills the job there.
+	var stdin io.Closer
+	if vm != nil {
+		argv := vm.Command(claudetool.VMJobScript, dir, goalVerifyOnVM, "SHELLEY_GOAL_VERIFY="+command)
+		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
+		if stdin, err = cmd.StdinPipe(); err != nil {
+			return "", err
+		}
+	}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Cancel = func() error {
+		if stdin != nil {
+			stdin.Close()
+		}
+		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
 	err = cmd.Wait()
+	if stdin != nil {
+		stdin.Close()
+	}
 	syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("timed out after %s", goalVerifyTimeout)

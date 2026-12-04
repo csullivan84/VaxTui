@@ -234,3 +234,44 @@ func TestMoveConversationRefusals(t *testing.T) {
 		t.Fatalf("subagent's directory after the move: %v %+v", err, moved)
 	}
 }
+
+// A goal's verify command runs where the conversation works: on its SSH host,
+// in its directory there.
+func TestGoalVerifyRunsOnTheSSHHost(t *testing.T) {
+	t.Parallel()
+	h := NewTestHarness(t)
+	s := h.server
+	useFakeSSH(t, s)
+	here, there := t.TempDir(), t.TempDir()
+	h.NewConversation("echo: hello", here)
+	h.WaitResponse()
+	id := h.ConversationID()
+	if w := moveConversation(t, s, id, "devbox", there); w.Code != http.StatusOK {
+		t.Fatalf("move: %d %s", w.Code, w.Body)
+	}
+
+	postChatMessage(t, s, id, "/goal goal_done: it works\nverify: test \"$SSH_CLIENT\" = fake && touch verified")
+	g := waitForGoal(t, h.db, id, func(g *db.Goal) bool { return g.Status != db.GoalActive && g.Status != db.GoalChecking })
+	if g.Status != db.GoalDone {
+		_, texts := goalNotices(t, h.db, id)
+		t.Fatalf("goal = %+v, want done; notices: %q", g, texts[:min(len(texts), 2)])
+	}
+	if _, err := os.Stat(filepath.Join(there, "verified")); err != nil {
+		t.Fatalf("the verify command did not run on devbox in %s: %v", there, err)
+	}
+	waitForGoalSettled(t, s, id)
+	waitForIdle(t, s, id)
+
+	// A host that can't be reached pauses the goal rather than starting
+	// turn after turn.
+	unreachable := filepath.Join(t.TempDir(), "ssh")
+	if err := os.WriteFile(unreachable, []byte("#!/bin/sh\necho 'ssh: connect to host devbox: Connection refused' >&2\nexit 255\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.sshHosts.program = unreachable
+	postChatMessage(t, s, id, "/goal goal_done: again\nverify: true")
+	g = waitForGoal(t, h.db, id, func(g *db.Goal) bool { return g.Generation == 2 && g.Status == db.GoalPaused })
+	if g.Turns != 1 || !strings.Contains(g.Reason, "could not reach devbox") {
+		t.Fatalf("goal with devbox unreachable = %+v, want paused after one turn", g)
+	}
+}

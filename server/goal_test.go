@@ -449,7 +449,7 @@ func TestGoalReviewerCannotWrite(t *testing.T) {
 // holding its output, and the child does not outlive the check.
 func TestGoalVerifyKillsLeftoverChildren(t *testing.T) {
 	dir := t.TempDir()
-	out, err := runGoalVerify(t.Context(), dir, "sleep 30 & echo $! > child.pid; echo passed")
+	out, err := runGoalVerify(t.Context(), nil, dir, "sleep 30 & echo $! > child.pid; echo passed")
 	if err != nil || out != "passed\n" {
 		t.Fatalf("verify = %q, %v; want it passed", out, err)
 	}
@@ -463,7 +463,7 @@ func TestGoalVerifyKillsLeftoverChildren(t *testing.T) {
 	}
 	waitFor(t, 5*time.Second, func() bool { return syscall.Kill(pid, 0) != nil })
 
-	out, err = runGoalVerify(t.Context(), dir, "head -c 10000 /dev/zero | tr '\\0' x; echo; echo the-end; exit 4")
+	out, err = runGoalVerify(t.Context(), nil, dir, "head -c 10000 /dev/zero | tr '\\0' x; echo; echo the-end; exit 4")
 	if err == nil || !strings.HasPrefix(out, "[first part cut]\n") || !strings.HasSuffix(out, "the-end\n") || len(out) > 4100 {
 		t.Fatalf("verify = %d bytes ending %q, %v; want the cut end and the failure", len(out), out[max(len(out)-20, 0):], err)
 	}
