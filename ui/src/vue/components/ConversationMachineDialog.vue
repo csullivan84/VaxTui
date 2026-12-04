@@ -5,16 +5,17 @@
      palette. The server checks the host and directory before anything moves;
      its refusal is shown and spoken as an alert. A move is announced: where the
      conversation now works. While it moves, every control keeps its focus
-     (readonly, aria-disabled) rather than being disabled under VoiceOver. -->
+     (readonly, aria-disabled) rather than being disabled under VoiceOver, and
+     the dialog stays open until the server answers. -->
 <template>
-  <Modal :is-open="true" title="Move to another machine" @close="emit('close')">
+  <Modal :is-open="true" title="Move to another machine" @close="!moving && emit('close')">
     <form id="conversation-machine-form" class="conversation-machine-form" @submit.prevent="move">
       <p class="conversation-machine-now">{{ nowText }}</p>
       <fieldset class="conversation-machine-where">
         <legend class="sr-only">Where this conversation works</legend>
         <label>
           <input
-            ref="firstRadioRef"
+            ref="hereRadioRef"
             v-model="where"
             type="radio"
             name="conversation-machine-where"
@@ -23,7 +24,13 @@
           This host
         </label>
         <label>
-          <input v-model="where" type="radio" name="conversation-machine-where" value="ssh" />
+          <input
+            ref="sshRadioRef"
+            v-model="where"
+            type="radio"
+            name="conversation-machine-where"
+            value="ssh"
+          />
           An SSH host
         </label>
       </fieldset>
@@ -47,7 +54,7 @@
       }}</label>
       <input
         id="conversation-machine-dir"
-        v-model="dir"
+        v-model="dirs[where]"
         autocomplete="off"
         spellcheck="false"
         :placeholder="where === 'ssh' ? '/home/me/project' : 'the directory it had here'"
@@ -75,7 +82,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
+import { computed, nextTick, onMounted, reactive, ref } from "vue";
 import Button from "primevue/button";
 import { api } from "../../services/api";
 import { announceA11y } from "../../services/a11yAnnouncer";
@@ -95,14 +102,20 @@ const emit = defineEmits<{
 
 const where = ref<"here" | "ssh">(props.sshHost ? "ssh" : "here");
 const host = ref(props.sshHost);
-const dir = ref(props.sshHost ? props.cwd : "");
+// One directory per choice: the remote cwd is no directory here, and an
+// empty one here is the directory it had here.
+const dirs = reactive({ here: "", ssh: props.sshHost ? props.cwd : "" });
 const moving = ref(false);
 const error = ref("");
-const firstRadioRef = ref<HTMLInputElement | null>(null);
+const hereRadioRef = ref<HTMLInputElement | null>(null);
+const sshRadioRef = ref<HTMLInputElement | null>(null);
 
 const nowText = computed(() => `Now: ${machineWhere(props.sshHost, props.cwd)}.`);
 
-onMounted(() => nextTick(() => firstRadioRef.value?.focus()));
+// Focus the checked choice, so the first thing heard is where it works now.
+onMounted(() =>
+  nextTick(() => (where.value === "ssh" ? sshRadioRef : hereRadioRef).value?.focus()),
+);
 
 async function move() {
   if (moving.value) return;
@@ -114,7 +127,11 @@ async function move() {
   moving.value = true;
   error.value = "";
   try {
-    const result = await api.moveConversation(props.conversationId, target, dir.value.trim());
+    const result = await api.moveConversation(
+      props.conversationId,
+      target,
+      dirs[where.value].trim(),
+    );
     const cwd = result.conversation.cwd ?? "";
     announceA11y(`Now working on ${machineWhere(result.ssh_host, cwd)}.`);
     emit("moved", result.ssh_host, cwd);
