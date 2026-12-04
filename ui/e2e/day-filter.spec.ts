@@ -250,8 +250,13 @@ test("Daily grouping pages and counts last-touched chats and selects calendar da
   await expect(picker.getByRole("button", { name: "Today", exact: true })).toBeHidden();
   await page.getByRole("button", { name: "Search conversations..." }).click();
   await expect(picker).toBeVisible();
-  await picker.getByRole("button", { name: "Turn off Daily" }).click();
+  await picker.getByRole("button", { name: "Turn off Daily" }).focus();
+  await page.keyboard.press("Enter");
   await expect(picker).toBeHidden();
+  // The pressed button is gone with the day bar; focus goes to the grouping menu.
+  await expect(
+    page.getByRole("button", { name: "Group conversations", exact: true }),
+  ).toBeFocused();
   await expect(row(today.conversationId)).toBeVisible();
   await expect(row(yesterday.conversationId)).toBeVisible();
   await groupBy("Daily");

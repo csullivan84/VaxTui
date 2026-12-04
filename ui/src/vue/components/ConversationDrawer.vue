@@ -256,7 +256,7 @@
         class="drawer-day-close"
         aria-label="Turn off Daily"
         v-tooltip.top="'Turn off Daily'"
-        @click="handleGroupByChange('none')"
+        @click="turnOffDaily"
       >
         <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
           <path
@@ -1872,6 +1872,13 @@ function handleGroupByChange(value: GroupBy) {
   localStorage.setItem("shelley-group-by", value);
   collapsedGroups.value = new Set();
   announceA11y(withSelectionEnded(ended, `Conversations grouped by ${groupByLabel(value)}.`));
+}
+// The button goes with the day bar; give focus to the grouping menu's button.
+async function turnOffDaily() {
+  handleGroupByChange("none");
+  await nextTick();
+  if (!focusLost()) return;
+  (groupMenuRef.value?.querySelector<HTMLElement>("button") ?? searchToggleRef.value?.$el)?.focus();
 }
 function resortConversations() {
   resortKey.value += 1;
