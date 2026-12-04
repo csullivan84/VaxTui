@@ -70,7 +70,11 @@ test("Herd open and graceful close-all have named keyboard paths without implici
   const member = await request.post(`/api/herds/${id}/members`, {
     data: {
       label: "Keyboard herd member",
-      recipe: { command: "printf 'BULK_HERD_READY\\n'; exec sh", cwd: testWorkingDirectory(), env: {} },
+      recipe: {
+        command: "printf 'BULK_HERD_READY\\n'; exec sh",
+        cwd: testWorkingDirectory(),
+        env: {},
+      },
     },
   });
   expect(member.ok()).toBeTruthy();
@@ -134,11 +138,11 @@ test("a Herd terminal that exits is spoken on another page and counted on the He
   });
   expect(herd.ok()).toBeTruthy();
   const { id: herdId } = (await herd.json()) as HerdResponse;
-  // The command runs long enough for the watcher's first look, then fails.
+  // The command fails at once, before the watcher's next pass.
   const member = await request.post(`/api/herds/${herdId}/members`, {
     data: {
       label: "Failing job",
-      recipe: { command: "sleep 4; exit 3", cwd: testWorkingDirectory(), env: {} },
+      recipe: { command: "exit 3", cwd: testWorkingDirectory(), env: {} },
     },
   });
   expect(member.ok()).toBeTruthy();

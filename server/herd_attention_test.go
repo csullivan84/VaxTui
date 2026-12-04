@@ -171,6 +171,22 @@ func TestHerdWatcherMarksAnExitWithItsCode(t *testing.T) {
 	}
 }
 
+func TestHerdWatcherMarksAnExitBeforeItsFirstPass(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	served := make(chan struct{})
+	srv.terminals.SetSpawner(exitRecordingSpawner(served))
+	manualHerdWatch(srv)
+	herdID := createTestHerd(t, srv, "quick")
+	m := addRecipeMember(t, srv, herdID, "lint", recipeAPI{Command: "exit 5", Cwd: t.TempDir(), Env: map[string]string{}})
+	openTestMember(t, srv, herdID, m.ID)
+	<-served
+
+	_, transitions := mustCheck(t, srv.herdWatch, time.Now())
+	if len(transitions) != 1 || transitions[0].Kind != "exited" || *transitions[0].ExitCode != 5 {
+		t.Fatalf("a command that fails at once is an exit: %+v", transitions)
+	}
+}
+
 func TestHerdWatcherClosingAMemberIsNotAnExit(t *testing.T) {
 	srv, _, _ := newTestServer(t)
 	served := make(chan struct{})

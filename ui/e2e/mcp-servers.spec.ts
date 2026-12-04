@@ -272,8 +272,12 @@ test("the sign-in callback's result is spoken once, not also by a live region", 
   await expect(notice).toContainText("Signed in to logged-in.");
   await expect(notice).not.toHaveAttribute("role", /status|alert/);
   await expect
-    .poll(() =>
-      page.evaluate(() => (window as Window & { mcpAnnouncements?: string[] }).mcpAnnouncements),
+    .poll(async () =>
+      (
+        await page.evaluate(
+          () => (window as Window & { mcpAnnouncements?: string[] }).mcpAnnouncements,
+        )
+      )?.filter((text) => text === "Signed in to logged-in."),
     )
-    .toContain("Signed in to logged-in.");
+    .toHaveLength(1);
 });

@@ -261,8 +261,16 @@ func (w *herdWatcher) acknowledge(memberID string) {
 	}
 }
 
-// ensureRunning starts the loop if it is not running. Call it when a herd
-// member's terminal opens.
+// opened records a member's new terminal as alive and starts the loop, so a
+// command that exits before the next pass still counts as an exit.
+func (w *herdWatcher) opened(memberID, terminalID string) {
+	w.mu.Lock()
+	w.members[memberID] = &herdMemberWatch{terminalID: terminalID, alive: true, grewAt: time.Now()}
+	w.mu.Unlock()
+	w.ensureRunning()
+}
+
+// ensureRunning starts the loop if it is not running.
 func (w *herdWatcher) ensureRunning() {
 	w.mu.Lock()
 	defer w.mu.Unlock()

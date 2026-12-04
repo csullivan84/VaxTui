@@ -948,7 +948,7 @@ func (s *Server) addLiveTerminalMember(w http.ResponseWriter, r *http.Request, h
 		writeAPIError(w, http.StatusInternalServerError, "add_failed", err.Error(), map[string]any{"herd_id": h.ID})
 		return
 	}
-	s.herdWatch.ensureRunning()
+	s.herdWatch.opened(member.ID, tid)
 	writeJSON(w, http.StatusCreated, s.memberToAPI(ctx, member))
 }
 
@@ -1264,7 +1264,7 @@ func (s *Server) openMember(ctx context.Context, h generated.Herd, m generated.H
 	item.Outcome = "opened"
 	item.TerminalID = &tid
 	s.herdWatch.acknowledge(m.ID)
-	s.herdWatch.ensureRunning()
+	s.herdWatch.opened(m.ID, tid)
 	return item
 }
 
