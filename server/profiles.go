@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -120,6 +121,32 @@ func profileNameProblem(name string) string {
 	return ""
 }
 
+// profileEcho is a listed Profile's read-only fields. A client may send them
+// back with the settings it saves, so long as they're unchanged.
+type profileEcho struct {
+	Name       *string `json:"name"`
+	Default    *bool   `json:"default"`
+	Builtin    *bool   `json:"builtin"`
+	UserEdited *bool   `json:"user_edited"`
+}
+
+// problem says which echoed field differs from p's, or "".
+func (e profileEcho) problem(p Profile) string {
+	differs := func(field string, sent *bool, have bool) string {
+		if sent != nil && *sent != have {
+			return field + " can't be changed by saving settings"
+		}
+		return ""
+	}
+	if e.Name != nil && *e.Name != p.Name {
+		return "name can't be changed by saving settings"
+	}
+	return cmp.Or(
+		differs("default", e.Default, p.Default),
+		differs("builtin", e.Builtin, p.Builtin),
+		differs("user_edited", e.UserEdited, p.UserEdited))
+}
+
 func encodeSettings(st Settings) string {
 	b, err := json.Marshal(st)
 	if err != nil {
@@ -132,13 +159,14 @@ func encodeSettings(st Settings) string {
 func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string `json:"name"`
+		profileEcho
 		Settings
 	}
 	if !decodeStrict(w, r, &body) {
 		return
 	}
 	body.Name = strings.TrimSpace(body.Name)
-	if msg := profileNameProblem(body.Name); msg != "" {
+	if msg := cmp.Or(profileNameProblem(body.Name), body.problem(Profile{Name: body.Name})); msg != "" {
 		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
@@ -170,8 +198,11 @@ func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) {
 // handleUpdateProfile handles PUT /api/profiles/{name}: the body is the
 // profile's new settings. Its model needn't be available if it is unchanged.
 func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
-	var st Settings
-	if !decodeStrict(w, r, &st) {
+	var body struct {
+		profileEcho
+		Settings
+	}
+	if !decodeStrict(w, r, &body) {
 		return
 	}
 	name := r.PathValue("name")
@@ -184,6 +215,11 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "Failed to load profile", err)
 		return
 	}
+	if msg := body.problem(existing); msg != "" {
+		http.Error(w, msg, http.StatusBadRequest)
+		return
+	}
+	st := body.Settings
 	if msg := st.validate(s.getModelList(), st.Model != existing.Model); msg != "" {
 		http.Error(w, msg, http.StatusBadRequest)
 		return
