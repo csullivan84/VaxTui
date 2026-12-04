@@ -270,10 +270,15 @@ func cmdChat(cc *clientConfig, args []string) {
 	ephemeral := fs.Bool("ephemeral", false, "Wait for end of turn, then archive the conversation (for cron-style cleanup)")
 	wait := fs.Bool("wait", false, "Wait for end of turn, print its result as a second JSON line, and exit 1 if it ended in an error")
 	noNotify := fs.Bool("disable-notifications", false, "Disable end-of-turn notifications for this conversation (new conversations only)")
+	braille := fs.Bool("braille", false, "Ask for a short labelled report, check its figures against the turn's tool output, and print it as plain text for a 40-cell braille display (implies -wait; the conversation ID goes to stderr)")
 	fs.Parse(args)
 
 	if *prompt == "" {
 		fatalf("Error: -p PROMPT is required")
+	}
+	if *braille {
+		*wait = true
+		*prompt += brailleInstruction
 	}
 
 	conversationOptions, err := buildConversationOptions(*reasoning, toolOverrides, *noTools, *noNotify)
@@ -359,7 +364,9 @@ func cmdChat(cc *clientConfig, args []string) {
 		}
 	}
 
-	if err := json.NewEncoder(os.Stdout).Encode(output); err != nil {
+	if *braille {
+		fmt.Fprintf(os.Stderr, "Conversation: %s\n", cidStr)
+	} else if err := json.NewEncoder(os.Stdout).Encode(output); err != nil {
 		fatalf("Error writing response: %v", err)
 	}
 	if postSendErr != nil {
@@ -425,7 +432,15 @@ func cmdChat(cc *clientConfig, args []string) {
 		if result, err = turnResult(cc, client, baseURL, cidStr, end); err != nil {
 			fatalf("Error: %v", err)
 		}
-		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		if *braille {
+			outputs, err := turnToolOutputs(cc, client, baseURL, cidStr, sentAfter, end.SequenceID)
+			if err != nil {
+				fatalf("Error: %v", err)
+			}
+			for _, line := range brailleReport(result.Reply, outputs) {
+				fmt.Println(line)
+			}
+		} else if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 			fatalf("Error writing result: %v", err)
 		}
 	}
