@@ -667,6 +667,7 @@ import {
 } from "../../services/draftCache";
 import { setFaviconStatus } from "../../services/favicon";
 import { workingConversationIds } from "../../utils/workingConversations";
+import { pressDeferral } from "../../utils/pressDeferral";
 import {
   modelSetupHintKeys,
   canSendWithModel,
@@ -5974,11 +5975,12 @@ function loadReviewedSeq(id: string | null): number {
 // Focus that comes with a press waits for the press to end: hiding "Resume
 // from unread" moves the transcript up, so the release would land on whatever
 // slid under the pointer and the click would be lost.
+// The press's click may open another conversation; the mark is then dropped,
+// never written for the conversation that click opened.
+const reviewAfterPress = pressDeferral(window);
 function markTranscriptReviewed() {
   if (pressActive) {
-    window.addEventListener("pointerup", () => setTimeout(markTranscriptReviewed), {
-      once: true,
-    });
+    reviewAfterPress.defer(markTranscriptReviewed, () => props.conversationId);
     return;
   }
   const id = props.conversationId;
@@ -6098,6 +6100,7 @@ onUnmounted(() => {
   container?.removeEventListener("pointerdown", handleScrollPointerDown);
   window.removeEventListener("pointerup", handleScrollPointerUp);
   window.removeEventListener("pointercancel", handleScrollPointerCancel);
+  reviewAfterPress.cancel();
   if (scrollSaveTimer) clearTimeout(scrollSaveTimer);
   clearPendingRestorationScroll();
   ro?.disconnect();
