@@ -225,6 +225,10 @@
       </ul>
     </div>
 
+    <!-- A failed pin change stays on screen until the next press; App speaks
+         it once (announceA11y), so this line is not a live region. -->
+    <p v-if="scopeError" class="terminal-panel-scope-error">{{ scopeError }}</p>
+
     <!-- Terminal content area — hidden (not unmounted) when minimized -->
     <div class="terminal-panel-content" :style="minimized ? { display: 'none' } : undefined">
       <TerminalInstance
@@ -313,6 +317,12 @@ const visible = computed(() => visibleTerminals(props.terminals, props.conversat
 // Terminal ids with a scope request in flight, so a pin cannot be
 // double-submitted while its previous request is pending.
 const scopePending = ref<Set<string>>(new Set());
+const scopeError = ref<string | null>(null);
+
+function failScope(message: string) {
+  scopeError.value = message;
+  emit("scope-error", message);
+}
 
 // A terminal is alive if the server hasn't reported it as exited or errored.
 // Dead terminals have no server-side record to scope against.
@@ -322,9 +332,12 @@ function isAlive(id: string): boolean {
 }
 
 // The global -> local direction needs a conversation to pin the terminal to,
-// which /new does not have. A dead terminal can't be scoped at all.
+// which /new does not have. A dead terminal can't be scoped at all, nor one
+// whose server session has not answered yet (it shows running from the
+// socket's open, before the session id arrives).
 function scopeDisabled(t: EphemeralTerminal): boolean {
   if (scopePending.value.has(t.id) || !isAlive(t.id)) return true;
+  if (!t.termId && !t.unpersisted) return true;
   return t.conversationId === null && !props.conversationId;
 }
 
@@ -338,20 +351,18 @@ function scopeTooltip(t: EphemeralTerminal): string {
 
 async function toggleScope(t: EphemeralTerminal) {
   if (scopeDisabled(t)) return;
+  scopeError.value = null;
   const next = t.conversationId === null ? (props.conversationId ?? null) : null;
   // An unpersisted terminal's scope exists only in this page.
   if (t.unpersisted) {
     emit("scope-change", t.id, next);
     return;
   }
-  // Without a server-side session there is nothing to persist against yet.
-  if (!t.termId) {
-    emit("scope-error", "This terminal is still starting up.");
-    return;
-  }
+  const termId = t.termId;
+  if (!termId) return; // scopeDisabled: no server session yet
   scopePending.value = new Set(scopePending.value).add(t.id);
   try {
-    const res = await fetch(`/api/terminals/${encodeURIComponent(t.termId)}/scope`, {
+    const res = await fetch(`/api/terminals/${encodeURIComponent(termId)}/scope`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ conversation_id: next }),
@@ -361,7 +372,7 @@ async function toggleScope(t: EphemeralTerminal) {
     }
     emit("scope-change", t.id, next);
   } catch (err) {
-    emit("scope-error", err instanceof Error ? err.message : "Failed to change terminal scope");
+    failScope(err instanceof Error ? err.message : "Failed to change terminal scope");
   } finally {
     const cleared = new Set(scopePending.value);
     cleared.delete(t.id);
