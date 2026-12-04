@@ -97,6 +97,7 @@ export interface HerdAttentionItem {
   label: string;
   kind: string;
   exit_code?: number | null;
+  conversation_id?: string;
 }
 
 export interface HerdAttention {

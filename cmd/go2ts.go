@@ -207,6 +207,8 @@ type herdAttentionItemForTS struct {
 	Label    string `json:"label"`
 	Kind     string `json:"kind"`
 	ExitCode *int   `json:"exit_code,omitempty"`
+
+	ConversationID string `json:"conversation_id,omitempty"`
 }
 
 // Mirrors server.HerdAttention.

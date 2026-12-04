@@ -11,11 +11,22 @@ const items = ref<HerdAttentionItem[]>([]);
 /** Bumped on every frame, so a view can refresh when marks change. */
 const revision = ref(0);
 
-export function applyHerdAttention(status: HerdAttention) {
+/**
+ * shownConversationId is the conversation on screen: a needs_user mark for it
+ * is not spoken, since that conversation's own turn-end speech covers it.
+ */
+export function applyHerdAttention(status: HerdAttention, shownConversationId?: string | null) {
   items.value = status.items ?? [];
   revision.value++;
-  if (!status.transition || getHerdAnnouncementsMuted()) return;
-  const { text, politeness } = herdAttentionAnnouncement(status.transition);
+  const transition = status.transition;
+  if (!transition || getHerdAnnouncementsMuted()) return;
+  if (
+    transition.kind === "needs_user" &&
+    transition.conversation_id &&
+    transition.conversation_id === shownConversationId
+  )
+    return;
+  const { text, politeness } = herdAttentionAnnouncement(transition);
   announceA11y(text, politeness);
 }
 

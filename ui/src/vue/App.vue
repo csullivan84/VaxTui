@@ -1732,7 +1732,7 @@ onMounted(() => {
     onHookHealthSnapshot: (status) => (hookHealth.value = status),
     onHookHealth: applyHookHealth,
     onDailySpend: (status) => (dailySpend.value = status),
-    onHerdAttention: applyHerdAttention,
+    onHerdAttention: (status) => applyHerdAttention(status, currentConversationId.value),
     onMcpServerStatus: applyMcpServerStatus,
     onStaleBuild: () => (uiUpdated.value = true),
     onReconnect: () => {

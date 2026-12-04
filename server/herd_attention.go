@@ -33,6 +33,9 @@ type HerdAttentionItem struct {
 	Label    string `json:"label"`
 	Kind     string `json:"kind"` // exited | waiting | needs_user
 	ExitCode *int   `json:"exit_code,omitempty"`
+	// ConversationID is the member's linked conversation, if any, so a
+	// client can skip speaking a needs_user mark for the conversation it shows.
+	ConversationID string `json:"conversation_id,omitempty"`
 }
 
 // HerdAttention is the current set of marks. Transition is set only on the
@@ -132,6 +135,7 @@ func (w *herdWatcher) observe(ctx context.Context) ([]herdObservation, error) {
 				}
 			}
 			if m.ConversationID != nil && *m.ConversationID != "" {
+				o.item.ConversationID = *m.ConversationID
 				_, state := s.conversationAttention(ctx, *m.ConversationID)
 				o.needsUser = state == "needs_user"
 			}

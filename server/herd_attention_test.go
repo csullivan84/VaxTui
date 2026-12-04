@@ -321,8 +321,9 @@ func TestHerdWatcherMarksALinkedConversationThatNeedsTheUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, transitions := mustCheck(t, w, t0.Add(time.Second))
-	if len(transitions) != 1 || transitions[0].Kind != "needs_user" || transitions[0].Label != "reviewer" {
-		t.Fatalf("want needs_user, got %+v", transitions)
+	if len(transitions) != 1 || transitions[0].Kind != "needs_user" || transitions[0].Label != "reviewer" ||
+		transitions[0].ConversationID != conv.ConversationID {
+		t.Fatalf("want needs_user naming its conversation, got %+v", transitions)
 	}
 	frame, ok := next()
 	if !ok || frame.HerdAttention == nil || frame.HerdAttention.Transition == nil ||
