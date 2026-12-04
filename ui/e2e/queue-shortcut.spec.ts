@@ -76,20 +76,34 @@ test.describe("queue-shortcut", () => {
   });
 
   // AltGr reports Ctrl+Alt. Ctrl is the compact-and-send modifier, so Ctrl+Alt
-  // previews that and never queueing.
+  // previews that, and Ctrl+Alt+Enter compacts and sends instead of queueing.
   test("Ctrl+Alt arms compact and send, not queueing", async ({ page, request }) => {
     const messageInput = await openConversation(page, request);
     await sendAndWaitForWorking(page, "delay: 60");
+    let compactRequests = 0;
+    const chatRequests: unknown[] = [];
+    await page.route("**/api/conversations/distill-new-generation", async (route) => {
+      compactRequests++;
+      await route.fulfill({ json: {} });
+    });
+    await page.route("**/api/conversation/*/chat", async (route) => {
+      chatRequests.push(route.request().postDataJSON());
+      await route.fulfill({ json: {} });
+    });
+
     await messageInput.fill("held with control");
     const sendButton = page.getByTestId("send-button");
     await page.keyboard.down("Control");
     await page.keyboard.down("Alt");
     await expect(sendButton).toHaveAttribute("aria-label", "Compact and send");
+    await page.keyboard.press("Enter");
     await page.keyboard.up("Alt");
     await page.keyboard.up("Control");
-    await expect(sendButton).toHaveAttribute("aria-label", "Send message");
-    await expect(messageInput).toHaveValue("held with control");
-    await expect(page.getByTestId("queued-badge")).toHaveCount(0);
+
+    // The queue path never compacts; compact-and-send compacts first.
+    await expect.poll(() => compactRequests).toBe(1);
+    await expect(messageInput).toHaveValue("");
+    await expect.poll(() => chatRequests.length).toBe(1);
   });
 
   test("Alt+Enter preserves a pending upload and queues it once ready", async ({ page, request }) => {
