@@ -21,5 +21,11 @@ export function useNoticePanel() {
       panel.value?.hide();
       trigger.value?.focus();
     },
+    /** Whether focus is in the notice or in its panel, which Popover moves to body. */
+    holdsFocus(root: HTMLElement | undefined): boolean {
+      const active = document.activeElement;
+      if (!active) return false;
+      return !!root?.contains(active) || !!document.getElementById(panelId)?.contains(active);
+    },
   };
 }

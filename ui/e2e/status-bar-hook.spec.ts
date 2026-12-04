@@ -338,6 +338,17 @@ test.describe("on a desktop", () => {
       await page.keyboard.press("Escape");
       await expect(details).toBeHidden();
       await expect(trigger).toBeFocused();
+
+      // When the error clears with its details open, focus goes to the composer.
+      await page.keyboard.press("Enter");
+      await expect(details.locator(":focus")).toHaveCount(1);
+      status({ body: "feature-c" });
+      const answered = page.waitForResponse((r) => r.url().endsWith("/status-bar"));
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await answered;
+      await expect(segment).toHaveText("feature-c");
+      await expect(details).toBeHidden();
+      await expect(page.getByTestId("message-input")).toBeFocused();
     });
   });
 });

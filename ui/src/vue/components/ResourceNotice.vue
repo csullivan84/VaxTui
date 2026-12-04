@@ -73,7 +73,7 @@
             {{ t("memoryWaitingDetail").replace("{percent}", String(stallPercent)) }}
           </p>
           <footer>
-            <button type="button" class="resource-notice-link" :disabled="busy" @click="act">
+            <button type="button" class="resource-notice-link" :aria-disabled="busy" @click="act">
               {{ t("investigateWithShelley") }}
             </button>
             <small>{{ t("noticeDraftExplanation") }}</small><small v-if="feedback" role="alert">{{
@@ -109,10 +109,12 @@ import { useI18n } from "../composables/i18n";
 import { RESOURCE_NOTICE_COPY, resourceNoticeTitle } from "./resourceNoticeCopy";
 
 const props = defineProps<{ status: ResourceStatus }>();
-const { panel, trigger, open, panelId, onShow, onHide, close } = useNoticePanel();
+const { panel, trigger, open, panelId, onShow, onHide, close, holdsFocus } = useNoticePanel();
+// aria-disabled, not disabled, while busy, so the button keeps focus.
 const busy = ref(false);
 const feedback = ref("");
 async function act() {
+  if (busy.value) return;
   busy.value = true;
   feedback.value = "";
   try {
@@ -129,11 +131,12 @@ async function act() {
 const emit = defineEmits<{ dismiss: [status: ResourceStatus] }>();
 const { t } = useI18n();
 
-// Focus inside a notice that goes away (dismissed, or the episode ended) would
-// fall to the page; hand it to the composer instead.
+// Focus inside a notice or its open Details when the notice goes away
+// (dismissed, or the episode ended) would fall to the page; hand it to the
+// composer instead.
 const root = ref<HTMLElement>();
 onBeforeUnmount(() => {
-  if (root.value?.contains(document.activeElement)) focusMessageInputIfUnfocused();
+  if (holdsFocus(root.value)) focusMessageInputIfUnfocused();
 });
 
 const copy = computed(() => RESOURCE_NOTICE_COPY[props.status.kind]);

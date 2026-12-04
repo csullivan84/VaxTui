@@ -233,9 +233,14 @@ test.describe("End-of-turn hook health", () => {
     await troubleshoot(page);
     await expect(notice).toBeVisible();
     await expect(input).toHaveValue("keep my current unsent note");
+    // The failure is an alert in Details, which stays open with focus on the
+    // button the user pressed.
+    const panel = page.getByRole("dialog", { name: "Hook failure details" });
+    await expect(panel.getByRole("alert")).toContainText("draft creation failed");
+    await expect(panel).toBeVisible();
     await expect(
-      page.getByRole("region", { name: "Message composer" }).getByText(/draft creation failed/),
-    ).toBeVisible();
+      panel.getByRole("button", { name: "Troubleshoot this hook in a new chat" }),
+    ).toBeFocused();
 
     await page.unroute("**/api/conversations/draft");
     let draftBody = "";
@@ -322,7 +327,12 @@ test.describe("End-of-turn hook health", () => {
     test("names its dismiss button and returns focus to the composer", async ({ page }) => {
       let current = failed();
       await mockHookStream(page, () => current);
+      let attempts = 0;
       await page.route("**/api/hooks/end-of-turn/dismiss", async (route) => {
+        if (++attempts === 1) {
+          await route.fulfill({ status: 500, contentType: "text/plain", body: "failed" });
+          return;
+        }
         current = failed({ revision: 2, dismissed: true });
         await route.fulfill({
           status: 200,
@@ -335,9 +345,31 @@ test.describe("End-of-turn hook health", () => {
       const dismiss = page.getByRole("button", { name: "Dismiss hook failure notice" });
       await expect(dismiss).toBeVisible({ timeout: 30000 });
       await dismiss.focus();
+      // A failed dismiss leaves focus on the button.
       await page.keyboard.press("Enter");
+      await expect.poll(() => attempts).toBe(1);
+      await expect(dismiss).toHaveAttribute("aria-disabled", "false");
+      await expect(dismiss).toBeFocused();
 
+      await page.keyboard.press("Enter");
       await expect(page.getByTestId("hook-health-notice")).toHaveCount(0);
+      await expect(page.getByTestId("message-input")).toBeFocused();
+    });
+
+    test("focus in open Details goes to the composer when the failure clears", async ({ page }) => {
+      let current = failed();
+      const connections = await mockHookStream(page, () => current);
+      await page.goto("/");
+      const details = page.getByRole("button", { name: "Hook failure details" });
+      await expect(details).toBeVisible({ timeout: 30000 });
+      await details.click();
+      const panel = page.getByRole("dialog", { name: "Hook failure details" });
+      await expect(panel.getByRole("button", { name: "Close details" })).toBeFocused();
+
+      current = healthy(2);
+      const seen = connections.count;
+      await expect.poll(() => connections.count, { timeout: 30000 }).toBeGreaterThan(seen);
+      await expect(page.getByTestId("hook-health-notice")).toHaveCount(0, { timeout: 30000 });
       await expect(page.getByTestId("message-input")).toBeFocused();
     });
   });

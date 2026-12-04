@@ -64,12 +64,16 @@
             type="button"
             class="resource-notice-link"
             data-testid="hook-health-troubleshoot"
-            :disabled="busy"
+            :aria-disabled="drafting"
             @click="troubleshoot"
           >
             {{ t("troubleshootHookNewChat") }}
           </button>
-          <small>{{ t("hookTroubleshootExplanation") }}</small>
+          <small>{{ t("hookTroubleshootExplanation") }}</small><small
+            v-if="feedback"
+            role="alert"
+            >{{ feedback }}</small
+          >
         </footer>
       </div>
     </Popover>
@@ -78,8 +82,8 @@
       class="btn-icon resource-notice-dismiss"
       :aria-label="t('dismissHookNotice')"
       data-testid="hook-health-dismiss"
-      :disabled="busy"
-      @click="emit('dismiss', status)"
+      :aria-disabled="busy"
+      @click="busy || emit('dismiss', status)"
     >
       ×
     </button>
@@ -92,24 +96,41 @@ import Popover from "primevue/popover";
 import type { HookHealthStatus } from "../../types";
 import { useI18n } from "../composables/i18n";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
+import { hookDiagnosticPrompt } from "../../utils/hookHealth";
+import { openEditableDraft } from "../composables/editableDraft";
 import { useNoticePanel } from "../composables/noticePanel";
 
+// busy covers a dismiss in flight. Busy buttons are aria-disabled, not
+// disabled, so they keep focus and a failure leaves the user where they were.
 const props = defineProps<{ status: HookHealthStatus; busy: boolean }>();
-const emit = defineEmits<{
-  dismiss: [status: HookHealthStatus];
-  troubleshoot: [status: HookHealthStatus];
-}>();
+const emit = defineEmits<{ dismiss: [status: HookHealthStatus] }>();
 const { t } = useI18n();
 
-// Focus inside the notice when it goes away would fall to the page.
+const { panel, trigger, open, panelId, onShow, onHide, close, holdsFocus } = useNoticePanel();
+// Focus inside the notice or its open Details when it goes away would fall to
+// the page.
 const root = ref<HTMLElement>();
 onBeforeUnmount(() => {
-  if (root.value?.contains(document.activeElement)) focusMessageInputIfUnfocused();
+  if (holdsFocus(root.value)) focusMessageInputIfUnfocused();
 });
-const { panel, trigger, open, panelId, onShow, onHide, close } = useNoticePanel();
-function troubleshoot() {
-  panel.value?.hide();
-  emit("troubleshoot", props.status);
+
+// The panel closes only once the draft exists, so a failure is spoken and
+// shown where the user asked for it.
+const drafting = ref(false);
+const feedback = ref("");
+async function troubleshoot() {
+  if (drafting.value) return;
+  drafting.value = true;
+  feedback.value = "";
+  try {
+    await openEditableDraft(hookDiagnosticPrompt(props.status), {
+      onCreated: () => panel.value?.hide(),
+    });
+  } catch (error) {
+    feedback.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    drafting.value = false;
+  }
 }
 </script>
 

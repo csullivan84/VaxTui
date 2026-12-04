@@ -33,7 +33,7 @@
             <div v-for="p in s.shadowed_sources" :key="p" class="source-path"><small>{{ t("skillSourceAlsoFound") }}</small><code>{{ p }}</code></div>
           </section>
         </div>
-        <footer><button type="button" class="resource-notice-link" :disabled="busy" @click="review">{{ t("skillSourcesReview") }}</button>
+        <footer><button type="button" class="resource-notice-link" :aria-disabled="busy" @click="review">{{ t("skillSourcesReview") }}</button>
           <span>{{ t("skillSourcesReviewHint") }}</span>
           <span v-if="failure" role="alert">{{ failure }}</span>
         </footer>
@@ -58,7 +58,9 @@ const dismissed = ref(false);
 const { panel, trigger, open, panelId, onShow, onHide, close } = useNoticePanel();
 
 const busy = ref(false), failure = ref("");
+// aria-disabled, not disabled, while busy, so the button keeps focus.
 async function review() {
+  if (busy.value) return;
   busy.value = true;
   failure.value = "";
   try {

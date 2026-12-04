@@ -297,6 +297,7 @@ test.describe("Resource notices", () => {
       await panel.getByRole("button", { name: "Investigate with Shelley" }).click();
       await expect(panel.getByRole("alert")).toContainText("draft store offline");
       await expect(panel).toBeVisible();
+      await expect(panel.getByRole("button", { name: "Investigate with Shelley" })).toBeFocused();
       await page.unroute("**/api/conversations/draft");
 
       await panel.getByRole("button", { name: "Investigate with Shelley" }).click();
@@ -309,6 +310,26 @@ test.describe("Resource notices", () => {
         .poll(async () => (await spoken()).map((s) => s.text))
         .toContain("New draft opened with a message to edit. Nothing was sent.");
       expect(posts).toEqual(["/api/conversations/draft", "/api/conversations/draft"]);
+    });
+
+    test("focus in open memory Details goes to the composer when the episode ends", async ({
+      page,
+    }) => {
+      let statuses: object[] = [highMemory];
+      const connections = await mockStream(page, () => statuses);
+      await page.goto("/");
+
+      const details = page.getByRole("button", { name: "Memory pressure details" });
+      await expect(details).toBeVisible({ timeout: 30000 });
+      await details.click();
+      const panel = page.getByRole("dialog", { name: "Memory usage" });
+      await expect(panel.getByRole("button", { name: "Close details" })).toBeFocused();
+
+      statuses = [{ ...highMemory, revision: 6, active: false }];
+      const seen = connections.count;
+      await expect.poll(() => connections.count, { timeout: 30000 }).toBeGreaterThan(seen);
+      await expect(page.getByTestId("memory-notice")).toHaveCount(0, { timeout: 30000 });
+      await expect(page.getByTestId("message-input")).toBeFocused();
     });
 
     test("keeps focus on the dismiss button when dismissing fails", async ({ page }) => {

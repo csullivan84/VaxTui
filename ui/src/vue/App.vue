@@ -111,7 +111,6 @@
             :on-resource-status="applyResourceStatus"
             :hook-health="hookHealth"
             :on-hook-health="applyHookHealth"
-            :on-troubleshoot-hook="troubleshootHook"
             :reconnect-nonce="reconnectNonce"
             :on-open-drawer="() => (drawerOpen = true)"
             :on-new-conversation="startNewConversation"
@@ -405,8 +404,6 @@ import {
   type ChatRequest,
 } from "../types";
 import { api, ApiError, type OnboardingStatus, type Workspace } from "../services/api";
-import { hookDiagnosticPrompt } from "../utils/hookHealth";
-import { openEditableDraft } from "./composables/editableDraft";
 import {
   absorbUnreachable,
   serverReachable,
@@ -1115,12 +1112,6 @@ function selectConversation(conversation: Conversation) {
   workspacePane.value = "chat";
   if (conversation.cwd) void openWorkspacePath(conversation.cwd, false);
   drawerOpen.value = false;
-}
-
-// Opens a new draft holding a diagnosis request for the failing hook; nothing
-// is sent until the user sends it.
-async function troubleshootHook(status: HookHealthStatus) {
-  await openEditableDraft(hookDiagnosticPrompt(status));
 }
 
 function toggleDrawerCollapsed() {

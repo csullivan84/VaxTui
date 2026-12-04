@@ -86,6 +86,7 @@
 import { computed, nextTick, ref, useId, watch } from "vue";
 import Popover from "primevue/popover";
 import type { StatusBar, StatusBarItem } from "../../services/api";
+import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
 import {
   localhostLinkOptionsFromInit,
   parseLinks,
@@ -122,9 +123,19 @@ function onErrorHide() {
   }
 }
 
-watch([() => props.status?.error, () => props.stale], () => {
+// A new status can take the error, its button and its open details away;
+// focus there moves to the button if it is still there, else the composer.
+watch([() => props.status?.error, () => props.stale], async () => {
+  const active = document.activeElement;
+  const hadFocus =
+    !!active &&
+    (active === errorTrigger.value || !!document.getElementById(errorId)?.contains(active));
   errorPopover.value?.hide();
   errorOpen.value = false;
+  if (!hadFocus) return;
+  await nextTick();
+  if (errorTrigger.value?.isConnected) errorTrigger.value.focus();
+  else focusMessageInputIfUnfocused();
 });
 
 const items = computed(() => {

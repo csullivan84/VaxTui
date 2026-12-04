@@ -379,7 +379,6 @@
       :status="hookHealth"
       :busy="hookHealthBusy"
       @dismiss="dismissHookHealth"
-      @troubleshoot="troubleshootHook"
     />
     <SkillSourceNotice
       :cwd="!conversationId || currentConversation?.is_draft ? selectedCwd : currentConversation?.cwd || selectedCwd"
@@ -781,7 +780,6 @@ const props = withDefaults(
     onResourceStatus?: (status: ResourceStatus) => void;
     hookHealth?: HookHealthStatus | null;
     onHookHealth?: (status: HookHealthStatus) => void;
-    onTroubleshootHook?: (status: HookHealthStatus) => Promise<void>;
     onOpenDrawer: () => void;
     onNewConversation: () => void;
     onSelectConversation?: (conversation: Conversation) => void;
@@ -1103,11 +1101,9 @@ const hookHealthBusy = ref(false);
 async function dismissHookHealth(status: HookHealthStatus) {
   hookHealthBusy.value = true;
   try {
+    // The notice hands focus to the composer as it goes; a failure leaves
+    // focus on its dismiss button.
     props.onHookHealth?.(await api.dismissHookHealth(status.episode_id));
-    // The dismiss button was disabled while busy, which dropped its focus;
-    // the composer gets it once the notice is gone.
-    await nextTick();
-    focusMessageInputIfUnfocused();
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -1115,16 +1111,6 @@ async function dismissHookHealth(status: HookHealthStatus) {
   }
 }
 
-async function troubleshootHook(status: HookHealthStatus) {
-  hookHealthBusy.value = true;
-  try {
-    await props.onTroubleshootHook?.(status);
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    hookHealthBusy.value = false;
-  }
-}
 const models = ref<Model[]>(window.__SHELLEY_INIT__?.models || []);
 
 // Ready model ids, surfaced to MessageInput for /model argument autocomplete.
