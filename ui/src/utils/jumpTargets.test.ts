@@ -87,6 +87,16 @@ assert.deepEqual(findJumpTarget([reply, said, passed], "reply", "brief"), {
   item: said,
   hidden: false,
 });
+// A chat delivery the messages service refused shows in brief view, so the
+// error jump reaches it there.
+const refused: CoalescedItem = {
+  ...tool("t-refused", "message_user", { text: "On my way." }, true),
+  display: { chat_failed: true },
+};
+assert.deepEqual(findJumpTarget([failed, refused], "error", "brief"), {
+  item: refused,
+  hidden: false,
+});
 
 // What VoiceOver hears.
 assert.equal(

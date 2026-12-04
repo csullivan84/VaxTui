@@ -149,3 +149,24 @@ export function isFailedChatDelivery(item: {
     !!messageUserDisplay(item.display).chat_failed
   );
 }
+
+/** Whether the conversation view shows this coalesced item. Brief view shows
+ * a message_user call that delivered a message or failed in the chat. */
+export function isShownInView(
+  item: {
+    type: string;
+    message?: Message;
+    toolName?: string;
+    toolInput?: unknown;
+    hasResult?: boolean;
+    toolError?: boolean;
+    display?: unknown;
+  },
+  mode: ConversationViewMode,
+): boolean {
+  if (mode === "all") return true;
+  if (item.type === "tool") {
+    return mode === "brief" && (isDeliveredUserMessage(item) || isFailedChatDelivery(item));
+  }
+  return !!item.message && isVisibleConversationMessage(item.message, mode);
+}

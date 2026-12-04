@@ -3,11 +3,7 @@
 // the DOM, so a target whose chunk is not mounted yet is still found.
 import type { ConversationViewMode } from "../services/settings";
 import type { CoalescedItem } from "../vue/components/coalesce";
-import {
-  isDeliveredUserMessage,
-  isVisibleConversationMessage,
-  messageUserInput,
-} from "./conversationView";
+import { isDeliveredUserMessage, isShownInView, messageUserInput } from "./conversationView";
 import { llmData } from "./llmData";
 import { toolHeadline } from "./toolMeta";
 
@@ -50,12 +46,6 @@ function isTarget(item: CoalescedItem, kind: JumpKind, mode: ConversationViewMod
   }
 }
 
-function isShown(item: CoalescedItem, mode: ConversationViewMode): boolean {
-  if (mode === "all") return true;
-  if (item.type === "tool") return mode === "brief" && isDeliveredUserMessage(item);
-  return !!item.message && isVisibleConversationMessage(item.message, mode);
-}
-
 /** The newest item of this kind. A reply is the newest one the view shows; an
  *  error or tool result may be hidden by the view, which the caller says. */
 export function findJumpTarget(
@@ -66,7 +56,7 @@ export function findJumpTarget(
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
     if (!isTarget(item, kind, mode)) continue;
-    const hidden = !isShown(item, mode);
+    const hidden = !isShownInView(item, mode);
     if (kind === "reply" && hidden) continue;
     return { item, hidden };
   }

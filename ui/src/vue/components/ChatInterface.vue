@@ -816,9 +816,8 @@ import { formatDay } from "../../utils/messageTime";
 import {
   clearConversationViewCache,
   isHumanUserMessage,
+  isShownInView,
   isVisibleConversationMessage,
-  isDeliveredUserMessage,
-  isFailedChatDelivery,
   usesMessageUserTool,
 } from "../../utils/conversationView";
 import { SLASH_COMMANDS } from "../../utils/slashCommands";
@@ -2756,11 +2755,7 @@ const coalescedItems = computed(() => {
   const items = allCoalescedItems.value;
   const mode = conversationViewMode.value;
   if (mode === "all") return items;
-  return items.filter((item) =>
-    item.type === "tool"
-      ? mode === "brief" && (isDeliveredUserMessage(item) || isFailedChatDelivery(item))
-      : !!item.message && isVisibleConversationMessage(item.message, mode),
-  );
+  return items.filter((item) => isShownInView(item, mode));
 });
 const messageUserResolveTarget = computed(() => targetResolver(messages.value));
 provide(messageUserContextKey, {
