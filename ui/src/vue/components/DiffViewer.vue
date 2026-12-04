@@ -2118,7 +2118,11 @@ function goToNextChange() {
 function goToPreviousChange() {
   if (editorBlocked.value || !fileDiff.value) return;
   if (usingTextDiff()) {
-    const prev = currentChangeIndex.value - 1;
+    // Not on a change yet (a file just opened, say by wrapping back to it):
+    // start from its last change.
+    const from =
+      currentChangeIndex.value < 0 ? textChangeRuns.value.length : currentChangeIndex.value;
+    const prev = from - 1;
     if (prev >= 0) focusTextChange(prev);
     else changeWrapToPreviousFile();
     return;

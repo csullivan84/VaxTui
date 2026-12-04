@@ -76,5 +76,12 @@ test("change keys move through changes and files, and spare the filter field", a
     );
     await page.keyboard.press(".");
     await expect.poll(async () => (await spoken()).at(-1)).toBe("No more changes.");
+
+    // Back past b.txt's only change: a.go is named, then "," reaches its last change.
+    await page.keyboard.press(",");
+    await expect.poll(async () => (await spoken()).at(-1)).toBe("a.go, text diff.");
+    await expect(overlay.getByRole("region", { name: "Linear diff for a.go" })).toBeFocused();
+    await page.keyboard.press(",");
+    await expect(page.locator(":focus")).toHaveAttribute("aria-label", /^Change 2 of 2/);
   });
 });
