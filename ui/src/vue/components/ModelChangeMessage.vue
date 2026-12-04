@@ -51,6 +51,16 @@
       <span class="msg-modelchange-label">compaction nudge</span>
       <span class="msg-modelchange-chip">{{ data.compact_nudge_tokens / 1000 }}k</span>
     </span>
+    <span
+      v-if="data.cache_keep_warm_minutes !== undefined"
+      class="msg-modelchange-group"
+      aria-hidden="true"
+    >
+      <span class="msg-modelchange-label">keep cache warm</span>
+      <span class="msg-modelchange-chip">{{
+        data.cache_keep_warm_minutes ? `${data.cache_keep_warm_minutes} min` : "off"
+      }}</span>
+    </span>
     <span v-if="data.system_prompt_changed" class="msg-modelchange-chip" aria-hidden="true"
       >new system prompt</span
     >

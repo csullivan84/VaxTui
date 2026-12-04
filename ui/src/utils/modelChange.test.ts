@@ -43,6 +43,13 @@ assert.equal(
   "Profile changed to Default.",
 );
 
+// The keep-warm window, including turning it off.
+assert.equal(
+  modelChangeAnnouncement({ cache_keep_warm_minutes: 20 }),
+  "Cache kept warm for 20 minutes.",
+);
+assert.equal(modelChangeAnnouncement({ cache_keep_warm_minutes: 0 }), "Cache warming turned off.");
+
 // A +Profile turn's boundaries say whose settings run, not a change.
 assert.equal(
   modelChangeAnnouncement({ profile_to: "Probe", profile_mention_phase: "start" }),

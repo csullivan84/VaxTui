@@ -238,3 +238,31 @@ test("a +Profile message is offered as a combobox and its turn is spoken", async
     await request.delete(`/api/profiles/${encodeURIComponent(name)}`);
   }
 });
+
+test("keep-warm is off in a new profile and says what it costs", async ({ page, request }) => {
+  const name = `VOwarm${Date.now()}`;
+  try {
+    await page.goto("/new");
+    await page.locator(".model-picker.p-select").click();
+    await page
+      .getByTestId("model-picker-profiles")
+      .getByRole("button", { name: "Edit profiles" })
+      .click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: "New profile" }).click();
+    const warm = dialog.getByLabel("Keep the prompt cache warm for (minutes, 0 is off)");
+    await expect(warm).toHaveValue("0");
+    await expect(warm).toHaveAccessibleDescription(/Costs money/);
+    await expect(warm).toHaveAccessibleDescription(/paid request/);
+
+    await dialog.getByLabel("Name").fill(name);
+    await warm.fill("20");
+    await warm.blur();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog.locator(".modal-title")).toHaveText("Profiles");
+    const saved = await (await request.get("/api/profiles")).json();
+    expect(saved.find((p: { name: string }) => p.name === name)?.cache_keep_warm_minutes).toBe(20);
+  } finally {
+    await request.delete(`/api/profiles/${encodeURIComponent(name)}`);
+  }
+});

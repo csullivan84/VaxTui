@@ -15,6 +15,8 @@ export interface ModelChangeData {
   tools_on?: string[];
   tools_off?: string[];
   compact_nudge_tokens?: number;
+  /** Set when the keep-warm window changed; 0 means turned off. */
+  cache_keep_warm_minutes?: number;
   system_prompt_changed?: boolean;
   /** Set on a "profileturn" marker: a +Profile message's one turn starts
    *  ("running as") or ends ("back to"). Not a settings change. */
@@ -48,6 +50,7 @@ export function isSettingsChange(d: ModelChangeData): boolean {
     !!d.tools_on?.length ||
     !!d.tools_off?.length ||
     !!d.compact_nudge_tokens ||
+    d.cache_keep_warm_minutes !== undefined ||
     !!d.system_prompt_changed
   );
 }
@@ -70,6 +73,13 @@ export function modelChangeAnnouncement(d: ModelChangeData): string {
   if (d.tools_off?.length) parts.push(`tools turned off: ${d.tools_off.join(", ")}`);
   if (d.compact_nudge_tokens) {
     parts.push(`compaction nudge set to ${d.compact_nudge_tokens / 1000}k tokens`);
+  }
+  if (d.cache_keep_warm_minutes !== undefined) {
+    parts.push(
+      d.cache_keep_warm_minutes
+        ? `cache kept warm for ${d.cache_keep_warm_minutes} minutes`
+        : "cache warming turned off",
+    );
   }
   if (d.system_prompt_changed) parts.push("system prompt changed");
   const sentence = parts.join("; ");

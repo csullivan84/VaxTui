@@ -174,6 +174,9 @@ export interface Settings {
   tool_overrides: Record<string, "on" | "off">;
   /** 0 means the default. */
   compact_nudge_tokens: number;
+  /** Minutes to keep the prompt cache warm after a reply, with a paid
+   *  refresh before it expires; 0, the default, turns it off. */
+  cache_keep_warm_minutes: number;
   /** A Go text/template; "" means the built-in one. */
   system_prompt: string;
 }

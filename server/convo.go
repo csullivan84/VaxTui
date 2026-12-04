@@ -158,6 +158,13 @@ type ConversationManager struct {
 	lastRequest        *llm.Request
 	lastRequestService llm.Service
 	lastRequestTail    []llm.Message
+	// cacheWarmTimer replays lastRequest through lastRequestService before
+	// the provider's cache expires (see scheduleCacheWarm). cacheWarmVersion
+	// invalidates a refresh that loses a race with activity. Guarded by mu.
+	cacheWarmTimer   cacheWarmTimer
+	cacheWarmVersion uint64
+	// cacheWarmAfterFunc arms a refresh; nil means time.AfterFunc.
+	cacheWarmAfterFunc func(time.Duration, func()) cacheWarmTimer
 	// cancelSuggestion stops the next prompt suggestion request, if one is
 	// in flight. Activity calls it (see cancelSuggestionLocked). Guarded by
 	// mu.
@@ -402,6 +409,7 @@ func (cm *ConversationManager) setAgentWorking(working, persist bool) {
 		// The queue drains again when this turn ends.
 		cm.undrainable = ""
 		cm.cancelSuggestionLocked()
+		cm.cancelCacheWarmLocked()
 		// A turn whose requests go unreported must not extend an earlier
 		// turn's request.
 		cm.lastRequestTail = nil
@@ -2771,6 +2779,7 @@ func (cm *ConversationManager) resetLoop(markUnhydrated bool) {
 // loop is left alone and the error returned.
 func (cm *ConversationManager) resetLoopAfter(markUnhydrated bool, mutate func() error) error {
 	cm.cancelNextPromptSuggestion()
+	cm.cancelCacheWarm()
 	cm.loopLifecycleMu.Lock()
 	cm.waitForLoopTeardownLocked()
 	if err := mutate(); err != nil {
@@ -2874,6 +2883,7 @@ const operationCancelledText = "[Operation cancelled]"
 // cancelled tools, before this method writes the end-of-turn marker.
 func (cm *ConversationManager) cancelConversation(ctx context.Context, clearQueued bool, sendQueuedID string) error {
 	cm.cancelNextPromptSuggestion()
+	cm.cancelCacheWarm()
 	cm.loopLifecycleMu.Lock()
 	cm.waitForLoopTeardownLocked()
 	if sendQueuedID != "" {
@@ -3046,6 +3056,9 @@ type ModelChangeUserData struct {
 	ToolsOff []string `json:"tools_off,omitempty"`
 	// CompactNudgeTokens is the new compaction nudge threshold, if it changed.
 	CompactNudgeTokens int `json:"compact_nudge_tokens,omitempty"`
+	// CacheKeepWarmMinutes is the new keep-warm window, if it changed; 0
+	// means turned off.
+	CacheKeepWarmMinutes *int `json:"cache_keep_warm_minutes,omitempty"`
 	// SystemPromptChanged means a new system prompt follows the marker.
 	SystemPromptChanged bool `json:"system_prompt_changed,omitempty"`
 	// Previous are the settings before the change, which a fork from before

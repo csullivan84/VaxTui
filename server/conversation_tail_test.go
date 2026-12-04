@@ -22,7 +22,7 @@ type tailSeed struct {
 }
 
 func (s tailSeed) marker() {
-	if _, err := s.database.CreateSlugMessage(s.t.Context(), s.convID, []llm.PurposedUsage{
+	if _, err := s.database.CreateUsageMessage(s.t.Context(), s.convID, []llm.PurposedUsage{
 		{Purpose: "slug", Usage: llm.Usage{InputTokens: 10, Model: "m"}},
 	}); err != nil {
 		s.t.Fatal(err)

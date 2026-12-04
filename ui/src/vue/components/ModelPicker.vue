@@ -234,9 +234,7 @@
             <form
               v-if="newProfileName !== null"
               class="model-picker-profile-new"
-              @submit.prevent="
-                profileAction(() => knob!.saveAsProfile(newProfileName!.trim()))
-              "
+              @submit.prevent="profileAction(() => knob!.saveAsProfile(newProfileName!.trim()))"
             >
               <input
                 ref="newProfileInput"
@@ -579,8 +577,9 @@ const effortLevels = computed(() => {
 });
 
 const tabbableEffort = computed(
-  () => effortLevels.value.find((level) => level.value === effectiveEffort.value)?.value
-    ?? effortLevels.value[0]?.value,
+  () =>
+    effortLevels.value.find((level) => level.value === effectiveEffort.value)?.value ??
+    effortLevels.value[0]?.value,
 );
 
 // Trigger suffix: the concrete effort in play. Blank when the model doesn't
@@ -800,6 +799,8 @@ function describe(changes: SettingsDifference[]): string {
           );
         case "nudge":
           return swap("changeNudge", `${c.from / 1000}k`, `${c.to / 1000}k`);
+        case "keepWarm":
+          return `keep cache warm ${c.from ? `${c.from} min` : "off"} → ${c.to ? `${c.to} min` : "off"}`;
         case "systemPrompt":
           return t("changeSystemPrompt");
       }

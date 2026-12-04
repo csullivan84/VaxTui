@@ -34,6 +34,7 @@ const base: Settings = {
   thinking_level: "",
   tool_overrides: {},
   compact_nudge_tokens: 0,
+  cache_keep_warm_minutes: 0,
   system_prompt: "",
 };
 const diff = (from: Partial<Settings>, to: Partial<Settings>) =>
@@ -108,5 +109,18 @@ run("reasoning means nothing to a model without it", () => {
     diff({ model: "big", thinking_level: "high" }, { model: "plain" }),
     [{ kind: "model", from: "big", to: "plain" }],
     "to a model without it",
+  );
+});
+
+run("the keep-warm window is a difference, turning it off included", () => {
+  assertEqual(
+    diff({}, { cache_keep_warm_minutes: 20 }),
+    [{ kind: "keepWarm", from: 0, to: 20 }],
+    "turned on",
+  );
+  assertEqual(
+    diff({ cache_keep_warm_minutes: 20 }, {}),
+    [{ kind: "keepWarm", from: 20, to: 0 }],
+    "turned off",
   );
 });

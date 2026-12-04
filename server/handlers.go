@@ -4434,6 +4434,9 @@ func validateConversationOptions(opts db.ConversationOptions) string {
 			return fmt.Sprintf("Invalid end_of_turn_hooks url %q: %v", hook.URL, err)
 		}
 	}
+	if opts.CacheKeepWarmMinutes < 0 || opts.CacheKeepWarmMinutes > maxCacheKeepWarmMinutes {
+		return fmt.Sprintf("cache_keep_warm_minutes must be between 0 and %d", maxCacheKeepWarmMinutes)
+	}
 	if opts.CompactNudgeTokens < 0 {
 		return "compact_nudge_tokens must not be negative"
 	}

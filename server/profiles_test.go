@@ -345,7 +345,7 @@ func TestConversationSwitchesProfiles(t *testing.T) {
 	if settings.Profile != "Default" || settings.Model != "model-b" || settings.SystemPrompt != "" || settings.ToolOverrides == nil {
 		t.Fatalf("settings after switching: %+v", settings)
 	}
-	if got := e.want(200, "GET", "/api/conversation/"+id+"/settings", ""); strings.TrimSpace(got) != `{"profile":"Default","model":"model-b","thinking_level":"","tool_overrides":{},"compact_nudge_tokens":0,"system_prompt":""}` {
+	if got := e.want(200, "GET", "/api/conversation/"+id+"/settings", ""); strings.TrimSpace(got) != `{"profile":"Default","model":"model-b","thinking_level":"","tool_overrides":{},"compact_nudge_tokens":0,"cache_keep_warm_minutes":0,"system_prompt":""}` {
 		t.Fatalf("GET settings: %s", got)
 	}
 	marker := lastModelChange(listMessages(t, e.database, id))

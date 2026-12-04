@@ -43,6 +43,34 @@
           :tools="tools"
         />
       </section>
+      <!-- Keep-warm spends money on a timer, so it ships off and says what
+           it costs where it is turned on. -->
+      <section class="profiles-section">
+        <h3 class="advanced-settings-header profiles-section-title">Prompt cache</h3>
+        <label class="profiles-field-label" :for="keepWarmId">
+          Keep the prompt cache warm for (minutes, 0 is off)
+        </label>
+        <input
+          :id="keepWarmId"
+          class="profiles-number"
+          type="number"
+          inputmode="numeric"
+          min="0"
+          max="240"
+          step="5"
+          data-testid="profile-keep-warm"
+          :aria-describedby="keepWarmHintId"
+          :value="draft.settings.cache_keep_warm_minutes"
+          @change="setKeepWarm(($event.target as HTMLInputElement).value)"
+        />
+        <p :id="keepWarmHintId" class="profiles-hint">
+          Off by default. Costs money: after each reply, Shelley sends the conversation again
+          shortly before the provider's cache expires (about every 4 minutes for Claude) until this
+          many minutes have passed. Each refresh is a paid request, billed as a cache read of the
+          whole conversation; coming back within the window then avoids paying to write the cache
+          again. Starts after the next reply.
+        </p>
+      </section>
       <section class="profiles-section">
         <h3 class="advanced-settings-header profiles-section-title">System prompt</h3>
         <SystemPromptEditor
@@ -80,8 +108,8 @@
           <div class="profiles-item-summary">{{ summarize(p) }}</div>
           <template v-if="pending?.name === p.name">
             <p v-if="pending.action === 'restore'" :id="confirmHintId" class="profiles-hint">
-              Replace this profile's settings with the built-in defaults? Conversations
-              that haven't changed their own settings take them at their next turn.
+              Replace this profile's settings with the built-in defaults? Conversations that haven't
+              changed their own settings take them at their next turn.
             </p>
             <div class="profiles-item-actions profiles-item-confirm">
               <Button
@@ -215,6 +243,13 @@ const promptProblem = ref<TemplateProblem | null>(null);
 const listRef = ref<HTMLElement | null>(null);
 const editorRef = ref<HTMLElement | null>(null);
 const confirmHintId = useId();
+const keepWarmId = useId();
+const keepWarmHintId = useId();
+
+function setKeepWarm(value: string) {
+  const minutes = Math.max(0, Math.floor(Number(value) || 0));
+  draft.value!.settings.cache_keep_warm_minutes = minutes;
+}
 // The profile whose Edit opened the editor ("" for New profile), so closing
 // it puts focus back there.
 let editOrigin: string | null = null;
@@ -295,6 +330,7 @@ function summarize(s: Settings): string {
     const nudge = s.compact_nudge_tokens || DEFAULT_COMPACT_NUDGE_TOKENS;
     parts.push(`compaction nudge ${nudge / 1000}k`);
   }
+  if (s.cache_keep_warm_minutes) parts.push(`cache kept warm ${s.cache_keep_warm_minutes} min`);
   parts.push(s.system_prompt ? "custom system prompt" : "built-in system prompt");
   return parts.join(" · ");
 }
@@ -354,6 +390,7 @@ function emptySettings(): Settings {
     thinking_level: "",
     tool_overrides: {},
     compact_nudge_tokens: 0,
+    cache_keep_warm_minutes: 0,
     system_prompt: "",
   };
 }

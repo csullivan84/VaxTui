@@ -6459,6 +6459,15 @@ svg {
   font-size: var(--font-size-12);
 }
 
+.profiles-field-label {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.profiles-number {
+  width: 6rem;
+}
+
 .profiles-section + .profiles-section {
   margin-top: 1.25rem;
 }

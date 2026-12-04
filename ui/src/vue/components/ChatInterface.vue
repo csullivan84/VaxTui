@@ -1997,6 +1997,7 @@ const composerSettings = computed<Settings>(() => ({
   // The picker can't leave it unset; 0 is what a profile stores for that.
   compact_nudge_tokens:
     compactNudgeTokens.value === DEFAULT_COMPACT_NUDGE_TOKENS ? 0 : compactNudgeTokens.value,
+  cache_keep_warm_minutes: composerProfile.value?.cache_keep_warm_minutes || 0,
   system_prompt: composerProfile.value?.system_prompt || "",
 }));
 const settingsInEffect = computed<{ profile: string; settings: Settings }>(() => {
@@ -2010,6 +2011,7 @@ const settingsInEffect = computed<{ profile: string; settings: Settings }>(() =>
         thinking_level: opts.thinking_level || "",
         tool_overrides: opts.tool_overrides || {},
         compact_nudge_tokens: opts.compact_nudge_tokens || 0,
+        cache_keep_warm_minutes: opts.cache_keep_warm_minutes || 0,
         system_prompt: opts.system_prompt || "",
       },
     };
@@ -3669,12 +3671,14 @@ watchJobOutcomeSpeech(
 // options, so the selection only reaches the server on the promoting chat
 // request.
 function buildConversationOptions(): ChatRequest["conversation_options"] {
-  const { thinking_level, tool_overrides, compact_nudge_tokens } = composerSettings.value;
+  const { thinking_level, tool_overrides, compact_nudge_tokens, cache_keep_warm_minutes } =
+    composerSettings.value;
   return {
     profile: composerProfile.value?.name,
     thinking_level,
     tool_overrides: { ...tool_overrides },
     compact_nudge_tokens,
+    cache_keep_warm_minutes,
   };
 }
 

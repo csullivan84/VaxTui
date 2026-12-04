@@ -137,7 +137,7 @@ func TestLastSequenceIDIsTheLastRow(t *testing.T) {
 	if _, err := waitForEndOfTurn(cc, httpClient, baseURL, id, 0); err != nil {
 		t.Fatal(err)
 	}
-	slug, err := database.CreateSlugMessage(t.Context(), id, []llm.PurposedUsage{{Purpose: "slug", Usage: llm.Usage{InputTokens: 1}}})
+	slug, err := database.CreateUsageMessage(t.Context(), id, []llm.PurposedUsage{{Purpose: "slug", Usage: llm.Usage{InputTokens: 1}}})
 	if err != nil {
 		t.Fatal(err)
 	}

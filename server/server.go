@@ -1389,6 +1389,7 @@ func (s *Server) insertMessages(ctx context.Context, conversationID string, para
 				return p.MarkAgentDone && p.Type == db.MessageTypeAgent
 			}); i >= 0 {
 				mgr.scheduleNextPromptSuggestion(created[i].SequenceID)
+				mgr.scheduleCacheWarm()
 			}
 		}
 		mgr.Touch()

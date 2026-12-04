@@ -44,9 +44,17 @@ export interface SettingsKnob {
  *  in base, so the profile keeps following the default. */
 export function settingsOf(s: Settings, base?: Settings): Settings {
   const { thinking_level, tool_overrides, compact_nudge_tokens, system_prompt } = s;
+  const cache_keep_warm_minutes = s.cache_keep_warm_minutes || 0;
   let model = s.model;
   if (base && !base.model && model === serverDefaultModel()) model = "";
-  return { model, thinking_level, tool_overrides, compact_nudge_tokens, system_prompt };
+  return {
+    model,
+    thinking_level,
+    tool_overrides,
+    compact_nudge_tokens,
+    cache_keep_warm_minutes,
+    system_prompt,
+  };
 }
 
 export function sameOverrides(
@@ -63,6 +71,7 @@ export type SettingsDifference =
   | { kind: "reasoning"; from: string; to: string }
   | { kind: "tool"; name: string; on: boolean }
   | { kind: "nudge"; from: number; to: number }
+  | { kind: "keepWarm"; from: number; to: number }
   | { kind: "systemPrompt" };
 
 /** How settings `to` work differently from `from`, which is not how they're
@@ -105,6 +114,8 @@ export function settingsDifferences(
   if (on(to, COMPACT_IN_PLACE_TOOL) && nudge(from) !== nudge(to)) {
     out.push({ kind: "nudge", from: nudge(from), to: nudge(to) });
   }
+  const warm = (s: Settings) => s.cache_keep_warm_minutes || 0;
+  if (warm(from) !== warm(to)) out.push({ kind: "keepWarm", from: warm(from), to: warm(to) });
   if (from.system_prompt !== to.system_prompt) out.push({ kind: "systemPrompt" });
   return out;
 }
