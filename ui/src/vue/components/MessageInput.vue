@@ -960,7 +960,8 @@ const secretsKept = computed(
 );
 function toggleNotSecrets() {
   notSecrets.value = secretsKept.value ? new Set() : new Set(secretChips.value.map((c) => c.value));
-  announceA11y(secretsKept.value ? "Will send as typed." : "Will capture on send.");
+  heardKept = secretsKept.value;
+  announceA11y(heardKept ? "Will send as typed." : "Will capture on send.");
 }
 function keepFoundSecrets(value: string): boolean {
   const { text, spans } = secretPreview.preview.value;
@@ -985,6 +986,8 @@ watch(message, (value) => {
 // VoiceOver hears the row once per change of what it lists, never per
 // keystroke: the check's answer, not the text, keys it.
 let announcedFindings = "";
+// Whether what VoiceOver last heard was "sends as typed" (Don't capture on).
+let heardKept = false;
 watch(
   () => ({
     command: !reachesChat(message.value),
@@ -994,6 +997,7 @@ watch(
     const key = `${command}\n${labels.join("\n")}`;
     if (key === announcedFindings) return;
     announcedFindings = key;
+    heardKept = false;
     if (labels.length === 0) return;
     const what = [...new Set(labels)].join(", ");
     if (command) {
@@ -1009,6 +1013,16 @@ watch(
         ? `Secret found: ${what}. It will be captured on send. Don't capture is above the message box.`
         : `${labels.length} secrets found: ${what}. They will be captured on send. Don't capture is above the message box.`,
     );
+  },
+);
+// Don't capture holds only for the values it was pressed for: once a check
+// finds another (the token was edited), say that it will be captured again.
+watch(
+  () => secretChips.value.length > 0 && !secretsKept.value,
+  (capturing) => {
+    if (!capturing || !heardKept) return;
+    heardKept = false;
+    announceA11y("Will capture on send.");
   },
 );
 /** How many secrets sending value captures, as far as the last check knows. */

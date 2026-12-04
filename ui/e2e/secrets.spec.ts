@@ -119,6 +119,39 @@ test("a ! command runs in a terminal as typed on every route, and VoiceOver hear
   );
 });
 
+test("Don't capture says when an edited key will be captured again, and only then", async ({
+  page,
+}) => {
+  const value = token("EDIT");
+  const edited = value.slice(0, -1) + (value.endsWith("x") ? "y" : "x");
+  const capture = async () =>
+    (await heard(page)).filter((t) => t === "Will capture on send.").length;
+  await page.goto("/new");
+  const input = page.getByTestId("message-input");
+  await detected(page, () => input.fill(`echo: edit ${value}`));
+  const row = page.getByRole("group", { name: "Secrets in this message" });
+  const dontCapture = row.getByRole("button", { name: "Don't capture" });
+  await dontCapture.click();
+  await expect.poll(() => heard(page)).toContain("Will send as typed.");
+
+  // Typing elsewhere keeps the choice, silently.
+  await input.press("End");
+  await detected(page, () => input.pressSequentially(" more"));
+  await expect(dontCapture).toHaveAttribute("aria-pressed", "true");
+  expect(await capture()).toBe(0);
+
+  // A changed key is a new finding: it will be captured, and VoiceOver hears so.
+  await detected(page, () => input.fill(`echo: edit ${edited} more`));
+  await expect(dontCapture).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(capture).toBe(1);
+
+  // Pressing it on and off says each once.
+  await dontCapture.click();
+  await dontCapture.click();
+  await expect.poll(capture).toBe(2);
+  expect((await heard(page)).filter((t) => t === "Will send as typed.").length).toBe(2);
+});
+
 async function conversationJSON(page: Page, request: APIRequestContext): Promise<string> {
   const slug = decodeURIComponent(new URL(page.url()).pathname.replace(/^\/c\//, ""));
   const conversation = await (await request.get(`/api/conversation-by-slug/${slug}`)).json();
