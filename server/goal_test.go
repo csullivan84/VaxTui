@@ -640,49 +640,57 @@ func TestGoalStopsWaitingAfterTheLimit(t *testing.T) {
 }
 
 // Work the goal starts waiting on after other work ended gets the whole
-// wait limit of its own, not what was left of the earlier wait.
+// wait limit of its own, not what was left of the earlier wait, whether
+// the agent's turn ends before the earlier limit passes or the earlier
+// limit's timer finds the new work first.
 func TestGoalWaitLimitRestartsForNewWork(t *testing.T) {
-	t.Parallel()
-	const limit = 3 * time.Second
-	server, database, _ := newTestServer(t)
-	if err := database.SetFeatureFlagOverride(t.Context(), FlagGoalWaitLimitMinutes.Name, "0.05"); err != nil {
-		t.Fatal(err)
-	}
-	id := newGoalConversation(t, database)
-	if err := server.recordBackgroundJob(t.Context(), claudetool.BackgroundJob{ID: "build", ConversationID: id, Command: "make build"}); err != nil {
-		t.Fatal(err)
-	}
-	postChatMessage(t, server, id, "/goal echo: working")
-	g := waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Waiting == "background job: make build" })
-	firstWait := g.WaitingSince
+	for _, turnEnds := range []bool{true, false} {
+		t.Run(fmt.Sprintf("turn ends %v", turnEnds), func(t *testing.T) {
+			t.Parallel()
+			const limit = 3 * time.Second
+			server, database, _ := newTestServer(t)
+			if err := database.SetFeatureFlagOverride(t.Context(), FlagGoalWaitLimitMinutes.Name, "0.05"); err != nil {
+				t.Fatal(err)
+			}
+			id := newGoalConversation(t, database)
+			if err := server.recordBackgroundJob(t.Context(), claudetool.BackgroundJob{ID: "build", ConversationID: id, Command: "make build"}); err != nil {
+				t.Fatal(err)
+			}
+			postChatMessage(t, server, id, "/goal echo: working")
+			g := waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Waiting == "background job: make build" })
+			firstWait := g.WaitingSince
 
-	// Most of the limit later, the build ends and the agent starts the tests.
-	time.Sleep(time.Until(firstWait.Add(limit * 2 / 3)))
-	if err := database.QueriesTx(t.Context(), func(q *generated.Queries) error {
-		return q.MarkBackgroundJobNotified(t.Context(), "build")
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := server.recordBackgroundJob(t.Context(), claudetool.BackgroundJob{ID: "tests", ConversationID: id, Command: "go test ./..."}); err != nil {
-		t.Fatal(err)
-	}
-	server.afterGoalTurn(id)
-	g = waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Waiting == "background job: go test ./..." })
-	secondWait := g.WaitingSince
+			// Most of the limit later, the build ends and the agent starts the tests.
+			time.Sleep(time.Until(firstWait.Add(limit * 2 / 3)))
+			if err := database.QueriesTx(t.Context(), func(q *generated.Queries) error {
+				return q.MarkBackgroundJobNotified(t.Context(), "build")
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := server.recordBackgroundJob(t.Context(), claudetool.BackgroundJob{ID: "tests", ConversationID: id, Command: "go test ./..."}); err != nil {
+				t.Fatal(err)
+			}
+			if turnEnds {
+				server.afterGoalTurn(id)
+			}
 
-	// Past the first wait's limit, the tests are still waited on.
-	time.Sleep(time.Until(firstWait.Add(limit + time.Second/2)))
-	if g = storedGoal(t, database, id); g.WaitExpired != "" || g.Waiting != "background job: go test ./..." {
-		t.Fatalf("goal = %+v, want it still waiting on the tests", g)
+			// Past the first wait's limit, the tests are waited on.
+			time.Sleep(time.Until(firstWait.Add(limit + time.Second/2)))
+			g = storedGoal(t, database, id)
+			if g.WaitExpired != "" || g.Waiting != "background job: go test ./..." {
+				t.Fatalf("goal = %+v, want it still waiting on the tests", g)
+			}
+			secondWait := g.WaitingSince
+			g = waitForGoal(t, database, id, func(g *db.Goal) bool { return g.WaitExpired != "" })
+			if g.WaitExpired != "background job: go test ./..." || !slices.Equal(g.WaitIgnored, []string{"tests"}) {
+				t.Fatalf("goal = %+v, want it to stop waiting on the tests", g)
+			}
+			if waited := time.Since(secondWait); waited < limit {
+				t.Fatalf("stopped waiting on the tests after %v, want at least %v", waited, limit)
+			}
+			waitForGoalSettled(t, server, id)
+		})
 	}
-	g = waitForGoal(t, database, id, func(g *db.Goal) bool { return g.WaitExpired != "" })
-	if g.WaitExpired != "background job: go test ./..." || !slices.Equal(g.WaitIgnored, []string{"tests"}) {
-		t.Fatalf("goal = %+v, want it to stop waiting on the tests", g)
-	}
-	if waited := time.Since(secondWait); waited < limit {
-		t.Fatalf("stopped waiting on the tests after %v, want at least %v", waited, limit)
-	}
-	waitForGoalSettled(t, server, id)
 }
 
 // gatedVerify starts a goal whose verify command blocks until release is

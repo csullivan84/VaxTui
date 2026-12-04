@@ -576,7 +576,9 @@ func (s *Server) afterGoalTurn(conversationID string) {
 	}
 	expired := ""
 	if waiting != "" {
-		if g.WaitLimit <= 0 || g.Waiting == "" || time.Since(g.WaitingSince) < goalWaitLimit(g) {
+		// Work the goal did not wait on before starts a wait of its own.
+		newWork := slices.ContainsFunc(waitingIDs, func(id string) bool { return !slices.Contains(g.WaitingIDs, id) })
+		if g.WaitLimit <= 0 || g.Waiting == "" || newWork || time.Since(g.WaitingSince) < goalWaitLimit(g) {
 			s.setGoalWaiting(ctx, cm, waiting, waitingIDs)
 			return
 		}
