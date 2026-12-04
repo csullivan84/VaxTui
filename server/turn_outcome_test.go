@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"shelley.exe.dev/db"
@@ -58,5 +59,29 @@ func TestTurnEndOutcome(t *testing.T) {
 	postChatMessage(t, server, blocked, "echo: still there")
 	if got := nth(4); got != "done" {
 		t.Errorf("reply under a paused goal: outcome %q, want done", got)
+	}
+}
+
+// A goal the user stops is not waiting on them: its turn end is just done.
+func TestTurnEndOutcomeAfterStop(t *testing.T) {
+	t.Parallel()
+	server, database, _ := newTestServer(t)
+	turnEnds := recordTurnEnds(t, server)
+	id := newGoalConversation(t, database)
+	postChatMessage(t, server, id, "/goal goal_done: reject me")
+	waitFor(t, 20e9, func() bool {
+		kinds, _ := goalNotices(t, database, id)
+		return slices.Contains(kinds, goalNoticeRejected)
+	})
+	stopConversation(t, server, id)
+	waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalPaused })
+	waitFor(t, 20e9, func() bool { return turnEnds.count() >= 1 })
+	for _, event := range turnEnds.events {
+		if event.ConversationID != id {
+			continue
+		}
+		if got := outcome(t, event); got != "done" {
+			t.Errorf("stopped goal: outcome %q, want done", got)
+		}
 	}
 }
