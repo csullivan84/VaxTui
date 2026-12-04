@@ -125,18 +125,17 @@ func (m *Manager) getWorkhorseService(conversationModelID string) (llm.Service, 
 	return m.newWorkhorseService(modelID, conversationModelID)
 }
 
-// GetWorkhorseServiceNoFallback returns the cheap family model for the
-// conversation's provider, unwrapped, so the caller's thinking level stands.
-// Without one it fails rather than fall back to the conversation's model.
+// GetWorkhorseServiceNoFallback returns the background_model setting when it
+// names an available model, else the automatic cheap workhorse, unwrapped, so
+// the caller's thinking level stands. Without either it fails rather than fall
+// back to the conversation's model.
 func (m *Manager) GetWorkhorseServiceNoFallback(conversationModelID string) (llm.Service, error) {
-	modelID := m.GetWorkhorseModelID(conversationModelID)
-	info := m.GetModelInfo(modelID)
-	if info == nil {
-		return nil, fmt.Errorf("no workhorse model available (conversation model %q)", conversationModelID)
-	}
-	family, ok := workhorseFamilies[info.Provider]
-	if !ok || !matchesWorkhorseFamily(modelID, family) {
-		return nil, fmt.Errorf("no workhorse model available (conversation model %q)", conversationModelID)
+	modelID := m.BackgroundModelID()
+	if modelID == "" {
+		var ok bool
+		if modelID, ok = m.findWorkhorseModelID(conversationModelID); !ok {
+			return nil, fmt.Errorf("no workhorse model available (conversation model %q)", conversationModelID)
+		}
 	}
 	return m.GetService(modelID)
 }
@@ -177,8 +176,9 @@ func (m *Manager) newWorkhorseService(modelID, conversationModelID string) (llm.
 }
 
 // BackgroundModelSettingKey names the server setting that picks the model for
-// background work: workhorse calls (titles, tool installs, Ask Shelley) and the
-// goal reviewer. Empty means automatic.
+// background work: workhorse calls (titles, chapters, name and tag
+// suggestions, tool installs, Ask Shelley) and the goal reviewer. Empty means
+// automatic.
 const BackgroundModelSettingKey = "background_model"
 
 // GetWorkhorseModelID is the background_model setting when it names an

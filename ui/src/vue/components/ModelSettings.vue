@@ -1,6 +1,6 @@
 <!-- Server-wide model settings shown at the top of Manage Models: the
-     background model (background_model), used for titles, tool installs, Ask
-     Shelley and goal checks, whose empty choice names what automatic picks for
+     background model (background_model), used for titles, chapters, name and
+     tag suggestions, tool installs, Ask Shelley and goal checks, whose empty choice names what automatic picks for
      the model last chosen in the composer; and the daily spend limit
      (daily_spend_limit_usd), with today's estimated spend. Controls stay
      enabled while saving (a disabled control drops VoiceOver focus); errors
@@ -27,9 +27,9 @@
       </select>
     </div>
     <p id="background-model-help" class="model-settings-help">
-      Used for conversation titles, tool installs, Ask Shelley and goal checks. Automatic picks a
-      cheaper model from the conversation's family, and goal checks stay on the conversation's
-      model. A weaker model checking a goal may accept it more easily.
+      Used for conversation titles, chapters, name and tag suggestions, tool installs, Ask Shelley
+      and goal checks. Automatic picks a cheaper model from the conversation's family, and goal
+      checks stay on the conversation's model. A weaker model checking a goal may accept it more easily.
     </p>
     <p v-if="error" id="background-model-error" class="model-settings-error">{{ error }}</p>
   </section>
