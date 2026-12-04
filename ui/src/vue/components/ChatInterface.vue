@@ -999,8 +999,9 @@ defineExpose({
   canRecordScreen: computed(() => messageInputRef.value?.canRecordScreen ?? false),
   beginRecording: (mode: RecordingMode) => messageInputRef.value?.beginRecording(mode),
   // For the command palette's goal actions: the composer's own send path, and
-  // "/goal " put in front of whatever is typed so the objective follows.
-  sendMessage: (message: string) => sendMessage(message),
+  // "/goal " put in front of whatever is typed so the objective follows. The
+  // sends are not the composer's text, so they leave it (and its saved copy).
+  sendMessage: (message: string) => sendMessage(message, [], false, false),
   // For the command palette: focus the running work strip, or say there is none.
   // Runs after the palette has closed and unmounted.
   focusRunningWork: () =>

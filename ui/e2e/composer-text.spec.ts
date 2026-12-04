@@ -72,3 +72,36 @@ test("a queue that fails puts the text back and says so", async ({ page, request
   await expect(input).toHaveValue("queued then refused");
   await expect.poll(spoken).toContain("Not sent. Your message is back in the message box.");
 });
+
+test("a goal action from the command palette leaves the composer's text alone", async ({
+  page,
+  request,
+}) => {
+  const { slug, conversationId } = await createConversationViaAPIWithDetails(
+    request,
+    "echo: palette goal seed",
+  );
+  const input = await openOn(page, slug);
+  const savedDraft = async () => {
+    const body = await (await request.get(`/api/conversation/${conversationId}`)).json();
+    return body.conversation?.draft ?? body.draft;
+  };
+  await input.fill("half-written reply");
+  await expect.poll(savedDraft, { timeout: 15000 }).toBe("half-written reply");
+
+  const goalSent = page.waitForResponse(
+    (res) =>
+      res.url().includes(`/api/conversation/${conversationId}/chat`) &&
+      res.request().method() === "POST",
+  );
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.locator(".command-palette-input").fill("Goal status");
+  await page.locator(".command-palette-item", { hasText: "Goal status" }).first().click();
+  expect((await goalSent).ok()).toBe(true);
+
+  await expect(input).toHaveValue("half-written reply");
+  // Give a wrong clear time to land before checking the server's copy.
+  await page.waitForTimeout(1500);
+  expect(await savedDraft()).toBe("half-written reply");
+  await expect(input).toHaveValue("half-written reply");
+});
