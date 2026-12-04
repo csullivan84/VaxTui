@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { modelChangeAnnouncement, modelChangeData } from "./modelChange";
+import { modelChangeAnnouncement, modelChangeData, routingNoticeAnnouncement } from "./modelChange";
 
 // A profile switch says every part of it, in the order the chips show it.
 assert.equal(
@@ -61,3 +61,25 @@ assert.equal(
 );
 
 console.log("modelChange announcements passed");
+
+// A provider routing notice says which model served instead of which; the
+// transcript's arrow between the two is hidden from VoiceOver.
+{
+  const routing = modelChangeData({
+    user_data: JSON.stringify({
+      text: "x",
+      routing: {
+        title: "Provider routed this response",
+        from: "Claude Opus 4.8",
+        to: "Claude Sonnet 4.6",
+        detail: "You requested Claude Opus 4.8.",
+        recovered: false,
+      },
+    }),
+  }).routing;
+  assert.ok(routing);
+  assert.equal(
+    routingNoticeAnnouncement(routing),
+    "Model change notice. Provider routed this response: Claude Opus 4.8 to Claude Sonnet 4.6.",
+  );
+}

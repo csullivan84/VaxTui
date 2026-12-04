@@ -671,7 +671,11 @@ import {
 import { api, ApiError, modelProvidersApi, profilesApi } from "../../services/api";
 import { announceA11y } from "../../services/a11yAnnouncer";
 import { isToolAnnouncementMuted } from "../../services/a11yPreferences";
-import { modelChangeAnnouncement, modelChangeData } from "../../utils/modelChange";
+import {
+  modelChangeAnnouncement,
+  modelChangeData,
+  routingNoticeAnnouncement,
+} from "../../utils/modelChange";
 import { conversationGoal, goalAnnouncement } from "../../utils/goalStatus";
 import { btwStore } from "../../services/btwStore";
 import { messageStore } from "../../services/messageStore";
@@ -4133,9 +4137,15 @@ watch(
         const text = modelChangeAnnouncement(modelChangeData(message));
         if (text) fresh.unshift({ text, urgent: false });
       } else if (message.type === "warning") {
+        const data = modelChangeData(message);
+        // A notice in the transcript is not reliably spoken as it arrives.
+        if (data.routing) {
+          fresh.unshift({ text: routingNoticeAnnouncement(data.routing), urgent: false });
+          continue;
+        }
         // A queued +Profile message that cannot run holds the queue until it
         // is fixed or cancelled; say so at once.
-        const text = modelChangeData(message).text ?? "";
+        const text = data.text ?? "";
         if (text.startsWith(QUEUED_PROFILE_BLOCKED)) fresh.unshift({ text, urgent: true });
       }
     }

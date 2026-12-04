@@ -101,6 +101,8 @@ type Config struct {
 	// for messages that arrived too late to join the turn before it.
 	// Meanwhile WillRunTurn reports true.
 	OnTurnStart func()
+
+	RecordRoutingWarning RoutingNoticeRecordFunc
 }
 
 // Injection is what Config.InjectMessages splices into a running turn.
@@ -157,6 +159,9 @@ type Loop struct {
 	notify           chan struct{} // signaled when a message is queued or retry requested
 	retryPending     bool          // set by Retry() to re-run processLLMRequest with current history
 	startingTurn     bool          // Go took a turn and is calling onTurnStart
+
+	modelRouting         modelRouting
+	recordRoutingWarning RoutingNoticeRecordFunc
 }
 
 // NewLoop creates a new Loop instance with the provided configuration
@@ -188,6 +193,8 @@ func NewLoop(config Config) *Loop {
 		thinkingLevel:         config.ThinkingLevel,
 		promptCacheKey:        config.PromptCacheKey,
 		notify:                make(chan struct{}, 1),
+
+		recordRoutingWarning: config.RecordRoutingWarning,
 	}
 }
 
@@ -411,6 +418,7 @@ func (l *Loop) processLLMRequest(ctx context.Context) error {
 		Pending:        l.pending,
 		Hooks:          l.hooks(),
 		Logger:         l.logger,
+		modelRouting:   &l.modelRouting,
 	})
 	if err != nil {
 		return err
@@ -538,7 +546,8 @@ func (l *Loop) hooks() Hooks {
 			l.appendContext(m)
 			return nil
 		},
-		OnWarning: l.recordWarning,
+		OnWarning:        l.recordWarning,
+		OnRoutingWarning: l.recordRoutingWarning,
 	}
 	if l.onStreamDelta != nil {
 		h.OnStreamingResponse = func(_ context.Context, d llm.StreamDelta) { l.onStreamDelta(d) }

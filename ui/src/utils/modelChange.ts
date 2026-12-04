@@ -22,6 +22,22 @@ export interface ModelChangeData {
    *  ("running as") or ends ("back to"). Not a settings change. */
   profile_mention_phase?: "start" | "end";
   text?: string;
+  /** Set on a warning when the provider served another model than the one requested. */
+  routing?: RoutingNotice;
+}
+
+/** A provider routing notice (loop.RoutingNotice). */
+export interface RoutingNotice {
+  title: string;
+  from: string;
+  to: string;
+  detail: string;
+  recovered: boolean;
+}
+
+/** What VoiceOver hears when a routing notice arrives. */
+export function routingNoticeAnnouncement(n: RoutingNotice): string {
+  return `Model change notice. ${n.title}: ${n.from} to ${n.to}.`;
 }
 
 export function modelChangeData(message: Pick<Message, "user_data">): ModelChangeData {

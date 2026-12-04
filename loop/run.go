@@ -55,6 +55,7 @@ type Hooks struct {
 	// OnOutputLimitNote persists the note that tells the model its reply hit
 	// the output limit and was discarded. A failure ends the run.
 	OnOutputLimitNote func(context.Context, llm.Message) error
+	OnRoutingWarning  RoutingNoticeRecordFunc
 }
 
 // RunConfig describes one agent turn. It is separate from the long-lived
@@ -78,6 +79,7 @@ type RunConfig struct {
 	CurrentSystem func() []llm.SystemContent
 	Hooks         Hooks
 	Logger        *slog.Logger
+	modelRouting  *modelRouting
 }
 
 // Run executes one agent turn. It checks RunConfig.Pending before every model
@@ -120,6 +122,9 @@ func cloneContents(contents []llm.Content) []llm.Content {
 // without requesting another client-side tool call.
 func (l *RunConfig) run(ctx context.Context) error {
 	messages := cloneMessages(l.Messages)
+	if l.modelRouting == nil {
+		l.modelRouting = &modelRouting{}
+	}
 	iterations := 0
 	cutOffs := 0
 	for {
@@ -245,6 +250,12 @@ func (l *RunConfig) run(ctx context.Context) error {
 
 		l.Logger.Debug("received LLM response", "content_count", len(resp.Content), "stop_reason", resp.StopReason.String(), "usage", resp.Usage.String())
 		l.fillToolCallIDs(resp)
+
+		if ctx.Err() == nil {
+			if err := l.modelRouting.observe(ctx, resp, l.Hooks.OnRoutingWarning); err != nil {
+				l.Logger.Error("failed to record model routing notice", "error", err)
+			}
+		}
 
 		// A reply cut off at the output limit never joins the history. The
 		// model is told it was discarded and asked to go on in smaller
