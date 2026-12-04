@@ -1,6 +1,8 @@
 package server
 
 import (
+	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -151,6 +153,36 @@ func TestBackgroundCheckInInjectionAndGuard(t *testing.T) {
 		synctest.Wait()
 		if got := backgroundJobNotices(t, database, job.ConversationID); len(got) != 1 {
 			t.Fatalf("exited job sent check-in: %+v", got)
+		}
+	})
+}
+
+// A check-in repeats the job's command to the model: a value stored as a
+// secret since the job started goes as its marker, as in tool output.
+func TestBackgroundCheckInRedactsStoredSecrets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, database, service := newTestServer(t)
+		defer stopActiveConversationLoops(s)
+		s.secrets.keyPath = filepath.Join(t.TempDir(), "secrets.key")
+		job := recordStaleBackgroundJob(t, s)
+		if _, err := s.secrets.extract(t.Context(), job.ConversationID, testSecretValue, extraction{}); err != nil {
+			t.Fatal(err)
+		}
+		job.Command = "curl -H 'Authorization: token " + testSecretValue + "' https://example.com"
+		if err := s.nudgeBackgroundJob(job); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		notices := backgroundJobNotices(t, database, job.ConversationID)
+		if len(notices) != 1 || !strings.HasPrefix(notices[0].Command, "curl") || strings.Contains(notices[0].Command, testSecretValue) {
+			t.Fatalf("notices = %+v", notices)
+		}
+		requests, err := json.Marshal(service.GetRecentRequests())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(requests), testSecretValue) {
+			t.Fatal("the check-in sent the stored value to the model")
 		}
 	})
 }

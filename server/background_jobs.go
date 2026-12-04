@@ -145,7 +145,10 @@ func (s *Server) watchBackgroundJob(job claudetool.BackgroundJob, exited <-chan 
 
 func (s *Server) nudgeBackgroundJob(job claudetool.BackgroundJob) error {
 	ctx := context.Background()
-	command := job.Command
+	command, err := s.secrets.Redact(ctx, job.Command)
+	if err != nil {
+		return err
+	}
 	if len(command) > 1024 {
 		command = command[:1024] + " [truncated]"
 	}
