@@ -320,7 +320,7 @@ func (t *TerminalSessions) spawnDtach(id, command, cwd, conversationID, workspac
 		client.Close()
 		return nil, nil, err
 	}
-	t.logger.Info("spawned persistent terminal", "engine", terminalEngineDtach, "id", id, "command", command, "cwd", cwd, "pid", pid, "conversation_id", conversationID, "workspace_id", workspaceID)
+	t.logger.Info("spawned persistent terminal", "engine", terminalEngineDtach, "id", id, "cwd", cwd, "pid", pid, "conversation_id", conversationID, "workspace_id", workspaceID)
 	return sess, client, nil
 }
 
@@ -389,7 +389,7 @@ func (t *TerminalSessions) spawnExeScroll(id, command, cwd, conversationID, work
 		}
 		return nil, nil, errors.Join(err, cleanupErr)
 	}
-	t.logger.Info("spawned persistent terminal", "engine", terminalEngineExeScroll, "id", id, "command", command, "cwd", cwd, "pid", pid, "conversation_id", conversationID, "workspace_id", workspaceID)
+	t.logger.Info("spawned persistent terminal", "engine", terminalEngineExeScroll, "id", id, "cwd", cwd, "pid", pid, "conversation_id", conversationID, "workspace_id", workspaceID)
 	return sess, client, nil
 }
 

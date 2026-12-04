@@ -127,7 +127,7 @@ func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, errTerminalDiskFull) {
 		// A terminal is how users free up space, so run one that needs no
 		// disk. It has no session id: it lasts as long as this websocket.
-		s.logger.Warn("disk full; running terminal without a persistent session", "command", cmd, "cwd", cwd)
+		s.logger.Warn("disk full; running terminal without a persistent session", "cwd", cwd)
 		dc, err = startDirectPTY(cmd, cwd, cols, rows, extraEnv)
 	}
 	if err != nil {
