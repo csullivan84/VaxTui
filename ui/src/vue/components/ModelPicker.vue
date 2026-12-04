@@ -54,6 +54,8 @@
     :focus-on-hover="false"
     @update:model-value="handleSelect"
     @filter="onFilter"
+    @before-show="overlayOpen = true"
+    @before-hide="overlayOpen = false"
     @hide="onHide"
   >
     <template #value>
@@ -404,6 +406,7 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const selectRef = ref<InstanceType<typeof Select> | null>(null);
+const overlayOpen = ref(false);
 const mobileMq = window.matchMedia("(max-width: 767px)");
 const autoFilterFocus = ref(!mobileMq.matches);
 const onMobileChange = (event: MediaQueryListEvent) => {
@@ -622,8 +625,9 @@ watch(
   () => props.disabled,
   (disabled) => {
     // hide(true) puts focus back on the trigger, which a closing overlay
-    // would otherwise drop.
-    if (disabled) selectRef.value?.hide(true);
+    // would otherwise drop. It focuses even when nothing is open, so a
+    // closed picker is left alone: a turn starting must not take focus.
+    if (disabled && overlayOpen.value) selectRef.value?.hide(true);
   },
 );
 

@@ -1311,7 +1311,39 @@ test.describe("Status readout controls", () => {
     ).toBe(true);
     await expect(page.getByTestId("agent-thinking")).toBeVisible({ timeout: 20000 });
     await expect(panel).toHaveCount(0);
+    // Focus was in the panel; it goes back to the trigger, not the page.
+    await expect(page.locator(".model-picker-inline .p-select-label")).toBeFocused();
     expect(sent).toEqual([]);
+    await request.post(`/api/conversation/${conversationId}/cancel`);
+  });
+
+  // A closed picker is left alone: a turn the user did not start (a
+  // background job exiting, a goal check) must not move keyboard focus.
+  test("a turn starting leaves keyboard focus where it was", async ({ page, request }) => {
+    test.setTimeout(60000);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const { conversationId, slug } = await createConversationViaAPIWithDetails(
+      request,
+      "echo keep focus",
+      { cwd: testWorkingDirectory() },
+    );
+    await page.goto(`/c/${slug}`);
+    const input = page.getByTestId("message-input");
+    // Enabled once the conversation has loaded; focus() does nothing before.
+    await expect(input).toBeEnabled({ timeout: 30000 });
+    await input.focus();
+    await expect(input).toBeFocused();
+    expect(
+      (
+        await request.post(`/api/conversation/${conversationId}/chat`, {
+          data: { message: "bash: sleep 8", model: "predictable" },
+        })
+      ).ok(),
+    ).toBe(true);
+    await expect(page.locator(".model-picker-inline")).toHaveClass(/p-disabled/, {
+      timeout: 20000,
+    });
+    await expect(input).toBeFocused();
     await request.post(`/api/conversation/${conversationId}/cancel`);
   });
 
