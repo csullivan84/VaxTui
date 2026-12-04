@@ -18,9 +18,12 @@ test("background model names its automatic choice and says when it changes", asy
       },
     }),
   );
+  let release = () => {};
+  let held = Promise.resolve();
   await page.route("**/settings", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     saved.push(route.request().postData() ?? "");
+    await held;
     return route.fulfill({ json: { status: "ok" } });
   });
 
@@ -45,8 +48,16 @@ test("background model names its automatic choice and says when it changes", asy
   await expect(select.locator("option:checked")).toHaveText("Automatic (Claude Haiku 5.5)");
   await expect(select).toHaveAccessibleDescription(/goal checks/);
 
+  // The popup keeps focus while the choice is saved, so VoiceOver stays on it.
+  held = new Promise<void>((resolve) => (release = resolve));
+  await select.focus();
   await select.selectOption("gpt-5.7-luna");
+  await expect.poll(() => saved.length).toBe(1);
+  await expect(select).toBeEnabled();
+  await expect(select).toBeFocused();
+  release();
   await expect.poll(spoken).toContain("Background model set to GPT 5.7 Luna.");
+  await expect(select).toBeFocused();
   expect(JSON.parse(saved[0])).toEqual({ key: "background_model", value: "gpt-5.7-luna" });
 
   await select.selectOption("");

@@ -2,9 +2,16 @@
      background model (background_model), used for titles, tool installs, Ask
      Shelley and goal checks, whose empty choice names what automatic picks for
      the model last chosen in the composer; and the daily spend limit
-     (daily_spend_limit_usd), with today's estimated spend. -->
+     (daily_spend_limit_usd), with today's estimated spend. Controls stay
+     enabled while saving (a disabled control drops VoiceOver focus); errors
+     are spoken once through announceA11y and kept in the field's
+     description. -->
 <template>
-  <section class="model-settings" aria-labelledby="model-settings-heading">
+  <section
+    class="model-settings"
+    aria-labelledby="model-settings-heading"
+    :aria-busy="loading || saving"
+  >
     <h3 id="model-settings-heading" class="model-settings-heading">Background work</h3>
     <div class="model-settings-field">
       <label for="background-model-select">Background model</label>
@@ -12,9 +19,8 @@
         id="background-model-select"
         data-testid="background-model-select"
         :value="chosen"
-        :disabled="loading || saving"
-        aria-describedby="background-model-help"
-        @change="choose(($event.target as HTMLSelectElement).value)"
+        :aria-describedby="error ? 'background-model-help background-model-error' : 'background-model-help'"
+        @change="onSelect($event.target as HTMLSelectElement)"
       >
         <option value="">{{ automaticBackgroundLabel(automaticName) }}</option>
         <option v-for="m in choices" :key="m.id" :value="m.id">{{ m.label }}</option>
@@ -25,9 +31,9 @@
       cheaper model from the conversation's family, and goal checks stay on the conversation's
       model. A weaker model checking a goal may accept it more easily.
     </p>
-    <p v-if="error" class="model-settings-error" role="alert">{{ error }}</p>
+    <p v-if="error" id="background-model-error" class="model-settings-error">{{ error }}</p>
   </section>
-  <section class="model-settings" aria-labelledby="daily-spend-heading">
+  <section class="model-settings" aria-labelledby="daily-spend-heading" :aria-busy="savingLimit">
     <h3 id="daily-spend-heading" class="model-settings-heading">Daily spend</h3>
     <form class="model-settings-field" @submit.prevent="saveLimit">
       <label for="daily-spend-limit">Daily spend limit in US dollars</label>
@@ -38,10 +44,16 @@
         inputmode="decimal"
         placeholder="No limit"
         autocomplete="off"
-        aria-describedby="daily-spend-summary daily-spend-help"
-        :disabled="savingLimit"
+        :aria-describedby="
+          limitError
+            ? 'daily-spend-summary daily-spend-help daily-spend-error'
+            : 'daily-spend-summary daily-spend-help'
+        "
+        :readonly="savingLimit"
       />
-      <button type="submit" class="model-settings-save" :disabled="savingLimit">Save limit</button>
+      <button type="submit" class="model-settings-save" :aria-disabled="savingLimit">
+        Save limit
+      </button>
     </form>
     <p id="daily-spend-summary" class="model-settings-help" data-testid="daily-spend-summary">
       {{ spend ? spendSummary(spend) : "" }}
@@ -49,9 +61,10 @@
     <p id="daily-spend-help" class="model-settings-help">
       Empty means no limit. At the limit every new model request is refused until the limit is
       raised or the server's day ends. Spend is the provider's reported cost, else an estimate from
-      models.dev prices; the provider's bill may differ.
+      models.dev prices; the provider's bill may differ. Replies with no known price, and recording
+      transcription, are not counted; transcription is refused at the limit too.
     </p>
-    <p v-if="limitError" class="model-settings-error" role="alert">{{ limitError }}</p>
+    <p v-if="limitError" id="daily-spend-error" class="model-settings-error">{{ limitError }}</p>
   </section>
 </template>
 
@@ -96,9 +109,25 @@ async function load() {
     automaticName.value = info.automatic_display_name;
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err);
+    announceA11y(`Background model not loaded: ${error.value}`, "assertive");
   } finally {
     loading.value = false;
   }
+}
+
+// A choice made while another is saving is saved after it; while loading
+// there is nothing to choose from yet, so the popup goes back.
+let pendingChoice: string | null = null;
+function onSelect(el: HTMLSelectElement) {
+  if (loading.value) {
+    el.value = chosen.value;
+    return;
+  }
+  if (saving.value) {
+    pendingChoice = el.value;
+    return;
+  }
+  void choose(el.value);
 }
 
 async function choose(id: string) {
@@ -117,6 +146,9 @@ async function choose(id: string) {
   } finally {
     saving.value = false;
   }
+  const next = pendingChoice;
+  pendingChoice = null;
+  if (next !== null && next !== chosen.value) await choose(next);
 }
 
 const spend = ref<DailySpendStatus | null>(null);
@@ -134,10 +166,12 @@ async function loadSpend() {
     showSpend(await api.getDailySpend());
   } catch (err) {
     limitError.value = err instanceof Error ? err.message : String(err);
+    announceA11y(`Daily spend not loaded: ${limitError.value}`, "assertive");
   }
 }
 
 async function saveLimit() {
+  if (savingLimit.value) return;
   savingLimit.value = true;
   limitError.value = null;
   try {
@@ -191,6 +225,11 @@ onMounted(() => {
   margin: 0.375rem 0 0;
   color: var(--text-secondary);
   font-size: var(--font-size-11);
+}
+
+.model-settings-save[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 .model-settings-error {
