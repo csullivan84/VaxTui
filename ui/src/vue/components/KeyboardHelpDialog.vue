@@ -53,6 +53,15 @@
           </option>
         </select>
       </label>
+      <label class="a11y-preference-row">
+        <input
+          type="checkbox"
+          data-testid="speak-herd-attention"
+          :checked="!herdMuted"
+          @change="setHerdSpeech(($event.target as HTMLInputElement).checked)"
+        />
+        Speak herd changes: a terminal exits or waits for input, or a linked conversation needs you
+      </label>
       <fieldset v-if="tools.length" class="a11y-tool-preferences">
         <legend>Muted tool completion announcements</legend>
         <label class="a11y-preference-row">
@@ -93,6 +102,8 @@ import { computed, ref, watch } from "vue";
 import {
   getA11yStrict,
   getMutedToolAnnouncements,
+  getHerdAnnouncementsMuted,
+  setHerdAnnouncementsMuted,
   getSendKeystroke,
   PROGRESS_MINUTES,
   setA11yStrict,
@@ -113,6 +124,7 @@ const props = defineProps<{
 const emit = defineEmits<{ (e: "close"): void; (e: "export-tools"): void }>();
 const strict = ref(getA11yStrict());
 const muted = ref(new Set(getMutedToolAnnouncements()));
+const herdMuted = ref(getHerdAnnouncementsMuted());
 const sendKeystroke = ref<SendKeystroke>(getSendKeystroke());
 const { progressMinutes, setProgressMinutes } = useProgressMinutes();
 const toolQuery = ref("");
@@ -178,6 +190,7 @@ watch(
     if (!open) return;
     strict.value = getA11yStrict();
     muted.value = new Set(getMutedToolAnnouncements());
+    herdMuted.value = getHerdAnnouncementsMuted();
     sendKeystroke.value = getSendKeystroke();
   },
 );
@@ -201,6 +214,11 @@ function setMuted(name: string, on: boolean) {
   setToolAnnouncementMuted(name, on);
   muted.value = new Set(getMutedToolAnnouncements());
   announceA11y(`${name} completion announcements ${on ? "muted" : "enabled"}.`);
+}
+function setHerdSpeech(on: boolean) {
+  herdMuted.value = !on;
+  setHerdAnnouncementsMuted(!on);
+  announceA11y(`Herd changes ${on ? "spoken" : "muted"}.`);
 }
 function downloadTrace() {
   downloadA11yTrace();

@@ -18316,6 +18316,18 @@ kbd {
 .herds-nav-link:hover {
   text-decoration: underline;
 }
+.herds-nav-badge {
+  display: inline-block;
+  min-width: 1.25em;
+  margin-left: 0.25rem;
+  padding: 0 0.3em;
+  border-radius: 999px;
+  background: var(--p-primary-color, #2563eb);
+  color: var(--p-primary-contrast-color, #fff);
+  font-size: var(--font-size-12);
+  line-height: 1.25em;
+  text-align: center;
+}
 .herds-back-btn {
   font-size: 1.1rem;
 }

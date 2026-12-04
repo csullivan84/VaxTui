@@ -3,6 +3,7 @@ const A11Y_STRICT_KEY = "shelley-a11y-strict";
 const MUTED_TOOL_ANNOUNCEMENTS_KEY = "shelley-muted-tool-announcements";
 const SEND_KEYSTROKE_KEY = "shelley-send-keystroke";
 const PROGRESS_MINUTES_KEY = "shelley-a11y-progress-minutes";
+const HERD_ANNOUNCEMENTS_MUTED_KEY = "shelley-herd-announcements-muted";
 
 export type SendKeystroke = "enter" | "modifier-enter";
 
@@ -82,4 +83,14 @@ export function setProgressMinutes(value: ProgressMinutes): void {
 
 export function progressMinutesLabel(value: ProgressMinutes): string {
   return value ? `Spoken progress after ${value} minutes without speech` : "Spoken progress off";
+}
+
+/** Herd exits, prompts and linked conversations needing you are spoken unless muted. */
+export function getHerdAnnouncementsMuted(): boolean {
+  return localStorage.getItem(HERD_ANNOUNCEMENTS_MUTED_KEY) === "1";
+}
+
+export function setHerdAnnouncementsMuted(muted: boolean): void {
+  if (muted) localStorage.setItem(HERD_ANNOUNCEMENTS_MUTED_KEY, "1");
+  else localStorage.removeItem(HERD_ANNOUNCEMENTS_MUTED_KEY);
 }

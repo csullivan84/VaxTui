@@ -78,6 +78,8 @@ func TS() *go2ts.Go2TS {
 	generator.AddWithName(resource.Status{}, "ResourceStatus")
 	generator.AddWithName(hookHealthStatusForTS{}, "HookHealthStatus")
 	generator.AddWithName(models.SpendStatus{}, "DailySpendStatus")
+	generator.AddWithName(herdAttentionItemForTS{}, "HerdAttentionItem")
+	generator.AddWithName(herdAttentionForTS{}, "HerdAttention")
 
 	generator.AddMultiple(
 		apiMessageForTS{},
@@ -174,6 +176,7 @@ type streamResponseForTS struct {
 	ResourceStatus     *resource.Status                      `json:"resource_status,omitempty"`
 	HookHealth         *hookHealthStatusForTS                `json:"hook_health,omitempty"`
 	DailySpend         *models.SpendStatus                   `json:"daily_spend,omitempty"`
+	HerdAttention      *herdAttentionForTS                   `json:"herd_attention,omitempty"`
 	MaxSequenceID      int64                                 `json:"max_sequence_id,omitempty"`
 }
 
@@ -192,4 +195,20 @@ type hookHealthStatusForTS struct {
 	Failures       uint64    `json:"failures"`
 	LastFailureAt  time.Time `json:"last_failure_at,omitempty"`
 	ConversationID string    `json:"conversation_id,omitempty"`
+}
+
+// Mirrors server.HerdAttentionItem.
+type herdAttentionItemForTS struct {
+	HerdID   string `json:"herd_id"`
+	HerdName string `json:"herd_name"`
+	MemberID string `json:"member_id"`
+	Label    string `json:"label"`
+	Kind     string `json:"kind"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+}
+
+// Mirrors server.HerdAttention.
+type herdAttentionForTS struct {
+	Items      []herdAttentionItemForTS `json:"items"`
+	Transition *herdAttentionItemForTS  `json:"transition,omitempty"`
 }

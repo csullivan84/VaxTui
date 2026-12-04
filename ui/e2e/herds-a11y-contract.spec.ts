@@ -113,3 +113,52 @@ test("Herd open and graceful close-all have named keyboard paths without implici
     await request.post(`/api/herds/${id}/close`, { data: { mode: "graceful" } });
   }
 });
+
+test("a Herd terminal that exits is spoken on another page and counted on the Herds link", async ({
+  page,
+  request,
+}) => {
+  await page.addInitScript(() => {
+    const heard: string[] = [];
+    window.addEventListener("shelley:a11y-announce", (event) => {
+      heard.push((event as CustomEvent<{ text: string }>).detail.text);
+    });
+    (window as Window & { herdAnnouncements?: string[] }).herdAnnouncements = heard;
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("message-input")).toBeVisible({ timeout: 30_000 });
+
+  const name = `exit-herd-${Date.now()}`;
+  const herd = await request.post("/api/herds", {
+    data: { name, default_cwd: testWorkingDirectory(), default_command: "sh" },
+  });
+  expect(herd.ok()).toBeTruthy();
+  const { id: herdId } = (await herd.json()) as HerdResponse;
+  // The command runs long enough for the watcher's first look, then fails.
+  const member = await request.post(`/api/herds/${herdId}/members`, {
+    data: {
+      label: "Failing job",
+      recipe: { command: "sleep 4; exit 3", cwd: testWorkingDirectory(), env: {} },
+    },
+  });
+  expect(member.ok()).toBeTruthy();
+  const { id: memberId } = (await member.json()) as HerdMemberResponse;
+  expect((await request.post(`/api/herds/${herdId}/members/${memberId}/open`)).ok()).toBeTruthy();
+
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () => (window as Window & { herdAnnouncements?: string[] }).herdAnnouncements ?? [],
+        ),
+      { timeout: 20_000 },
+    )
+    .toContain(`Herd ${name}: Failing job exited, code 3`);
+  await expect(page.locator("a.herds-nav-link")).toHaveAttribute(
+    "aria-label",
+    /^Herds, \d+ needs? attention$/,
+  );
+
+  await page.goto(`/herds/${herdId}`);
+  await expect(page.locator(".herds-member-state").first()).toHaveText("exited, code 3");
+});

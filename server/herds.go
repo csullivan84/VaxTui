@@ -38,6 +38,8 @@ type herdSummaryAPI struct {
 	Missing   int `json:"missing"`
 	Working   int `json:"working"`
 	NeedsUser int `json:"needs_user"`
+	// Attention counts members with a herd watcher mark.
+	Attention int `json:"attention"`
 	Total     int `json:"total"`
 }
 
@@ -53,12 +55,16 @@ type herdMemberAPI struct {
 	DesiredState     string    `json:"desired_state"`
 	ProcessState     string    `json:"process_state"`   // running | closed | missing
 	AttentionState   string    `json:"attention_state"` // needs_user | working | quiet | unknown
-	Command          string    `json:"command"`
-	Cwd              string    `json:"cwd"`
-	AgeSeconds       *int64    `json:"age_seconds,omitempty"`
-	RecentOutput     string    `json:"recent_output,omitempty"`
-	CreatedAt        string    `json:"created_at"`
-	UpdatedAt        string    `json:"updated_at"`
+	// AttentionMark is the herd watcher's unacknowledged mark: exited,
+	// waiting (for input) or needs_user; ExitCode goes with exited.
+	AttentionMark string `json:"attention_mark,omitempty"`
+	ExitCode      *int   `json:"exit_code,omitempty"`
+	Command       string `json:"command"`
+	Cwd           string `json:"cwd"`
+	AgeSeconds    *int64 `json:"age_seconds,omitempty"`
+	RecentOutput  string `json:"recent_output,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	UpdatedAt     string `json:"updated_at"`
 }
 
 type recipeAPI struct {
@@ -321,6 +327,9 @@ func summarizeMembers(members []herdMemberAPI) herdSummaryAPI {
 		default:
 			sum.Closed++
 		}
+		if m.AttentionMark != "" {
+			sum.Attention++
+		}
 		switch m.AttentionState {
 		case "working":
 			sum.Working++
@@ -402,24 +411,31 @@ func (s *Server) memberToAPIWithOutput(ctx context.Context, m generated.HerdMemb
 	}
 
 	if m.ConversationID != nil && *m.ConversationID != "" {
-		conv, err := s.db.GetConversationByID(ctx, *m.ConversationID)
-		if err == nil && conv != nil {
-			api.ConversationSlug = conv.Slug
-			if conv.AgentWorking {
-				api.AttentionState = "working"
-			} else {
-				api.AttentionState = "quiet"
-				latest, latestErr := s.db.GetLatestActionableMessage(ctx, *m.ConversationID)
-				if latestErr == nil && latest != nil && isAgentEndOfTurn(latest) {
-					api.AttentionState = "needs_user"
-				}
-			}
-		} else {
-			api.AttentionState = "unknown"
-		}
+		api.ConversationSlug, api.AttentionState = s.conversationAttention(ctx, *m.ConversationID)
+	}
+	if mark := s.herdWatch.mark(m.ID); mark != nil {
+		api.AttentionMark = mark.Kind
+		api.ExitCode = mark.ExitCode
 	}
 
 	return api
+}
+
+// conversationAttention reports a linked conversation's slug and whether it
+// is working, waiting on the user (needs_user), quiet, or unknown.
+func (s *Server) conversationAttention(ctx context.Context, conversationID string) (*string, string) {
+	conv, err := s.db.GetConversationByID(ctx, conversationID)
+	if err != nil || conv == nil {
+		return nil, "unknown"
+	}
+	if conv.AgentWorking {
+		return conv.Slug, "working"
+	}
+	latest, err := s.db.GetLatestActionableMessage(ctx, conversationID)
+	if err == nil && latest != nil && isAgentEndOfTurn(latest) {
+		return conv.Slug, "needs_user"
+	}
+	return conv.Slug, "quiet"
 }
 
 func recentTerminalOutput(logFile string) string {
@@ -932,6 +948,7 @@ func (s *Server) addLiveTerminalMember(w http.ResponseWriter, r *http.Request, h
 		writeAPIError(w, http.StatusInternalServerError, "add_failed", err.Error(), map[string]any{"herd_id": h.ID})
 		return
 	}
+	s.herdWatch.ensureRunning()
 	writeJSON(w, http.StatusCreated, s.memberToAPI(ctx, member))
 }
 
@@ -1187,6 +1204,7 @@ func (s *Server) openMember(ctx context.Context, h generated.Herd, m generated.H
 		}
 		item.Outcome = "unchanged"
 		item.TerminalID = m.TerminalID
+		s.herdWatch.acknowledge(m.ID)
 		return item
 	}
 	recipe := recipeFromJSON(m.Recipe)
@@ -1245,6 +1263,8 @@ func (s *Server) openMember(ctx context.Context, h generated.Herd, m generated.H
 	}
 	item.Outcome = "opened"
 	item.TerminalID = &tid
+	s.herdWatch.acknowledge(m.ID)
+	s.herdWatch.ensureRunning()
 	return item
 }
 

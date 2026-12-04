@@ -151,7 +151,7 @@ func TestHookHealthStartupCleanupPersistenceFailure(t *testing.T) {
 func TestHookHealthStreamSnapshotAndLiveDelivery(t *testing.T) {
 	t.Parallel()
 	s, _, _ := newTestServer(t)
-	next, _, _, snapshot := s.subscribeStream(t.Context())
+	next, _, _, snapshot, _ := s.subscribeStream(t.Context())
 	if snapshot != (HookHealthStatus{}) {
 		t.Fatalf("initial snapshot: %+v", snapshot)
 	}
@@ -168,7 +168,7 @@ func TestHookHealthFailedPersistenceStillPublishes(t *testing.T) {
 	if err := database.Close(); err != nil {
 		t.Fatal(err)
 	}
-	next, _, _, _ := s.subscribeStream(t.Context())
+	next, _, _, _, _ := s.subscribeStream(t.Context())
 	s.hookHealth.complete(context.Background(), "chat", errors.New("private"))
 	event, ok := next()
 	if !ok || event.HookHealth == nil || !event.HookHealth.Active {
@@ -191,7 +191,7 @@ func TestSendTurnEndUpdatesHookHealthFromLocalHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, _, _, _ := s.subscribeStream(t.Context())
+	next, _, _, _, _ := s.subscribeStream(t.Context())
 	s.sendTurnEnd(t.Context(), conv, "predictable", false)
 	event, ok := next()
 	if !ok || event.HookHealth == nil || !event.HookHealth.Active || event.HookHealth.ConversationID != conv.ConversationID {

@@ -25,7 +25,7 @@ import type {
   StreamResponse,
   Message,
 } from "../types";
-import type { DailySpendStatus } from "../generated-types";
+import type { DailySpendStatus, HerdAttention } from "../generated-types";
 import { api } from "./api";
 import { UNREACHABLE_ERROR_MS } from "./unreachable";
 import { messageStore } from "./messageStore";
@@ -98,6 +98,8 @@ export interface GlobalStreamOptions {
   onHookHealth?: (status: HookHealthStatus) => void;
   /** Today's estimated spend against the daily limit (see dailySpend.ts). */
   onDailySpend?: (status: DailySpendStatus) => void;
+  /** Herd members needing attention; speaks only a frame with a transition. */
+  onHerdAttention?: (status: HerdAttention) => void;
   /** The server runs a different UI build: offer to reload (see staleBuild). */
   onStaleBuild?: () => void;
 }
@@ -144,6 +146,7 @@ export function connectGlobalStream({
   onHookHealthSnapshot,
   onHookHealth,
   onDailySpend,
+  onHerdAttention,
 }: GlobalStreamOptions): GlobalStreamHandle {
   let closed = false;
   let eventSource: EventSource | null = null;
@@ -273,6 +276,7 @@ export function connectGlobalStream({
     if (data.daily_spend) {
       onDailySpend?.(data.daily_spend);
     }
+    if (data.herd_attention) onHerdAttention?.(data.herd_attention);
     const resource = data.resource_status;
     if (resourceSnapshot && resource) {
       resourceSnapshot.push(resource);

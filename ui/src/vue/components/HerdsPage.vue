@@ -217,9 +217,7 @@
             >
               <span class="herds-member-top">
                 <span class="herds-member-label">{{ m.label }}</span>
-                <span class="herds-member-state"
-                  >{{ m.process_state }} · {{ m.attention_state }}</span
-                >
+                <span class="herds-member-state">{{ herdMemberStateText(m) }}</span>
               </span>
               <span class="herds-member-meta">
                 <span>{{ m.command || m.recipe.command || "—" }}</span>
@@ -263,7 +261,7 @@
           <template v-else>
             <div class="herds-focus-header">
               <strong>{{ selectedMember.label }}</strong>
-              <span>{{ selectedMember.process_state }} · {{ selectedMember.attention_state }}</span>
+              <span>{{ herdMemberStateText(selectedMember) }}</span>
               <button
                 v-if="selectedMember.process_state === 'running' && selectedMember.terminal_id"
                 type="button"
@@ -377,7 +375,7 @@
       </p>
       <ul v-if="closeConfirm?.warnings?.length" class="herds-warn-list">
         <li v-for="w in closeConfirm.warnings" :key="w.member_id">
-          {{ w.label }} — {{ w.attention_state }}
+          {{ w.label }} — {{ conversationStateWords(w.attention_state) }}
           <span v-if="w.conversation_slug">({{ w.conversation_slug }})</span>
         </li>
       </ul>
@@ -410,7 +408,8 @@
     >
       <p>Close terminal for {{ pendingCloseMember?.label }}?</p>
       <p v-if="pendingCloseMember?.conversation_id">
-        Its linked conversation is {{ pendingCloseMember.attention_state }} and will continue after
+        Its linked conversation is
+        {{ conversationStateWords(pendingCloseMember.attention_state) }} and will continue after
         the PTY closes.
       </p>
       <template #footer>
@@ -484,6 +483,8 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import Button from "primevue/button";
 import Modal from "./Modal.vue";
 import TerminalInstance from "./TerminalInstance.vue";
+import { useHerdAttention } from "../composables/herdAttention";
+import { conversationStateWords, herdMemberStateText } from "../../utils/herdAttention";
 
 export interface HerdSummary {
   open: number;
@@ -491,6 +492,8 @@ export interface HerdSummary {
   missing: number;
   working: number;
   needs_user: number;
+  /** Members with an unacknowledged exit, prompt or needs-you mark. */
+  attention: number;
   total: number;
 }
 
@@ -518,6 +521,9 @@ export interface HerdMember {
   desired_state: string;
   process_state: string;
   attention_state: string;
+  /** exited | waiting | needs_user, until the member is opened or focused. */
+  attention_mark?: string;
+  exit_code?: number | null;
   command: string;
   cwd: string;
   recent_output?: string;
@@ -611,7 +617,7 @@ const filteredMembers = computed(() => {
   const list = detail.value?.members ?? [];
   switch (filter.value) {
     case "needs_you":
-      return list.filter((m) => m.attention_state === "needs_user");
+      return list.filter((m) => m.attention_state === "needs_user" || !!m.attention_mark);
     case "working":
       return list.filter((m) => m.attention_state === "working");
     case "quiet":
@@ -627,6 +633,7 @@ function summaryText(s: HerdSummary): string {
   if (!s) return "";
   const parts: string[] = [];
   if (s.open) parts.push(`${s.open} open`);
+  if (s.attention) parts.push(`${s.attention} need attention`);
   if (s.needs_user) parts.push(`${s.needs_user} need you`);
   if (s.working) parts.push(`${s.working} working`);
   if (s.missing) parts.push(`${s.missing} missing`);
@@ -660,8 +667,10 @@ async function apiJSON<T>(url: string, init?: RequestInit): Promise<T> {
   return r.json();
 }
 
-async function loadList() {
-  loading.value = true;
+// quiet: a refresh for a herd mark keeps the page as it is and says nothing;
+// the app has already spoken the change.
+async function loadList(quiet = false) {
+  if (!quiet) loading.value = true;
   error.value = null;
   try {
     const [list, loose] = await Promise.all([
@@ -677,20 +686,22 @@ async function loadList() {
   }
 }
 
-async function loadDetail(id: string) {
-  loading.value = true;
+async function loadDetail(id: string, quiet = false) {
+  if (!quiet) loading.value = true;
   error.value = null;
   try {
     detail.value = await apiJSON<Herd>(`/api/herds/${encodeURIComponent(id)}`);
     const members = detail.value.members ?? [];
+    if (quiet && members.some((m) => m.id === selectedMemberId.value)) return;
     // Prefer needs_user, then working, then first
     const pick =
+      members.find((m) => !!m.attention_mark) ||
       members.find((m) => m.attention_state === "needs_user") ||
       members.find((m) => m.attention_state === "working") ||
       members[0];
     if (pick) {
       selectedMemberId.value = pick.id;
-      liveAnnouncement.value = `${pick.label}, ${pick.process_state}, ${pick.attention_state}`;
+      if (!quiet) liveAnnouncement.value = `${pick.label}, ${herdMemberStateText(pick)}`;
     } else {
       selectedMemberId.value = null;
       focusedTermId.value = null;
@@ -713,6 +724,11 @@ async function refresh() {
 
 onMounted(refresh);
 watch(() => props.herdId, refresh);
+const { revision: herdAttentionRevision } = useHerdAttention();
+watch(herdAttentionRevision, () => {
+  if (props.herdId) void loadDetail(props.herdId, true);
+  else void loadList(true);
+});
 
 function openHerd(id: string) {
   emit("navigate-herd", id);
@@ -905,13 +921,18 @@ async function saveConversationLink() {
 function selectMember(m: HerdMember) {
   selectedMemberId.value = m.id;
   focusedTermId.value = null; // selection must not steal focus into PTY
-  liveAnnouncement.value = `${m.label}, ${m.process_state}, ${m.attention_state}`;
+  liveAnnouncement.value = `${m.label}, ${herdMemberStateText(m)}`;
 }
 
 function focusMember(m: HerdMember) {
   if (!m.terminal_id || m.process_state !== "running") return;
   focusedTermId.value = m.terminal_id;
   liveAnnouncement.value = `Focused terminal for ${m.label}`;
+  if (m.attention_mark) {
+    void apiJSON(`/api/herds/${m.herd_id}/members/${m.id}/acknowledge`, { method: "POST" }).catch(
+      (e) => (error.value = e instanceof Error ? e.message : String(e)),
+    );
+  }
 }
 
 // The herd view only reattaches existing sessions, so termId is never null.

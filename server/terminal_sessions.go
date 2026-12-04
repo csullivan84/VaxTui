@@ -742,6 +742,12 @@ func (t *TerminalSessions) Forget(id string) {
 	time.AfterFunc(time.Minute, func() { _ = os.Remove(exitFile) })
 }
 
+// ExitStatus reads the status a finished command's wrapper recorded. It is
+// gone when the session was killed, and a minute after Forget.
+func (t *TerminalSessions) ExitStatus(id string) (int, error) {
+	return exescroll.ReadExitStatus(t.exitFile(id))
+}
+
 func newTerminalID() (string, error) {
 	var b [9]byte
 	if _, err := rand.Read(b[:]); err != nil {

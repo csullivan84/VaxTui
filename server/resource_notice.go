@@ -329,7 +329,7 @@ func (s *Server) refreshResources(ctx context.Context) {
 // snapshots under the publishing locks. Any transition the sample caused was
 // broadcast before this subscriber existed, so it arrives only via the
 // snapshot; events queued afterwards are never older than it.
-func (s *Server) subscribeStream(ctx context.Context) (func() (StreamResponse, bool), *subpub.SubscriptionStatus, []resource.Status, HookHealthStatus) {
+func (s *Server) subscribeStream(ctx context.Context) (func() (StreamResponse, bool), *subpub.SubscriptionStatus, []resource.Status, HookHealthStatus, HerdAttention) {
 	s.refreshResources(ctx)
 	var snapshots []resource.Status
 	for _, m := range s.resourceMonitors() {
@@ -339,8 +339,10 @@ func (s *Server) subscribeStream(ctx context.Context) (func() (StreamResponse, b
 	}
 	s.hookHealth.mu.Lock()
 	defer s.hookHealth.mu.Unlock()
+	s.herdWatch.mu.Lock()
+	defer s.herdWatch.mu.Unlock()
 	next, status := s.streamPub.SubscribeWithStatus(ctx, -1)
-	return next, status, snapshots, s.hookHealth.status
+	return next, status, snapshots, s.hookHealth.status, HerdAttention{Items: s.herdWatch.itemsLocked()}
 }
 
 func (s *Server) handleDismissResource(w http.ResponseWriter, r *http.Request) {

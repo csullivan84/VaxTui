@@ -2521,9 +2521,11 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 	// Held until after the early heartbeat below so the bare heartbeat stays the
 	// first frame on a caught-up stream; the snapshot itself is still always sent.
 	var hookHealthSnapshot *HookHealthStatus
+	var herdSnapshot *HerdAttention
 	var spendSnapshot *models.SpendStatus
 	if includeConversationListPatches && s.streamPub != nil {
-		next, status, resources, hookHealth := s.subscribeStream(ctx)
+		next, status, resources, hookHealth, herds := s.subscribeStream(ctx)
+		herdSnapshot = &herds
 		watchSubscription(status, "global")
 		go func() {
 			for {
@@ -2569,6 +2571,9 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 		}
 	}
 	if spendSnapshot != nil && !writeStreamData(StreamResponse{DailySpend: spendSnapshot}) {
+		return
+	}
+	if herdSnapshot != nil && !writeStreamData(StreamResponse{HerdAttention: herdSnapshot}) {
 		return
 	}
 

@@ -136,6 +136,9 @@ type StreamResponse struct {
 	// ResourceStatus is global, including an immediate snapshot of each kind on reconnect.
 	ResourceStatus *resource.Status  `json:"resource_status,omitempty"`
 	HookHealth     *HookHealthStatus `json:"hook_health,omitempty"`
+	// HerdAttention is the set of herd members needing attention, with the
+	// new one on a live change; a snapshot on each connect has none.
+	HerdAttention *HerdAttention `json:"herd_attention,omitempty"`
 	// DailySpend is today's estimated model spend against the daily limit,
 	// sent while a limit is set and when the limit changes.
 	DailySpend *models.SpendStatus `json:"daily_spend,omitempty"`
@@ -453,6 +456,7 @@ type Server struct {
 	diskSpace  atomic.Pointer[resourceMonitor]
 	memory     atomic.Pointer[resourceMonitor]
 	hookHealth *hookHealth
+	herdWatch  *herdWatcher
 	shutdownCh chan struct{} // Signals background routines to stop
 
 	// resourceRecheckEvery is copied into each resource monitor at init;
@@ -567,6 +571,7 @@ func NewServer(database *db.DB, llmManager LLMProvider, toolSetConfig claudetool
 		commitTourRecoverySlots: make(chan struct{}, 2),
 	}
 	s.hookHealth = &hookHealth{server: s}
+	s.herdWatch = newHerdWatcher(s)
 
 	s.mcp = mcp.NewManager(database, s.mcpLoginURL)
 	s.conversationListStream = newConversationListStream(s)
@@ -734,6 +739,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	api.HandleFunc("POST /api/herds/{herd_id}/members/{member_id}/detach", s.handleMemberDetach)
 	api.HandleFunc("POST /api/herds/{herd_id}/members/{member_id}/open", s.handleMemberOpen)
 	api.HandleFunc("POST /api/herds/{herd_id}/members/{member_id}/close", s.handleMemberClose)
+	api.HandleFunc("POST /api/herds/{herd_id}/members/{member_id}/acknowledge", s.handleMemberAcknowledge)
 	api.HandleFunc("POST /api/herds/{herd_id}/open", s.handleHerdOpenAll)
 	api.HandleFunc("POST /api/herds/{herd_id}/close", s.handleHerdCloseAll)
 	api.HandleFunc("GET /api/herds/{herd_id}/close-preview", s.handleHerdClosePreview)
@@ -2301,6 +2307,9 @@ func (s *Server) StartWithListeners(tcpListener net.Listener, socketPath string)
 	if err := s.initHookHealth(context.Background()); err != nil {
 		return err
 	}
+	// Watches herd terminals left open by the previous process; stops at once
+	// when there are none.
+	s.herdWatch.ensureRunning()
 
 	// agent_working is runtime-only state. Decide what to do with the values the
 	// previous process left behind BEFORE serving: an ordinary restart or crash

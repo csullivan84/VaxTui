@@ -90,6 +90,20 @@ export interface DailySpendStatus {
   unpriced: number;
 }
 
+export interface HerdAttentionItem {
+  herd_id: string;
+  herd_name: string;
+  member_id: string;
+  label: string;
+  kind: string;
+  exit_code?: number | null;
+}
+
+export interface HerdAttention {
+  items: HerdAttentionItem[] | null;
+  transition?: HerdAttentionItem | null;
+}
+
 export interface ApiMessageForTS {
   message_id: string;
   conversation_id: string;
@@ -151,6 +165,7 @@ export interface StreamResponseForTS {
   resource_status?: ResourceStatus | null;
   hook_health?: HookHealthStatus | null;
   daily_spend?: DailySpendStatus | null;
+  herd_attention?: HerdAttention | null;
   max_sequence_id?: number;
 }
 

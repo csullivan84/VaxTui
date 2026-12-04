@@ -449,6 +449,7 @@ import { provideOpenFileEditor } from "./composables/fileEditor";
 import { useFeatureFlag } from "./composables/featureFlags";
 import { useMobileDrawerSwipe } from "./composables/mobileDrawerSwipe";
 import PerfHud from "./components/PerfHud.vue";
+import { applyHerdAttention } from "./composables/herdAttention";
 
 const perfHudEnabled = useFeatureFlag("performance-hud");
 
@@ -1730,6 +1731,7 @@ onMounted(() => {
     onHookHealthSnapshot: (status) => (hookHealth.value = status),
     onHookHealth: applyHookHealth,
     onDailySpend: (status) => (dailySpend.value = status),
+    onHerdAttention: applyHerdAttention,
     onStaleBuild: () => (uiUpdated.value = true),
     onReconnect: () => {
       readMarks.reconnected();

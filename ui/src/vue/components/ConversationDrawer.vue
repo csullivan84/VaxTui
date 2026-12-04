@@ -49,10 +49,13 @@
         v-if="!showArchived && !isCollapsed"
         class="herds-nav-link"
         href="/herds"
-        aria-label="Herds"
+        :aria-label="herdsLinkLabel(herdAttentionCount)"
         @click.prevent="emit('open-herds')"
       >
         Herds
+        <span v-if="herdAttentionCount" class="herds-nav-badge" aria-hidden="true">{{
+          herdAttentionCount
+        }}</span>
       </a>
       <div class="drawer-header-actions">
         <!-- Search toggle button -->
@@ -837,6 +840,8 @@ import {
 } from "../../utils/focusMessageInput";
 import { errorMessage } from "../../utils/errorMessage";
 import { focusInPlace } from "../../utils/focusInPlace";
+import { herdsLinkLabel } from "../../utils/herdAttention";
+import { useHerdAttention } from "../composables/herdAttention";
 import { useFeatureFlag } from "../composables/featureFlags";
 import {
   mergeChapterResults,
@@ -844,6 +849,7 @@ import {
   type ChapterIndex,
 } from "../../utils/chapterSearch";
 
+const { count: herdAttentionCount } = useHerdAttention();
 const props = defineProps<{
   isOpen: boolean;
   isCollapsed: boolean;
