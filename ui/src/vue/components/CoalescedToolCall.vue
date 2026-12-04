@@ -281,8 +281,11 @@ const toolComponentProps = computed<Record<string, unknown>>(() => {
   return base;
 });
 
+// An interrupted call may carry no result list at all.
 const resultText = computed(() =>
-  (props.toolResult ?? []).map((result) => (result.Type === 2 ? result.Text || "" : "")).join("\n"),
+  Array.isArray(props.toolResult)
+    ? props.toolResult.map((result) => (result.Type === 2 ? result.Text || "" : "")).join("\n")
+    : "",
 );
 const resultSummary = computed(() =>
   summarizeToolResult({ text: resultText.value, hasError: props.toolError }),
