@@ -365,24 +365,6 @@
       </div>
     </div>
 
-    <!-- Terminal Panel -->
-    <TerminalPanel
-      v-if="showTerminalPanel"
-      :terminals="ephemeralTerminals"
-      :conversation-id="conversationId"
-      :workspace-id="workspaceId"
-      :model="selectedModel"
-      :auto-focus-id="terminalAutoFocusId"
-      :can-insert-into-input="true"
-      @attached="(id, termId, closeOnExit) => onTerminalAttached?.(id, termId, closeOnExit)"
-      @scope-change="(id, cid) => onTerminalScopeChange?.(id, cid)"
-      @scope-error="(message) => (error = message)"
-      @close="onTerminalCloseHandler"
-      @insert-into-input="handleInsertFromTerminal"
-      @auto-focus-consumed="terminalAutoFocusId = null"
-      @active-terminal-exited="focusMessageInputIfUnfocused"
-    />
-
     <ResourceNotice
       v-for="status in visibleResourceNotices"
       :key="status.kind"
@@ -485,10 +467,7 @@
         :profiles="agentWorking || currentConversation?.parent_conversation_id ? [] : profiles"
         :is-child-conversation="!!currentConversation?.parent_conversation_id"
         :next-prompt-suggestion="nextPromptSuggestion"
-        @clear-injected-text="
-          diffCommentText = '';
-          terminalInjectedText = null;
-        "
+        @clear-injected-text="diffCommentText = ''"
         @draft-change="handleDraftChange"
         @text-change="handleTextChange"
         @draft-send-started="handleDraftSendStarted"
@@ -901,7 +880,6 @@ import ImageCommentModal from "./ImageCommentModal.vue";
 import MarkdownDocModal from "./MarkdownDocModal.vue";
 import GitGraphViewer from "./GitGraphViewer.vue";
 import AgentsMdEditorModal from "./AgentsMdEditorModal.vue";
-import TerminalPanel from "./TerminalPanel.vue";
 import VersionChecker from "./VersionChecker.vue";
 import ChatOverflowMenu from "./ChatOverflowMenu.vue";
 import {
@@ -990,20 +968,15 @@ const props = withDefaults(
     onOpenMcpServersModal?: () => void;
     onOpenFileFinder?: () => void;
     onOpenCommandPalette?: () => void;
-    ephemeralTerminals: EphemeralTerminal[];
     setEphemeralTerminals: (
       next: EphemeralTerminal[] | ((prev: EphemeralTerminal[]) => EphemeralTerminal[]),
     ) => void;
-    onTerminalAttached?: (id: string, termId: string | null, closeOnExit: boolean) => void;
-    onTerminalScopeChange?: (id: string, conversationId: string | null) => void;
-    onTerminalClose?: (id: string) => void;
     onTerminalAutoFocus?: (id: string) => void;
     // The Workbench terminal panel's selected tab, which Ctrl+` returns to.
     getSelectedTerminalId?: () => string | null;
     // Show the chat pane, where this component's overlays live. A shortcut
     // can come from the Workbench (Mac Command chords leave the terminal).
     onRevealChat?: () => void;
-    showTerminalPanel?: boolean;
     navigateUserMessageTrigger?: number;
     /** Incremented when app navigation explicitly selects a conversation. */
     scrollToBottomTrigger?: number;
@@ -1024,7 +997,6 @@ const props = withDefaults(
   {
     streamStatus: "connected",
     reconnectNonce: 0,
-    showTerminalPanel: true,
   },
 );
 
@@ -1774,8 +1746,6 @@ const scrollToBottomTooltip = computed(() =>
   isMobile.value ? "Scroll to bottom" : `Scroll to bottom (${scrollToBottomShortcut})`,
 );
 const lastKnownMessageCount = ref<number | null>(null);
-const terminalInjectedText = ref<string | null>(null);
-const terminalAutoFocusId = ref<string | null>(null);
 
 // Only the current turn (after the latest user message). Never fall back to
 // an earlier agent reply — that made VO announce the previous turn's text
@@ -4757,7 +4727,6 @@ async function sendMessage(
         conversationId: props.conversationId ?? null,
       };
       props.setEphemeralTerminals((prev) => [...prev, terminal]);
-      terminalAutoFocusId.value = terminal.id;
       props.onTerminalAutoFocus?.(terminal.id);
     }
     return;
@@ -5007,9 +4976,6 @@ function handleMessageComment(messageId: string, snippet: string) {
   diffCommentText.value = buildMessageQuote(messageId, snippet);
 }
 
-function handleInsertFromTerminal(text: string) {
-  terminalInjectedText.value = text;
-}
 
 // Overflow-menu action handlers. Closing the menu is owned by ChatOverflowMenu
 // (the PrimeVue Popover hides itself on click); these just perform the action.
@@ -5047,28 +5013,15 @@ function openInAppTerminal() {
   // Terminals open in the Workbench, not under the transcript, so the hidden
   // transcript keeps the reader's place.
   props.setEphemeralTerminals((prev) => [...prev, terminal]);
-  terminalAutoFocusId.value = terminal.id;
   props.onTerminalAutoFocus?.(terminal.id);
 }
 // Focus the selected visible terminal if there is one, otherwise open a new
 // one. Used by the Ctrl+` shortcut: a repeat press should bring you back to
-// the shell you were using, not another conversation's hidden one. Setting
-// terminalAutoFocusId lets TerminalPanel un-minimize, activate that tab, and
-// focus its view.
+// the shell you were using, not another conversation's hidden one.
 function focusOrOpenTerminal() {
   const id = props.getSelectedTerminalId?.() ?? null;
-  if (id) {
-    // Reset to null first so re-focusing the terminal that's already in
-    // autoFocusId still fires TerminalPanel's watcher (it watches the value,
-    // not a trigger). nextTick re-assigns the id to run the focus effect.
-    terminalAutoFocusId.value = null;
-    nextTick(() => {
-      terminalAutoFocusId.value = id;
-      props.onTerminalAutoFocus?.(id);
-    });
-    return;
-  }
-  openInAppTerminal();
+  if (id) props.onTerminalAutoFocus?.(id);
+  else openInAppTerminal();
 }
 function openExport() {
   window.open(`/export/${props.conversationId}`, "_blank", "noopener");
@@ -5411,9 +5364,7 @@ function handleDraftCleared() {
   }
 }
 
-const messageInputInjectedText = computed(
-  () => terminalInjectedText.value || diffCommentText.value || undefined,
-);
+const messageInputInjectedText = computed(() => diffCommentText.value || undefined);
 const messageInputInitialRows = computed(() =>
   props.conversationId && !props.currentConversation?.is_draft ? 1 : 3,
 );
@@ -5463,14 +5414,6 @@ watch(
     if (v?.text) diffCommentText.value = v.text;
   },
 );
-
-function onTerminalCloseHandler(id: string) {
-  if (props.onTerminalClose) {
-    props.onTerminalClose(id);
-  } else {
-    props.setEphemeralTerminals((prev) => prev.filter((tm) => tm.id !== id));
-  }
-}
 
 function onDiffViewerClose() {
   showDiffViewer.value = false;
