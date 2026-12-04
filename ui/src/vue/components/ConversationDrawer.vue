@@ -1647,17 +1647,40 @@ async function handleConfirmDelete(e: MouseEvent, conversationId: string) {
   e.stopPropagation();
   pendingDeleteId.value = null;
   const nextConversation = neighborAfterRemoval(flatVisualOrder, conversationId);
+  const draft =
+    conversationId === COMPOSER_ROW_ID ||
+    !!props.conversations.find((c) => c.conversation_id === conversationId)?.is_draft;
   try {
     rowError.value = "";
     // The composer's placeholder has nothing saved to delete.
     if (conversationId !== COMPOSER_ROW_ID) await api.deleteConversation(conversationId);
+    const landing = rowBeside(conversationId);
     archivedConversations.value = archivedConversations.value.filter(
       (c) => c.conversation_id !== conversationId,
     );
     emit("removed", conversationId, nextConversation);
+    announceA11y(draft ? "Draft deleted." : "Conversation deleted.");
+    // The confirm button went with the row; land on the row below it (else
+    // above), which opens if the deleted one was open, or on the composer.
+    await nextTick();
+    const row = landing && drawerRef.value?.querySelector<HTMLElement>(rowSelector(landing));
+    if (row) row.focus();
+    else document.querySelector<HTMLElement>('[data-testid="message-input"]')?.focus();
   } catch (err) {
     rowError.value = errorMessage(err);
   }
+}
+function rowSelector(id: string): string {
+  return `.conversation-item[data-conversation-id="${CSS.escape(id)}"]`;
+}
+// The id of the row shown below the given one, else above it.
+function rowBeside(id: string): string | null {
+  const rows = Array.from(
+    drawerRef.value?.querySelectorAll<HTMLElement>(".conversation-item") ?? [],
+  );
+  const i = rows.findIndex((row) => row.dataset.conversationId === id);
+  if (i < 0) return null;
+  return (rows[i + 1] ?? rows[i - 1])?.dataset.conversationId ?? null;
 }
 function handleCancelDelete(e: MouseEvent) {
   e.stopPropagation();

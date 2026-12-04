@@ -1,5 +1,9 @@
 import { test, expect, type Page } from "@playwright/test";
-import { createConversationViaAPIWithDetails, testWorkingDirectory } from "./helpers";
+import {
+  captureAnnouncements,
+  createConversationViaAPIWithDetails,
+  testWorkingDirectory,
+} from "./helpers";
 
 // A new conversation is a selected draft row in the drawer from the moment it
 // opens, and the row stays put through the send: no wait for the draft
@@ -414,4 +418,57 @@ test("a lingering draft row holding focus hands it to the open row as it goes", 
   await page.mouse.move(900, 400);
   await expect(placeholder).toHaveCount(0);
   await expect(otherRow).toBeFocused();
+});
+
+test("deleting a draft from the keyboard says so and keeps focus on a row", async ({
+  page,
+  request,
+}) => {
+  const spoken = await captureAnnouncements(page);
+  const other = await createConversationViaAPIWithDetails(request, "echo: neighbor");
+  const otherRow = page.locator(
+    `.drawer .conversation-item[data-conversation-id="${other.conversationId}"]`,
+  );
+  await openNewConversation(page);
+
+  // The placeholder: its neighbor opens and takes focus.
+  const ids = await page
+    .locator(".drawer .conversation-item")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-conversation-id")));
+  const neighbor = ids[ids.indexOf("composer") + 1]!;
+  await deleteButton(page).focus();
+  await page.keyboard.press("Enter");
+  await page.locator(".drawer-delete-confirm").getByRole("button", { name: "Delete" }).focus();
+  await page.keyboard.press("Enter");
+  const neighborRow = page.locator(
+    `.drawer .conversation-item[data-conversation-id="${neighbor}"]`,
+  );
+  await expect(neighborRow).toHaveAttribute("aria-current", "page");
+  await expect(neighborRow).toBeFocused();
+  await expect.poll(spoken).toContain("Draft deleted.");
+
+  // A saved draft that isn't open: the row below it takes focus.
+  const saved = await request.post("/api/conversations/draft", {
+    data: { draft: "saved idea", cwd: testWorkingDirectory() },
+  });
+  const { conversation_id: draftId } = await saved.json();
+  const draftRow = page.locator(`.drawer .conversation-item[data-conversation-id="${draftId}"]`);
+  await expect(draftRow).toHaveCount(1);
+  await otherRow.click();
+  const shown = await page
+    .locator(".drawer .conversation-item")
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-conversation-id")));
+  const below = shown[shown.indexOf(draftId) + 1] ?? shown[shown.indexOf(draftId) - 1];
+  await draftRow.getByRole("button", { name: "Delete", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await draftRow.locator(".drawer-delete-confirm").getByRole("button", { name: "Delete" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(draftRow).toHaveCount(0);
+  await expect(
+    page.locator(`.drawer .conversation-item[data-conversation-id="${below}"]`),
+  ).toBeFocused();
+  await expect(otherRow).toHaveAttribute("aria-current", "page");
+  await expect
+    .poll(async () => (await spoken()).filter((t) => t === "Draft deleted.").length)
+    .toBe(2);
 });
