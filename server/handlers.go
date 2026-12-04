@@ -1154,6 +1154,10 @@ type ChatRequest struct {
 	SenderConversationID string                  `json:"sender_conversation_id,omitempty"`
 	// Skills names composer-selected skills mentioned before the message.
 	Skills []string `json:"skills,omitempty"`
+	// KeepFoundSecrets sends what secret detection finds in the message as
+	// it is: the sender said it holds no secret. Values already stored and
+	// the sender's own marks are still extracted (see secrets.go).
+	KeepFoundSecrets bool `json:"keep_found_secrets,omitempty"`
 }
 
 // handleChatConversation handles POST /conversation/<id>/chat
@@ -1184,6 +1188,9 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 	if err != nil {
 		s.logger.Error("Failed to load conversation", "conversationID", conversationID, "error", err)
 		http.Error(w, "Conversation not found", http.StatusNotFound)
+		return
+	}
+	if !s.extractChatSecrets(w, r, conversationID, &req) {
 		return
 	}
 
@@ -1639,6 +1646,12 @@ func (s *Server) handleNewConversation(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), status)
 		return
 	}
+	// The secrets are extracted once the conversation they belong to
+	// exists; a mark that would fail that fails before it does.
+	if err := s.checkSecretMarks(ctx, req.Message); err != nil {
+		s.secretHTTPError(w, err)
+		return
+	}
 
 	// Create new conversation with optional cwd
 	var cwdPtr *string
@@ -1664,6 +1677,9 @@ func (s *Server) handleNewConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conversationID := conversation.ConversationID
+	if !s.extractChatSecrets(w, r, conversationID, &req) {
+		return
+	}
 
 	// Run new-conversation hook, which may override prompt, model, and cwd.
 	// Hook failures abort the request.

@@ -15,7 +15,7 @@
 #        printf 'a\nb\n' | sh scripts/check-no-sprawl.sh -   (checks a list)
 
 set -u
-UPSTREAM=".clabot .github .gitignore .goreleaser.yml AGENTS.md AGENT_TESTING.md API.md ARCHITECTURE.md FILE_COMPLETION.md HOOKS.md LICENSE Makefile README.md bin claudetool client cmd commitnotes db demo.py docs dtach exeenv exescroll featureflags gitstate go.mod go.sum lazycue llm loop mcp modelproviders models modelsources pty scripts server siwc skills slug sockdial sqlc.yaml subpub templates test test_ci.sh test_manual.sh ui version"
+UPSTREAM=".clabot .github .gitignore .goreleaser.yml AGENTS.md AGENT_TESTING.md API.md ARCHITECTURE.md FILE_COMPLETION.md HOOKS.md LICENSE Makefile README.md bin claudetool client cmd commitnotes db demo.py docs dtach exeenv exescroll featureflags gitstate go.mod go.sum lazycue llm loop mcp modelproviders models modelsources pty scripts secretdetect server siwc skills slug sockdial sqlc.yaml subpub templates test test_ci.sh test_manual.sh ui version"
 FORK_EXTRAS="FORK.md committour f35.md lazy.md platformpath providerauth"
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 cd "$(dirname "$SELF")/.." || exit 1

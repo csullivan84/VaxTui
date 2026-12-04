@@ -142,6 +142,9 @@ type ToolSetConfig struct {
 	ToolOverrides map[string]string
 	// DisableAllTools disables every tool by default; ToolOverrides with "on" re-enable.
 	DisableAllTools bool
+	// Secrets, if set, redacts stored secrets from every tool's output
+	// (server/secrets.go).
+	Secrets Secrets
 }
 
 // ToolSet holds a set of tools for a single conversation.
@@ -370,6 +373,9 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 	// goal_done belongs to the /goal the user set, not to the tool choices.
 	if cfg.GoalClaimer != nil {
 		tools = append(tools, GoalDoneTool(cfg.GoalClaimer))
+	}
+	if cfg.Secrets != nil {
+		tools = redactTools(tools, cfg.Secrets)
 	}
 	return &ToolSet{
 		tools:      tools,

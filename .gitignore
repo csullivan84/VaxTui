@@ -4,6 +4,7 @@
 # Database files
 shelley.db
 shelley.db*
+secrets.key
 test-playwright.db
 test-playwright.db*
 test-e2e.db

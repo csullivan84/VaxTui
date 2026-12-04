@@ -181,6 +181,11 @@ func (s *Server) receiveChannelEvent(ctx context.Context, endpoint string, ev ch
 	if err != nil {
 		return fmt.Errorf("model %s: %w", modelID, err)
 	}
+	// Only what the sender wrote: attachment paths hold no secret, though
+	// they may look random. A retry finds what it stored.
+	if ev.Text, err = s.extractChannelSecrets(ctx, conversationID, ev.Text); err != nil {
+		return err
+	}
 	// Fetch signed provider URLs only after deduplication, while holding the
 	// chat lock. Retries must not re-fetch URLs that may have expired.
 	ev.Text, err = s.channelMessageText(ctx, ev)

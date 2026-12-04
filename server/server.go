@@ -445,14 +445,16 @@ type Server struct {
 	channelClient *http.Client
 	// channelDebug is the in-memory chat service behind /debug/channels.
 	channelDebug channelDebug
-	listenPort   int    // TCP port the server is listening on
-	socketPath   string // Unix socket the server listens on, or ""
-	terminals    *TerminalSessions
-	mcp          *mcp.Manager
-	exitDelay    time.Duration
-	exitProcess  func(int)
-	mediaRun     mediaCommandRunner
-	transcriber  recordingTranscriber
+	// secrets holds the secrets taken out of user messages.
+	secrets     *secretStore
+	listenPort  int    // TCP port the server is listening on
+	socketPath  string // Unix socket the server listens on, or ""
+	terminals   *TerminalSessions
+	mcp         *mcp.Manager
+	exitDelay   time.Duration
+	exitProcess func(int)
+	mediaRun    mediaCommandRunner
+	transcriber recordingTranscriber
 	// vocabularyPath is the vocabulary file for transcriptions; see
 	// readVocabulary.
 	vocabularyPath    string
@@ -574,6 +576,14 @@ func NewServer(database *db.DB, llmManager LLMProvider, toolSetConfig claudetool
 	}
 	s.terminals = ts
 
+	// The secrets key sits beside the database (server/secrets.go), so a
+	// copy of the database alone holds no secret.
+	secretsKey := filepath.Join(os.TempDir(), "shelley-secrets-"+rand.Text()[:10], "secrets.key")
+	if DBPath != "" {
+		secretsKey = filepath.Join(filepath.Dir(DBPath), "secrets.key")
+	}
+	s.secrets = newSecretStore(database, secretsKey)
+
 	// Any committed write may change the conversation list. Refresh after
 	// every Tx commit so SSE clients always see the current state. This is
 	// the single source of truth for the patch stream — no caller needs to
@@ -589,6 +599,7 @@ func NewServer(database *db.DB, llmManager LLMProvider, toolSetConfig claudetool
 	s.toolSetConfig.DBPath = DBPath
 	s.toolSetConfig.BackgroundJobs = backgroundJobs{server: s}
 	s.toolSetConfig.MaxSubagentDepth = 1 // Only top-level conversations can spawn subagents
+	s.toolSetConfig.Secrets = s.secrets
 
 	return s
 }
@@ -759,6 +770,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	// Channels: external chats bound to conversations.
 	api.HandleFunc("POST /api/channels/messages", s.handleChannelMessage)
 	api.HandleFunc("GET /api/channels/messages/{chat}/stream", s.handleChannelStream)
+	s.registerSecretRoutes(api)
 
 	// pprof endpoints
 	mux.HandleFunc("GET /debug/pprof/", pprof.Index)
