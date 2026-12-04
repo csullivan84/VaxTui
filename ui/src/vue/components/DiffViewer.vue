@@ -590,7 +590,7 @@
               ref="textDiffRef"
               class="diff-viewer-text"
               tabindex="-1"
-              :aria-label="`Linear diff for ${fileDiff.path}`"
+              :aria-label="linearDiffLabel"
             >
               <h2>{{ fileDiff.path }}</h2>
               <p>{{ linearDiffSummary }}</p>
@@ -1063,6 +1063,11 @@ function toggleReadingMode() {
   announceA11y(`${readingMode.value === "text" ? "Linear text" : "Visual"} diff view.`);
 }
 
+const linearDiffLabel = computed(() => {
+  const path = fileDiff.value?.path ?? "";
+  const oldPath = files.value.find((f) => f.path === path)?.oldPath;
+  return `Linear diff for ${path}${oldPath ? `, renamed from ${oldPath}` : ""}`;
+});
 const linearEdits = computed(() =>
   fileDiff.value ? linearDiff(fileDiff.value.oldContent, fileDiff.value.newContent) : [],
 );

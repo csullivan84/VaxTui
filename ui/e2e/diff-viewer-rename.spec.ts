@@ -37,6 +37,17 @@ test.describe("Diff viewer renames", () => {
     });
   });
 
+  test("the linear diff says where a renamed file came from", async ({ page, request }) => {
+    await withTempDir("shelley-diff-rename-text-", async (cwd) => {
+      const overlay = await openRenameDiff(page, request, cwd);
+      await expect(
+        overlay.getByRole("region", {
+          name: "Linear diff for new-name.txt, renamed from old-name.txt",
+        }),
+      ).toBeVisible();
+    });
+  });
+
   test("the file tree names a renamed file with where it came from", async ({ page, request }) => {
     // The file tree lives in the sidebar layout.
     await page.addInitScript(() => localStorage.setItem("diff-viewer-layout", "sidebar"));
