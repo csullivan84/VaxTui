@@ -169,3 +169,16 @@ func builtinSettings(t *testing.T, original string, edits map[string]any) string
 	}
 	return string(encoded)
 }
+
+// Default spends nothing between turns: keeping the prompt cache warm is
+// off until the user turns it on.
+func TestBuiltinDefaultLeavesCacheWarmingOff(t *testing.T) {
+	db := setupTestDB(t)
+	def := builtinProfile(t, db, "Default")
+	if !def.Builtin || def.UserEdited {
+		t.Fatalf("Default: %+v", def)
+	}
+	if opts := ParseConversationOptions(def.Settings); opts.CacheKeepWarmMinutes != 0 {
+		t.Fatalf("Default keeps the cache warm for %d minutes", opts.CacheKeepWarmMinutes)
+	}
+}

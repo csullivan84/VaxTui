@@ -9,7 +9,12 @@ import (
 )
 
 // builtinProfiles is the single source of shipped profile settings.
-var builtinProfiles = map[string]string{"Default": "{}"}
+var builtinProfiles = map[string]string{
+	// Default keeps no prompt cache warm: every refresh is a paid request on a
+	// timer, so cache_keep_warm_minutes is the user's to turn on (upstream
+	// ships 20).
+	"Default": "{}",
+}
 
 func (db *DB) updateBuiltinProfiles(ctx context.Context) error {
 	return db.syncBuiltinProfiles(ctx, builtinProfiles)
