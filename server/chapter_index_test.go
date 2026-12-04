@@ -195,6 +195,66 @@ func TestChapterIndexCheckpoint(t *testing.T) {
 	}
 }
 
+// A request that fails or is cancelled is not retried at every turn end:
+// the next one waits for another four typed messages.
+func TestChapterIndexFailureWaitsForFourMoreTurns(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+		reply  string
+	}{
+		{name: "rejected answer", reply: `{"chapters":[{"title":"` + strings.Repeat("x", 60) + `","message_id":"u1"}]}`},
+		{name: "cancelled request", cancel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cm, workhorse, _ := newChapterIndexManager(t, 4, false)
+			messages := listMessages(t, cm.db, cm.conversationID)
+			end := messages[len(messages)-1].SequenceID
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			workhorse.reply = tc.reply
+			if tc.cancel {
+				workhorse.onRequest = cancel
+			}
+			if err := cm.indexChapters(ctx, end, "gpt-6-sol"); err == nil {
+				t.Fatal("first index succeeded, want a failure")
+			}
+			workhorse.reply, workhorse.onRequest = "", nil
+			if err := cm.indexChapters(t.Context(), end, "gpt-6-sol"); err != nil {
+				t.Fatal(err)
+			}
+			if workhorse.calls != 1 {
+				t.Fatalf("the same turn end retried: calls = %d, want 1", workhorse.calls)
+			}
+			for i := 1; i <= 4; i++ {
+				message, err := cm.db.CreateMessage(t.Context(), db.CreateMessageParams{
+					ConversationID: cm.conversationID, Type: db.MessageTypeUser, LLMData: llm.UserStringMessage("next turn"),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := cm.indexChapters(t.Context(), message.SequenceID, "gpt-6-sol"); err != nil {
+					t.Fatal(err)
+				}
+				want := 1
+				if i == 4 {
+					want = 2
+				}
+				if workhorse.calls != want {
+					t.Fatalf("after %d more turns: calls = %d, want %d", i, workhorse.calls, want)
+				}
+			}
+			themes, err := cm.db.GetConversationThemes(t.Context(), cm.conversationID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if themes.ThroughMessageID == "" {
+				t.Fatal("the retry after four more turns did not save a checkpoint")
+			}
+		})
+	}
+}
+
 func TestChapterIndexIgnoresMachineMessages(t *testing.T) {
 	cm, workhorse, _ := newChapterIndexManager(t, 3, false)
 	var end int64

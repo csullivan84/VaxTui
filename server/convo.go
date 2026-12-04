@@ -178,6 +178,11 @@ type ConversationManager struct {
 	// cancelChapterIndex stops the chapter index request, if one is in
 	// flight (see scheduleChapterIndex). Guarded by mu.
 	cancelChapterIndex context.CancelFunc
+	// chapterIndexFailedThrough is the sequence ID of the last typed message
+	// a failed or cancelled chapter index request covered. The next request
+	// waits for four typed messages after it, so a failure is not retried at
+	// every turn end.
+	chapterIndexFailedThrough atomic.Int64
 
 	// startingGeneration holds queued messages back, from both the drain and
 	// the running turn, while StartNewGeneration interrupts the turn, so they

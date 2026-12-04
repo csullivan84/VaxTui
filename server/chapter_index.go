@@ -27,7 +27,8 @@ var chapterIndexPrompt string
 
 // scheduleChapterIndex redraws the conversation's chapters in the
 // background after the top-level turn that ended at endSeq, once four new
-// typed user messages have come in since the last index. Activity cancels it
+// typed user messages have come in since the last index (or the last failed
+// or cancelled request; see chapterIndexFailedThrough). Activity cancels it
 // (see cancelChapterIndexLocked).
 func (cm *ConversationManager) scheduleChapterIndex(endSeq int64) {
 	cm.mu.Lock()
@@ -56,7 +57,7 @@ func (cm *ConversationManager) cancelChapterIndexLocked() {
 	}
 }
 
-func (cm *ConversationManager) indexChapters(ctx context.Context, endSeq int64, modelID string) error {
+func (cm *ConversationManager) indexChapters(ctx context.Context, endSeq int64, modelID string) (err error) {
 	if cm.role != roleTopLevel {
 		return nil
 	}
@@ -102,6 +103,11 @@ func (cm *ConversationManager) indexChapters(ctx context.Context, endSeq int64, 
 	})
 	first := slices.IndexFunc(users, func(m generated.Message) bool { return m.SequenceID > through })
 	if first < 0 || len(users)-first < chapterIndexUserTurns {
+		return nil
+	}
+	failedThrough := cm.chapterIndexFailedThrough.Load()
+	sinceFailure := slices.IndexFunc(users, func(m generated.Message) bool { return m.SequenceID > failedThrough })
+	if sinceFailure < 0 || len(users)-sinceFailure < chapterIndexUserTurns {
 		return nil
 	}
 	registry, ok := cm.server.llmManager.(*models.Manager)
@@ -157,6 +163,12 @@ func (cm *ConversationManager) indexChapters(ctx context.Context, endSeq int64, 
 	if err != nil {
 		return err
 	}
+	lastTyped := users[len(users)-1].SequenceID
+	defer func() {
+		if err != nil {
+			cm.chapterIndexFailedThrough.Store(lastTyped)
+		}
+	}()
 	ctx = llmhttp.WithConversationID(llm.WithPurpose(ctx, "chapter_index"), cm.conversationID)
 	response, err := service.Do(ctx, &llm.Request{
 		Messages:      []llm.Message{llm.UserStringMessage(chapterIndexPrompt + "\n" + string(payload))},
