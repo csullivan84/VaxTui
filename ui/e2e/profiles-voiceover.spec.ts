@@ -306,3 +306,21 @@ test("saving the composer's settings as a new profile is confirmed aloud", async
     await page.evaluate(() => localStorage.removeItem("shelley.profile"));
   }
 });
+
+test("picks the composer kept before profiles survive the first load", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem("shelley.profileApplied")) {
+      localStorage.setItem("shelley.toolOverrides", JSON.stringify({ browser: "off" }));
+    }
+  });
+  await page.goto("/new");
+  await page.locator(".model-picker.p-select").click();
+  const panel = page.locator(".model-picker-panel");
+  await expect(panel.getByTestId("model-picker-tools")).toContainText("browser off");
+  await expect(panel.getByTestId("model-picker-profile-changed")).toContainText(
+    "Differs from Default: browser off",
+  );
+  expect(await page.evaluate(() => localStorage.getItem("shelley.profileApplied"))).toBe(
+    "Default",
+  );
+});

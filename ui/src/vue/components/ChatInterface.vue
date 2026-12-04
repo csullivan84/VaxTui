@@ -1966,6 +1966,13 @@ const storedProfile = ref(localStorage.getItem(PROFILE_KEY) || "");
 // survive a reload.
 const APPLIED_PROFILE_KEY = "shelley.profileApplied";
 const appliedProfile = ref(localStorage.getItem(APPLIED_PROFILE_KEY) || "");
+// Picks the composer kept from before profiles: the first load keeps them,
+// shown as changes from the profile, rather than replacing them with it.
+const keepComposerPicks =
+  !appliedProfile.value &&
+  [TOOL_OVERRIDES_KEY, COMPACT_NUDGE_KEY, SELECTED_MODEL_KEY, THINKING_LEVEL_KEY].some(
+    (key) => localStorage.getItem(key) !== null,
+  );
 const composerProfile = computed(
   () =>
     profiles.value.find((p) => p.name === storedProfile.value) ??
@@ -2023,6 +2030,11 @@ const settingsInEffect = computed<{ profile: string; settings: Settings }>(() =>
 // default and another is made the default.
 watch([composerProfile, () => conversationLive.value], ([p, live]) => {
   if (!p || live || p.name === appliedProfile.value) return;
+  if (keepComposerPicks && !appliedProfile.value) {
+    appliedProfile.value = p.name;
+    localStorage.setItem(APPLIED_PROFILE_KEY, p.name);
+    return;
+  }
   applyComposerProfile(p);
 });
 // A conversation's model shows in the picker while it's open (see the
