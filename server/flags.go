@@ -42,7 +42,7 @@ var FlagNextPromptSuggestions = featureflags.Register(featureflags.Flag{
 // (as headings) and drawer search.
 var FlagConversationChapters = featureflags.Register(featureflags.Flag{
 	Name:        "conversation-chapters",
-	Description: "Index conversations into chapters, shown as headings in the transcript, in Jump to and in drawer search. Costs one cheap-model request per four messages you type; nothing when no cheap model is available.",
+	Description: "Index conversations into chapters, shown as headings in the transcript, in Jump to and in drawer search. Costs one background-model request (the Background model setting, else a cheap model) per four messages you type; nothing when neither is available.",
 	Default:     false,
 })
 
@@ -50,7 +50,7 @@ var FlagConversationChapters = featureflags.Register(featureflags.Flag{
 // editors.
 var FlagNameSuggestions = featureflags.Register(featureflags.Flag{
 	Name:        "name-and-tag-suggestions",
-	Description: "Offer Suggest a name and Suggest tags in the /rename and /tag editors. Each click costs one cheap-model request; nothing when no cheap model is available.",
+	Description: "Offer Suggest a name and Suggest tags in the /rename and /tag editors. Each click costs one background-model request (the Background model setting, else a cheap model); nothing when neither is available.",
 	Default:     false,
 })
 

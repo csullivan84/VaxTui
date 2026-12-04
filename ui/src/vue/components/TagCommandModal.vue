@@ -1,5 +1,5 @@
 <!-- The /tag editor: the conversation's tags, a field to add one, and, when
-     suggestions are on, a button that asks the cheap model for up to two.
+     suggestions are on, a button that asks the background model for up to two.
      Save sends only what changed, as edits to the stored tags. -->
 <template>
   <Modal :is-open="true" :title="t('editTags')" @close="close">

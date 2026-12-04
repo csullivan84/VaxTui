@@ -1223,7 +1223,7 @@ class ApiService {
     return response.json();
   }
 
-  // A suggested new name, from the cheap model. Only while suggestions are on.
+  // A suggested new name, from the background model. Only while suggestions are on.
   async suggestConversationName(conversationId: string): Promise<string> {
     const response = await fetch(
       `${this.baseUrl}/conversation/${encodeURIComponent(conversationId)}/rename-suggestion`,
@@ -1235,7 +1235,7 @@ class ApiService {
     return (await response.json()).slug;
   }
 
-  // Up to two suggested tags, from the cheap model. Only while suggestions
+  // Up to two suggested tags, from the background model. Only while suggestions
   // are on.
   async suggestConversationTags(
     conversationId: string,

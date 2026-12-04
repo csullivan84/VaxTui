@@ -29,18 +29,18 @@ type suggestionContext struct {
 	Recent      []string `json:"recent_user_messages"`
 }
 
-// suggestionService is the cheap model of the conversation's provider, with
+// suggestionService is the background model setting, else a cheap model, with
 // no fallback to the conversation's own model. It refuses while suggestions
 // are off.
 func (s *Server) suggestionService(w http.ResponseWriter, model string) (llm.Service, bool) {
 	registry, ok := s.llmManager.(*models.Manager)
 	if !ok {
-		http.Error(w, "No cheap model is available for suggestions", http.StatusServiceUnavailable)
+		http.Error(w, "No background model is available for suggestions", http.StatusServiceUnavailable)
 		return nil, false
 	}
 	service, err := registry.GetWorkhorseServiceNoFallback(model)
 	if err != nil {
-		http.Error(w, "No cheap model is available for suggestions", http.StatusServiceUnavailable)
+		http.Error(w, "No background model is available for suggestions", http.StatusServiceUnavailable)
 		return nil, false
 	}
 	return service, true
