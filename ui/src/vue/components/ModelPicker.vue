@@ -156,8 +156,11 @@
       </template>
       <!-- Clicks stay in here: a choice re-renders the panel, and PrimeVue,
            finding the clicked element gone from it, would take the click for
-           one outside and close the panel. -->
-      <div v-if="knob" class="model-picker-knob" @click.stop>
+           one outside and close the panel. A press on a button keeps focus
+           where it is: moving it out of the search box re-aligns the panel,
+           which can slide the button from under the pointer before the
+           release, and the click then lands beside it. -->
+      <div v-if="knob" class="model-picker-knob" @click.stop @mousedown="keepFocusOnPress">
         <div class="model-picker-divider" />
         <section
           class="model-picker-section"
@@ -685,6 +688,10 @@ function handleRefreshModels() {
 }
 
 // ---- settings knob -----------------------------------------------------
+
+function keepFocusOnPress(event: MouseEvent) {
+  if (!(event.target as HTMLElement).closest("input, textarea")) event.preventDefault();
+}
 
 // An action that opens a dialog. Focus goes back on the trigger first, so the
 // dialog returns it there.

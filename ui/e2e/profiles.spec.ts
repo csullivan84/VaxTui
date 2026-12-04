@@ -71,7 +71,10 @@ test.describe("Settings knob", () => {
       const row = dialog.getByTestId("profile-row").filter({
         has: page.locator(".profiles-item-name", { hasText: /^Default$/ }),
       });
-      const restore = row.getByRole("button", { name: "Restore defaults for Default", exact: true });
+      const restore = row.getByRole("button", {
+        name: "Restore defaults for Default",
+        exact: true,
+      });
       const confirm = row.getByRole("button", { name: "Restore “Default”", exact: true });
       await expect(
         dialog.getByTestId("profile-row").filter({ hasText: name }).getByRole("button", {
@@ -198,7 +201,8 @@ test.describe("Settings knob", () => {
       // The conversation still has the old prompt; Revert takes the profile's.
       await openKnob(page);
       await expect(changed).toContainText(`Differs from ${name}: system prompt`);
-      await changed.getByRole("button", { name: "Revert" }).click();
+      // From the keyboard: a press with the mouse leaves focus where it was.
+      await changed.getByRole("button", { name: "Revert" }).press("Enter");
       await expect(markers.last()).toContainText("System prompt changed.");
       await expect(changed).toBeHidden();
       await expect(panel).toBeVisible();
@@ -211,7 +215,8 @@ test.describe("Settings knob", () => {
       expect(JSON.parse(prompts.at(-1).llm_data).Content[0].Text).toMatch(/^Be brief in \/.+\.\n$/);
 
       await pills.getByRole("radio", { name: "Default" }).click();
-      await expect(markers.last()).toContainText(/^Profile changed to Default; tools turned on: browser; system prompt changed\.$/,
+      await expect(markers.last().locator(".sr-only")).toHaveText(
+        "Profile changed to Default; tools turned on: browser; system prompt changed.",
       );
     } finally {
       await request.delete(`/api/profiles/${encodeURIComponent(name)}`);
