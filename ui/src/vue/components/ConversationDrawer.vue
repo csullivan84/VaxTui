@@ -1056,8 +1056,14 @@ function startSelection() {
   announceA11y(
     "Selection mode. Space or Enter selects a conversation; Shift selects a range of unfolded rows. Escape leaves.",
   );
+  // The first row on screen: rows inside folded groups stay in the DOM.
   void nextTick(() =>
-    drawerRef.value?.querySelector<HTMLElement>(".conversation-list .conversation-item")?.focus(),
+    [
+      ...(drawerRef.value?.querySelectorAll<HTMLElement>(".conversation-list .conversation-item") ??
+        []),
+    ]
+      .find((row) => row.getClientRects().length > 0)
+      ?.focus(),
   );
 }
 function cancelSelection() {

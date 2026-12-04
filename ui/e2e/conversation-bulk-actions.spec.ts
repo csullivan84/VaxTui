@@ -433,16 +433,25 @@ test.describe("Conversation bulk actions", () => {
     await fillConversationQuery(search, `tag:${scope} `);
     const rows = page.locator(".drawer .conversation-item:visible");
     await expect(rows).toHaveCount(3);
-    const first = rows.first();
-    const name = await first.getAttribute("aria-label");
-    expect(name).toBeTruthy();
-    await expect(first).toHaveAttribute("role", "link");
+    // The three share a recency bucket, so a live update can reorder them;
+    // remember each name, then follow whichever row selection mode focuses.
+    const names = new Map<string, string>();
+    for (const row of await rows.all()) {
+      await expect(row).toHaveAttribute("role", "link");
+      names.set(
+        (await row.getAttribute("data-conversation-id"))!,
+        (await row.getAttribute("aria-label"))!,
+      );
+    }
 
     await page.getByRole("button", { name: "Select conversations", exact: true }).click();
     await expect.poll(spoken).toContainEqual(expect.stringMatching(/^Selection mode\./));
-    await expect(first).toBeFocused();
+    const focused = page.locator(".drawer .conversation-item:focus");
+    await expect(focused).toHaveCount(1);
+    const firstId = (await focused.getAttribute("data-conversation-id"))!;
+    const first = page.locator(`.drawer .conversation-item[data-conversation-id="${firstId}"]`);
     await expect(first).toHaveAttribute("role", "checkbox");
-    await expect(first).toHaveAttribute("aria-label", name!);
+    await expect(first).toHaveAttribute("aria-label", names.get(firstId)!);
     await expect(first).toHaveAttribute("aria-checked", "false");
     await page.keyboard.press("Space");
     await expect(first).toHaveAttribute("aria-checked", "true");
