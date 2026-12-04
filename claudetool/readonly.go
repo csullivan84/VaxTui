@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"shelley.exe.dev/client"
+	"shelley.exe.dev/client/socketpath"
 	"shelley.exe.dev/llm"
 )
 
@@ -105,7 +105,7 @@ func within(path, dir string) bool {
 // by: its own, and the default `shelley client` falls back to.
 func shelleySockets(env ShelleyEnv) []string {
 	var socks []string
-	for _, s := range []string{env.Socket, client.DefaultSocketPath()} {
+	for _, s := range []string{env.Socket, socketpath.Default()} {
 		if s != "" {
 			socks = append(socks, filepath.Join(realPath(filepath.Dir(s)), filepath.Base(s)))
 		}

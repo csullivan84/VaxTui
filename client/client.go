@@ -16,27 +16,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
-)
 
-// DefaultSocketPath returns the default Unix socket path (~/.config/shelley/shelley.sock).
-func DefaultSocketPath() string {
-	configDir := os.Getenv("XDG_CONFIG_HOME")
-	if configDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			home = "/tmp"
-		}
-		configDir = filepath.Join(home, ".config")
-	}
-	return filepath.Join(configDir, "shelley", "shelley.sock")
-}
+	"shelley.exe.dev/client/socketpath"
+)
 
 // defaultClientURL is the socket of the Shelley server running this command
 // ($SHELLEY_SOCKET), else the default socket.
 func defaultClientURL() string {
-	return "unix://" + cmp.Or(os.Getenv("SHELLEY_SOCKET"), DefaultSocketPath())
+	return "unix://" + cmp.Or(os.Getenv("SHELLEY_SOCKET"), socketpath.Default())
 }
 
 func parseClientURL(rawURL string) (scheme, address string, err error) {
@@ -990,5 +978,5 @@ Examples:
   shelley client read "$ID"
 
 NOTE: This feature is EXPERIMENTAL and may change without notice.
-`, DefaultSocketPath())
+`, socketpath.Default())
 }

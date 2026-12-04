@@ -18,6 +18,7 @@ import (
 
 	"shelley.exe.dev/claudetool"
 	"shelley.exe.dev/client"
+	"shelley.exe.dev/client/socketpath"
 	"shelley.exe.dev/db"
 	"shelley.exe.dev/db/generated"
 	"shelley.exe.dev/llm/llmhttp"
@@ -205,7 +206,7 @@ func runServe(global GlobalConfig, args []string) {
 	systemdActivation := fs.Bool("systemd-activation", false, "Use systemd socket activation (listen on fd from systemd)")
 	listenUnix := fs.String("listen-unix", "", "Serve the web UI on this Unix socket instead of a TCP port (-port is ignored)")
 	requireHeader := fs.String("require-header", "", "Require this header on all API requests (e.g., X-Exedev-Userid)")
-	socketPath := fs.String("socket", client.DefaultSocketPath(), "Path to Unix socket for local CLI client access (set to 'none' to disable)")
+	socketPath := fs.String("socket", socketpath.Default(), "Path to Unix socket for local CLI client access (set to 'none' to disable)")
 	banner := fs.String("banner", "", "If set, shows this text in a banner at the top of the UI (useful for marking demo instances)")
 	fs.Parse(args)
 
