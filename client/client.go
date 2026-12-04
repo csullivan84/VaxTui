@@ -547,19 +547,27 @@ func waitForTurnOf(cc *clientConfig, client *http.Client, baseURL, conversationI
 		if queued[messageID] {
 			return false
 		}
-		// Not queued and not seen: the drain's row may be on its way in a
-		// later frame, so look for it before giving up.
-		var rows streamResponseWire
-		if err := cc.doJSON(client, http.MethodGet, fmt.Sprintf("%s/api/conversation/%s?last_sequence_id=%d", baseURL, conversationID, sentAfter), nil, &rows); err != nil {
+		// Not queued and not seen in this frame, which may be stale or come
+		// before the drain's row: ask for the rows and the queue as they are
+		// now before giving up.
+		var now streamResponseWire
+		if err := cc.doJSON(client, http.MethodGet, fmt.Sprintf("%s/api/conversation/%s?last_sequence_id=%d", baseURL, conversationID, sentAfter), nil, &now); err != nil {
 			waitErr = err
 			return true
 		}
-		see(rows.Messages)
-		if own < 0 {
+		see(now.Messages)
+		if own >= 0 {
+			return found()
+		}
+		if queued, err = queuedMessageIDs(now.Conversation); err != nil {
+			waitErr = err
+			return true
+		}
+		if !queued[messageID] {
 			waitErr = fmt.Errorf("message %s left the queue without being sent", messageID)
 			return true
 		}
-		return found()
+		return false
 	})
 	if waitErr != nil {
 		return messageWire{}, waitErr

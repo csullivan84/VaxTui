@@ -1,6 +1,7 @@
 package client
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -64,7 +65,11 @@ func TestWaitOnContinuedConversationReportsItsOwnTurn(t *testing.T) {
 	if err := cc.doJSON(httpClient, http.MethodPost, baseURL+"/api/conversation/"+id+"/chat", body, &resp); err != nil {
 		t.Fatal(err)
 	}
-	end, err := waitForEndOfTurn(cc, httpClient, baseURL, id, sentAfter)
+	messageID, _ := resp["message_id"].(string)
+	if resp["status"] != "accepted" || messageID == "" {
+		t.Fatalf("chat answer = %v, want accepted with a message id", resp)
+	}
+	end, err := waitForTurnOf(cc, httpClient, baseURL, id, sentAfter, messageID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,6 +189,22 @@ func TestWaitOnBusyConversationReportsItsOwnTurn(t *testing.T) {
 	}
 	if strings.TrimSpace(result.Reply) != "second" {
 		t.Fatalf("waited turn reply = %q, want the second turn's", result.Reply)
+	}
+	// The window was hit: the running turn ended after sentAfter and before
+	// the row of the message sent during it.
+	var rows streamResponseWire
+	if err := cc.doJSON(httpClient, http.MethodGet, fmt.Sprintf("%s/api/conversation/%s?last_sequence_id=%d", baseURL, id, sentAfter), nil, &rows); err != nil {
+		t.Fatal(err)
+	}
+	earlierEnd := false
+	for _, m := range rows.Messages {
+		if m.MessageID == messageID {
+			break
+		}
+		earlierEnd = earlierEnd || endsTurn(m)
+	}
+	if !earlierEnd {
+		t.Fatal("no turn ended between sentAfter and the queued message's row; the test missed the window")
 	}
 }
 
