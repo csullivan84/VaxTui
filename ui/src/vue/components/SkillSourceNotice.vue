@@ -4,7 +4,7 @@
       <span class="resource-notice-icon" aria-hidden="true">i</span>
       <strong class="resource-notice-text">{{ rows.length === 1 ? t("skillSourceSingle") : t("skillSourcesCount").replace("{count}", String(rows.length)) }}</strong>
       <button
-        ref="detailsButton"
+        ref="trigger"
         type="button"
         class="resource-notice-link"
         :aria-label="t('skillSourcesDetails')"
@@ -21,11 +21,11 @@
     <Popover
       ref="panel"
       :pt="{ root: { id: panelId, 'aria-label': t('skillSourcesTitle') } }"
-      @show="open = true"
-      @hide="open = false"
+      @show="onShow"
+      @hide="onHide"
     >
       <div class="source-panel notice-popout">
-        <header><strong>{{ t("skillSourcesTitle") }}</strong><button type="button" class="btn-icon" :aria-label="t('skillSourcesClose')" autofocus @click="closePanel">×</button></header>
+        <header><strong>{{ t("skillSourcesTitle") }}</strong><button type="button" class="btn-icon" :aria-label="t('skillSourcesClose')" autofocus @click="close">×</button></header>
         <div class="source-list">
           <section v-for="s in rows" :key="s.name">
             <strong><code>{{ s.name }}</code></strong>
@@ -43,37 +43,27 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, useId, watch } from "vue";
+import { nextTick, ref, watch } from "vue";
+import { openEditableDraft } from "../composables/editableDraft";
+import { useNoticePanel } from "../composables/noticePanel";
 import { announceNotice } from "../../services/noticeAnnouncer";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
 import Popover from "primevue/popover";
-import { navigateToConversationSlug } from "../composables/subagentLive";
 import { api, type SkillDescriptor } from "../../services/api";
 import { useI18n } from "../composables/i18n";
 const { t } = useI18n();
 const props = defineProps<{ cwd?: string | null; conversationId?: string | null }>();
 const rows = ref<SkillDescriptor[]>([]);
 const dismissed = ref(false);
-const panel = ref<InstanceType<typeof Popover>>();
-const panelId = useId();
-const open = ref(false);
-const detailsButton = ref<HTMLButtonElement>();
-// The panel takes focus when it opens (autofocus on its close button); Escape
-// returns it to Details through Popover, and so does the close button.
-function closePanel() {
-  panel.value?.hide();
-  detailsButton.value?.focus();
-}
+const { panel, trigger, open, panelId, onShow, onHide, close } = useNoticePanel();
 
 const busy = ref(false), failure = ref("");
 async function review() {
-
   busy.value = true;
   failure.value = "";
   try {
-    const draft = await api.createDraft({cwd: props.cwd || undefined, draft: "Review these skill sources. Which overrides look intentional? Suggest changes only where useful; ask before editing.\n\n" + rows.value.map(s => `${s.name}: ${s.unavailable ? "unavailable" : "in use"}: ${s.source_path || "unknown"}; also found: ${(s.shadowed_sources || []).join(", ")}`).join("\n")});
     panel.value?.hide();
-    navigateToConversationSlug(encodeURIComponent(draft.conversation_id));
+    await openEditableDraft("Review these skill sources. Which overrides look intentional? Suggest changes only where useful; ask before editing.\n\n" + rows.value.map(s => `${s.name}: ${s.unavailable ? "unavailable" : "in use"}: ${s.source_path || "unknown"}; also found: ${(s.shadowed_sources || []).join(", ")}`).join("\n"), props.cwd || undefined);
   } catch (e) { failure.value = String(e); }
   finally { busy.value = false; }
 }

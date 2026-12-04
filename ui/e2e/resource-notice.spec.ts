@@ -115,7 +115,7 @@ test.describe("Resource notices", () => {
     await page.goto("/");
 
     const diskLink = page.getByTestId("disk-notice-link");
-    await expect(diskLink).toHaveText("Resize this VM", { timeout: 30000 });
+    await expect(diskLink).toHaveText("Resize disk on exe.dev", { timeout: 30000 });
     await expect(diskLink).toHaveAttribute(
       "href",
       "https://exe.dev/suggest?command=resize%20myvm%20--disk%3D90GB",
@@ -261,6 +261,45 @@ test.describe("Resource notices", () => {
 
       await expect(page.getByTestId("memory-notice")).toHaveCount(0);
       await expect(page.getByTestId("message-input")).toBeFocused();
+    });
+
+    test("memory Details take focus and give it back; investigating opens an unsent draft", async ({
+      page,
+    }) => {
+      const spoken = await captureAnnouncements(page);
+      await mockStream(page, () => [highMemory]);
+      const posts: string[] = [];
+      page.on("request", (req) => {
+        if (req.method() === "POST") posts.push(new URL(req.url()).pathname);
+      });
+
+      await page.goto("/");
+
+      const details = page.getByRole("button", { name: "Memory pressure details" });
+      await expect(details).toBeVisible({ timeout: 30000 });
+      await expect(details).toHaveAttribute("aria-expanded", "false");
+      await details.focus();
+      await page.keyboard.press("Enter");
+      const panel = page.getByRole("dialog", { name: "Memory usage" });
+      await expect(panel).toContainText("1.2 GB");
+      await expect(panel).toContainText("42% of the last minute waiting for memory");
+      await expect(details).toHaveAttribute("aria-expanded", "true");
+      await expect(panel.getByRole("button", { name: "Close details" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(details).toBeFocused();
+
+      await details.click();
+      await panel.getByRole("button", { name: "Investigate with Shelley" }).click();
+      const input = page.getByTestId("message-input");
+      await expect(input).toHaveValue(/1\.2 GB of memory available\. Help me inspect memory/, {
+        timeout: 30000,
+      });
+      await expect(input).toBeFocused();
+      await expect
+        .poll(async () => (await spoken()).map((s) => s.text))
+        .toContain("New draft opened with a message to edit. Nothing was sent.");
+      expect(posts).toEqual(["/api/conversations/draft"]);
     });
 
     test("keeps focus on the dismiss button when dismissing fails", async ({ page }) => {

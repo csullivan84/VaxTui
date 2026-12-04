@@ -34,23 +34,31 @@
     ></a>
     <template v-if="status.kind === 'memory'">
       <button
+        ref="trigger"
         type="button"
         class="resource-notice-link"
         :aria-label="t('memoryPressureDetails')"
         aria-haspopup="dialog"
+        :aria-expanded="open"
+        :aria-controls="open ? panelId : undefined"
         @click="panel?.toggle($event)"
       >
         {{ t("noticeDetails") }}
       </button>
-      <Popover ref="panel" :aria-label="t('memoryUsage')">
+      <Popover
+        ref="panel"
+        :pt="{ root: { id: panelId, 'aria-label': t('memoryUsage') } }"
+        @show="onShow"
+        @hide="onHide"
+      >
         <div class="notice-popout">
           <header>
-            <strong>{{ t("memoryUsage") }}</strong
-            ><button
+            <strong>{{ t("memoryUsage") }}</strong><button
               type="button"
               class="btn-icon"
               :aria-label="t('closeDetails')"
-              @click="panel?.hide()"
+              autofocus
+              @click="close"
             >
               ×
             </button>
@@ -68,8 +76,9 @@
             <button type="button" class="resource-notice-link" :disabled="busy" @click="act">
               {{ t("investigateWithShelley") }}
             </button>
-            <small>{{ t("noticeDraftExplanation") }}</small
-            ><small v-if="feedback" role="alert">{{ feedback }}</small>
+            <small>{{ t("noticeDraftExplanation") }}</small><small v-if="feedback" role="alert">{{
+              feedback
+            }}</small>
           </footer>
         </div>
       </Popover>
@@ -93,25 +102,24 @@ import { computed, onBeforeUnmount, ref } from "vue";
 import Popover from "primevue/popover";
 import NoticeExternalIcon from "./NoticeExternalIcon.vue";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
-import { api } from "../../services/api";
-import { navigateToConversationSlug } from "../composables/subagentLive";
+import { openEditableDraft } from "../composables/editableDraft";
+import { useNoticePanel } from "../composables/noticePanel";
 import type { ResourceStatus } from "../../types";
 import { useI18n } from "../composables/i18n";
 import { RESOURCE_NOTICE_COPY, resourceNoticeTitle } from "./resourceNoticeCopy";
 
 const props = defineProps<{ status: ResourceStatus }>();
-const panel = ref<InstanceType<typeof Popover>>();
+const { panel, trigger, open, panelId, onShow, onHide, close } = useNoticePanel();
 const busy = ref(false);
 const feedback = ref("");
 async function act() {
   busy.value = true;
   feedback.value = "";
   try {
-    const draft = await api.createDraft({
-      draft: `${formatBytes(props.status.available_bytes)} of memory available. Help me inspect memory usage and identify what is using the most. Start read-only; ask before changing anything.`,
-    });
     panel.value?.hide();
-    navigateToConversationSlug(encodeURIComponent(draft.conversation_id));
+    await openEditableDraft(
+      `${formatBytes(props.status.available_bytes)} of memory available. Help me inspect memory usage and identify what is using the most. Start read-only; ask before changing anything.`,
+    );
   } catch (error) {
     feedback.value = String(error);
   } finally {

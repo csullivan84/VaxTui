@@ -70,8 +70,29 @@ async function captureSpeech(page: Page) {
     ).filter((a) => a.text.startsWith("Hook end-of-turn"));
 }
 
+// Opens the notice's Details and checks the failure count there.
+async function expectFailures(page: Page, failures: number) {
+  await page.getByRole("button", { name: "Hook failure details" }).click();
+  const panel = page.getByRole("dialog", { name: "Hook failure details" });
+  await expect(
+    panel
+      .locator("dt", { hasText: "Consecutive failures" })
+      .locator("xpath=following-sibling::dd[1]"),
+  ).toHaveText(String(failures));
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
+}
+
+async function troubleshoot(page: Page) {
+  const panel = page.getByRole("dialog", { name: "Hook failure details" });
+  if (!(await panel.isVisible())) {
+    await page.getByRole("button", { name: "Hook failure details" }).click();
+  }
+  await panel.getByRole("button", { name: "Troubleshoot this hook in a new chat" }).click();
+}
+
 test.describe("End-of-turn hook health", () => {
-  test("keeps the mobile action below the full hook name and failure count", async ({ page }) => {
+  test("fits narrow screens and keeps the count and next step in Details", async ({ page }) => {
     let current = failed();
     await mockHookStream(page, () => current);
 
@@ -85,23 +106,27 @@ test.describe("End-of-turn hook health", () => {
         await page.evaluate(() => document.fonts.ready);
         const layout = await notice.evaluate((element) => {
           const title = element.querySelector<HTMLElement>("[data-testid=hook-health-title]")!;
-          const text = element.querySelector<HTMLElement>(".resource-notice-text")!;
-          const action = element.querySelector<HTMLElement>(
-            "[data-testid=hook-health-troubleshoot]",
-          )!;
           const range = document.createRange();
           range.selectNodeContents(title);
           return {
             titleLines: range.getClientRects().length,
-            textBottom: text.getBoundingClientRect().bottom,
-            actionTop: action.getBoundingClientRect().top,
             width: element.clientWidth,
             scrollWidth: element.scrollWidth,
           };
         });
         expect(layout.titleLines).toBe(1);
-        expect(layout.actionTop).toBeGreaterThanOrEqual(layout.textBottom);
         expect(layout.scrollWidth).toBeLessThanOrEqual(layout.width);
+        // The count and the next step are behind Details.
+        await notice.getByRole("button", { name: "Hook failure details" }).click();
+        const panel = page.getByRole("dialog", { name: "Hook failure details" });
+        await expect(
+          panel
+            .locator("dt", { hasText: "Consecutive failures" })
+            .locator("xpath=following-sibling::dd[1]"),
+        ).toHaveText(String(failures));
+        await expect(
+          panel.getByRole("button", { name: "Troubleshoot this hook in a new chat" }),
+        ).toBeVisible();
       }
     }
 
@@ -136,11 +161,12 @@ test.describe("End-of-turn hook health", () => {
     await page.reload();
     await expect(notice).toBeVisible({ timeout: 30000 });
     await expect(page.getByTestId("hook-health-title")).toHaveText("Hook end-of-turn failed");
-    await expect(notice).toContainText("1 consecutive failure");
+    await expectFailures(page, 1);
 
     current = failed({ revision: 2, failures: 111 });
     await page.reload();
-    await expect(notice).toContainText("111 consecutive failures", { timeout: 30000 });
+    await expect(notice).toBeVisible({ timeout: 30000 });
+    await expectFailures(page, 111);
     await expect(page.getByTestId("hook-health-notice")).toHaveCount(1);
 
     current = healthy(3);
@@ -149,7 +175,7 @@ test.describe("End-of-turn hook health", () => {
     current = failed({ episode_id: 2, revision: 1, failures: 1 });
     await page.reload();
     await expect(notice).toBeVisible({ timeout: 30000 });
-    await expect(notice).toContainText("1 consecutive failure");
+    await expectFailures(page, 1);
 
     // The warning is global, not attached to the current conversation.
     const other = await createConversationViaAPIWithDetails(request, "echo: another chat");
@@ -174,7 +200,7 @@ test.describe("End-of-turn hook health", () => {
     current = failed({ episode_id: 3, revision: 1, failures: 1 });
     await page.reload();
     await expect(page.getByTestId("hook-health-notice")).toBeVisible({ timeout: 30000 });
-    await expect(page.getByTestId("hook-health-notice")).toContainText("1 consecutive failure");
+    await expectFailures(page, 1);
   });
 
   test("troubleshooting opens an unsent draft; a failed request keeps the current composer", async ({
@@ -204,7 +230,7 @@ test.describe("End-of-turn hook health", () => {
     await expect(notice).toBeVisible({ timeout: 30000 });
     const input = page.getByTestId("message-input");
     await input.fill("keep my current unsent note");
-    await page.getByRole("button", { name: "Troubleshoot with Shelley", exact: true }).click();
+    await troubleshoot(page);
     await expect(notice).toBeVisible();
     await expect(input).toHaveValue("keep my current unsent note");
     await expect(
@@ -217,7 +243,7 @@ test.describe("End-of-turn hook health", () => {
       draftBody = route.request().postData() ?? "";
       await route.fallback();
     });
-    await page.getByRole("button", { name: "Troubleshoot with Shelley", exact: true }).click();
+    await troubleshoot(page);
     await expect.poll(() => draftBody).not.toBe("");
     const safePrompt = (JSON.parse(draftBody) as { draft?: string }).draft ?? "";
     expect(safePrompt).toContain("end-of-turn");
@@ -247,22 +273,51 @@ test.describe("End-of-turn hook health", () => {
     await expect(page.getByTestId("hook-health-notice")).toBeVisible({ timeout: 30000 });
     // Reconnects re-send the episode, with a new count; it is not re-spoken.
     current = failed({ revision: 2, failures: 3 });
-    await expect(page.getByTestId("hook-health-notice")).toContainText("3 consecutive failures", {
-      timeout: 30000,
-    });
     const seen = connections.count;
-    await expect.poll(() => connections.count, { timeout: 30000 }).toBeGreaterThan(seen);
+    await expect.poll(() => connections.count, { timeout: 30000 }).toBeGreaterThan(seen + 1);
     expect(await spoken()).toEqual([{ text: "Hook end-of-turn failed", politeness: "polite" }]);
 
     current = failed({ episode_id: 2, revision: 3 });
-    await expect(page.getByTestId("hook-health-notice")).toContainText("1 consecutive failure", {
-      timeout: 30000,
-    });
-    await expect.poll(spoken).toHaveLength(2);
+    await expect.poll(spoken, { timeout: 30000 }).toHaveLength(2);
   });
 
   test.describe("on a desktop", () => {
     test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
+
+    test("Details take focus and give it back; troubleshooting focuses the new draft", async ({
+      page,
+    }) => {
+      await captureSpeech(page);
+      const spoken = () =>
+        page.evaluate(() =>
+          ((window as Window & { spoken?: { text: string }[] }).spoken ?? []).map((a) => a.text),
+        );
+      await mockHookStream(page, () => failed({ failures: 3 }));
+      await page.goto("/new");
+
+      const details = page.getByRole("button", { name: "Hook failure details" });
+      await expect(details).toBeVisible({ timeout: 30000 });
+      await expect(details).toHaveAttribute("aria-expanded", "false");
+      await details.focus();
+      await page.keyboard.press("Enter");
+      const panel = page.getByRole("dialog", { name: "Hook failure details" });
+      await expect(details).toHaveAttribute("aria-expanded", "true");
+      await expect(panel.getByRole("button", { name: "Close details" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(panel).toBeHidden();
+      await expect(details).toBeFocused();
+
+      await troubleshoot(page);
+      await expect(panel).toBeHidden();
+      const input = page.getByTestId("message-input");
+      await expect(input).toHaveValue(/Diagnose Shelley's failing local end-of-turn hook/, {
+        timeout: 30000,
+      });
+      await expect(input).toBeFocused();
+      await expect
+        .poll(spoken)
+        .toContain("New draft opened with a message to edit. Nothing was sent.");
+    });
 
     test("names its dismiss button and returns focus to the composer", async ({ page }) => {
       let current = failed();

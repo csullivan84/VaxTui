@@ -406,6 +406,7 @@ import {
 } from "../types";
 import { api, ApiError, type OnboardingStatus, type Workspace } from "../services/api";
 import { hookDiagnosticPrompt } from "../utils/hookHealth";
+import { openEditableDraft } from "./composables/editableDraft";
 import {
   absorbUnreachable,
   serverReachable,
@@ -426,11 +427,7 @@ import { initializeA11yTrace } from "../services/a11yTrace";
 import { initialDrawerCollapsed, saveDrawerCollapsedPreference } from "../utils/drawerStartup";
 import { perfCount } from "../utils/perf";
 import { useI18n } from "./composables/i18n";
-import {
-  ConversationsListKey,
-  CurrentConversationIdKey,
-  navigateToConversationSlug,
-} from "./composables/subagentLive";
+import { ConversationsListKey, CurrentConversationIdKey } from "./composables/subagentLive";
 import { WorkspaceContextKey } from "./composables/workspaceContext";
 import { UiUpdatedKey } from "./composables/uiUpdated";
 import { provideOpenFileEditor } from "./composables/fileEditor";
@@ -1123,8 +1120,7 @@ function selectConversation(conversation: Conversation) {
 // Opens a new draft holding a diagnosis request for the failing hook; nothing
 // is sent until the user sends it.
 async function troubleshootHook(status: HookHealthStatus) {
-  const draft = await api.createDraft({ draft: hookDiagnosticPrompt(status) });
-  navigateToConversationSlug(encodeURIComponent(draft.conversation_id));
+  await openEditableDraft(hookDiagnosticPrompt(status));
 }
 
 function toggleDrawerCollapsed() {

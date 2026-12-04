@@ -7,22 +7,31 @@
       }}</strong>
     </span>
     <button
+      ref="trigger"
       type="button"
       class="resource-notice-link"
+      :aria-label="t('hookFailureDetails')"
       aria-haspopup="dialog"
+      :aria-expanded="open"
+      :aria-controls="open ? panelId : undefined"
       @click="panel?.toggle($event)"
     >
       {{ t("noticeDetails") }}
     </button>
-    <Popover ref="panel" :aria-label="t('hookFailureDetails')">
+    <Popover
+      ref="panel"
+      :pt="{ root: { id: panelId, 'aria-label': t('hookFailureDetails') } }"
+      @show="onShow"
+      @hide="onHide"
+    >
       <div class="hook-panel notice-popout">
         <header>
-          <strong>{{ t("endOfTurnHook") }}</strong
-          ><button
+          <strong>{{ t("endOfTurnHook") }}</strong><button
             type="button"
             class="btn-icon"
             :aria-label="t('closeDetails')"
-            @click="panel?.hide()"
+            autofocus
+            @click="close"
           >
             ×
           </button>
@@ -56,7 +65,7 @@
             class="resource-notice-link"
             data-testid="hook-health-troubleshoot"
             :disabled="busy"
-            @click="emit('troubleshoot', status)"
+            @click="troubleshoot"
           >
             {{ t("troubleshootHookNewChat") }}
           </button>
@@ -83,8 +92,9 @@ import Popover from "primevue/popover";
 import type { HookHealthStatus } from "../../types";
 import { useI18n } from "../composables/i18n";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
+import { useNoticePanel } from "../composables/noticePanel";
 
-defineProps<{ status: HookHealthStatus; busy: boolean }>();
+const props = defineProps<{ status: HookHealthStatus; busy: boolean }>();
 const emit = defineEmits<{
   dismiss: [status: HookHealthStatus];
   troubleshoot: [status: HookHealthStatus];
@@ -96,7 +106,11 @@ const root = ref<HTMLElement>();
 onBeforeUnmount(() => {
   if (root.value?.contains(document.activeElement)) focusMessageInputIfUnfocused();
 });
-const panel = ref<InstanceType<typeof Popover>>();
+const { panel, trigger, open, panelId, onShow, onHide, close } = useNoticePanel();
+function troubleshoot() {
+  panel.value?.hide();
+  emit("troubleshoot", props.status);
+}
 </script>
 
 <style scoped>
