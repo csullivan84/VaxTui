@@ -799,6 +799,10 @@ import type * as Monaco from "monaco-editor";
 import { api, type GitTourResponse } from "../../services/api";
 import { announceA11y } from "../../services/a11yAnnouncer";
 import { loadMonaco } from "../../services/monaco";
+import {
+  followScreenReaderMode,
+  monacoAccessibilitySupport,
+} from "../composables/monacoScreenReader";
 import { isDarkModeActive } from "../../services/theme";
 import { buildTourCommentBlock, type TourCommentTarget } from "../composables/tourComments";
 import {
@@ -1148,6 +1152,18 @@ const editorContainerRef = ref<HTMLDivElement | null>(null);
 const mainRef = ref<HTMLDivElement | null>(null);
 const textDiffRef = ref<HTMLElement | null>(null);
 let diffEditor: Monaco.editor.IStandaloneDiffEditor | null = null;
+
+// VoiceOver names each side by the file. Monaco clears a side's label on any
+// diff option update that leaves it out, so every update carries it.
+let diffAriaPath = "";
+function updateDiffOptions(options: Monaco.editor.IDiffEditorOptions) {
+  const labelled: Monaco.editor.IDiffEditorConstructionOptions = {
+    ...options,
+    originalAriaLabel: diffAriaPath ? `Before, ${diffAriaPath}` : "Before",
+    modifiedAriaLabel: diffAriaPath ? `After, ${diffAriaPath}` : "After",
+  };
+  diffEditor?.updateOptions(labelled);
+}
 let saveTimeout: number | null = null;
 let amendTimeout: number | null = null;
 let hasShownKeyboardHint = false;
@@ -1160,7 +1176,7 @@ let commitMessagesVal: GitCommitMessage[] = [];
 let currentFileIsHeadCommit = false;
 // Current split ratio for the active file. Monaco 0.44's updateOptions()
 // resets splitViewDefaultRatio to 0.5 when omitted, so every
-// diffEditor.updateOptions() call must pass this along.
+// updateDiffOptions() call must pass this along.
 let splitViewRatioVal = 0.5;
 let scheduleSaveFn: (() => void) | null = null;
 
@@ -1423,7 +1439,7 @@ watch([mode, selectedFile, selectedDiff, selectedTo], () => {
     // Only allow drag-and-drop of selected text in edit mode. In comment mode
     // (including editable commit messages) selecting text must not move it.
     const dragAndDrop = !fileDiff.value?.binary && mode.value === "edit";
-    diffEditor.updateOptions({ readOnly, dragAndDrop, splitViewDefaultRatio: splitViewRatioVal });
+    updateDiffOptions({ readOnly, dragAndDrop, splitViewDefaultRatio: splitViewRatioVal });
     diffEditor.getModifiedEditor().updateOptions({ readOnly, dragAndDrop });
   }
 });
@@ -1600,7 +1616,9 @@ function createEditor() {
     links: false,
     folding: !initMobile,
     padding: initMobile ? { bottom: 80 } : undefined,
+    accessibilitySupport: monacoAccessibilitySupport(),
   });
+  stopFollowingScreenReader = followScreenReaderMode({ updateOptions: updateDiffOptions });
 
   const modEditor = diffEditor.getModifiedEditor();
   modifiedEditor.value = modEditor;
@@ -1639,6 +1657,8 @@ function disposeEditor() {
   diffUpdateDisposable?.dispose();
   diffUpdateDisposable = null;
   if (!diffEditor) return;
+  stopFollowingScreenReader?.();
+  stopFollowingScreenReader = null;
   commentsCleanup?.();
   commentsCleanup = null;
   highlightsCleanup?.();
@@ -1654,6 +1674,7 @@ function disposeEditor() {
 // Keep this declaration above the immediate visual-mode watcher below. The
 // watcher runs during setup and may dispose an editor before it is created.
 let diffUpdateDisposable: Monaco.IDisposable | null = null;
+let stopFollowingScreenReader: (() => void) | null = null;
 
 // Create Monaco only for visual mode with a mounted, visible container.
 // Text mode (incl. screen-reader default) never mounts Monaco — a hidden
@@ -1680,7 +1701,7 @@ watch(
 watch(isMobile, (mob) => {
   isMobileVal = mob;
   if (!diffEditor) return;
-  diffEditor.updateOptions({
+  updateDiffOptions({
     renderSideBySide: !mob,
     lineNumbers: mob ? "off" : "on",
     glyphMargin: !mob,
@@ -1722,7 +1743,7 @@ function applyFileDiffToEditor() {
   }
   const monaco = monacoMod;
   const fd = fileDiff.value;
-  diffEditor.updateOptions({
+  updateDiffOptions({
     wordWrap:
       (fd.oldBytes ?? fd.oldContent.length) + (fd.newBytes ?? fd.newContent.length) > 512 * 1024
         ? "off"
@@ -1757,6 +1778,8 @@ function applyFileDiffToEditor() {
   highlightsCleanup?.();
   highlightsCleanup = null;
   diffEditor.setModel({ original: originalModel, modified: modifiedModel });
+  diffAriaPath = fd.path;
+  updateDiffOptions({});
   prev?.original.dispose();
   prev?.modified.dispose();
 
@@ -1773,7 +1796,7 @@ function applyFileDiffToEditor() {
   } else if (fd.newContent === "" && fd.oldContent !== "") {
     splitViewRatioVal = 1 - EMPTY_SIDE_SPLIT_RATIO;
   }
-  diffEditor.updateOptions({
+  updateDiffOptions({
     readOnly,
     dragAndDrop,
     splitViewDefaultRatio: splitViewRatioVal,

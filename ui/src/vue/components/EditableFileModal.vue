@@ -190,6 +190,10 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } fr
 import type * as Monaco from "monaco-editor";
 import { loadMonaco } from "../../services/monaco";
 import {
+  followScreenReaderMode,
+  monacoAccessibilitySupport,
+} from "../composables/monacoScreenReader";
+import {
   unsavedFileContent,
   waitForPendingFileWrites,
   writeFileInOrder,
@@ -245,6 +249,7 @@ const isMarkdownFile = computed(() => /\.md$/i.test(resolvedPath.value));
 // the editor's huge internal object graph and pegs the main thread. shallowRef
 // tracks the reference swap (create/dispose) without proxying internals.
 const editor = shallowRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
+let stopFollowingScreenReader: (() => void) | null = null;
 let monacoMod: typeof Monaco | null = null;
 const containerRef = ref<HTMLDivElement | null>(null);
 const contentRef = ref<HTMLDivElement | null>(null);
@@ -499,9 +504,12 @@ watch(
       fontSize: 14,
       padding: { top: 8 },
       readOnly: mode.value === "comment" || mode.value === "preview",
+      accessibilitySupport: monacoAccessibilitySupport(),
+      ariaLabel: resolvedPath.value,
       ...mobileLayoutOptions(!isDesktop.value),
     });
     editor.value = nextEditor;
+    stopFollowingScreenReader = followScreenReaderMode(nextEditor);
 
     if (props.commentable) {
       commentsCleanup = attachComments(nextEditor, containerRef.value);
@@ -540,6 +548,8 @@ function disposeEditor() {
   }
   commentsCleanup?.();
   commentsCleanup = null;
+  stopFollowingScreenReader?.();
+  stopFollowingScreenReader = null;
   if (editor.value) {
     editor.value.dispose();
     editor.value = null;

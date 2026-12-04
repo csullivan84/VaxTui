@@ -60,14 +60,14 @@
         <strong>Open a file from the workspace.</strong>
         <span>Your tabs and editor position persist when Shelley reloads.</span>
       </div>
-      <div ref="containerRef" class="workspace-monaco" :class="{ hidden: !activePath || !!error }" />
+      <div
+        ref="containerRef"
+        class="workspace-monaco"
+        :class="{ hidden: !activePath || !!error }"
+      />
     </div>
 
-    <Modal
-      :is-open="!!pendingClosePath"
-      title="Unsaved changes"
-      @close="pendingClosePath = null"
-    >
+    <Modal :is-open="!!pendingClosePath" title="Unsaved changes" @close="pendingClosePath = null">
       <p>
         {{ pendingClosePath ? relativePath(pendingClosePath) : "This file" }} has unsaved changes.
       </p>
@@ -87,6 +87,10 @@ import Button from "primevue/button";
 import Modal from "./Modal.vue";
 import { api } from "../../services/api";
 import { loadMonaco } from "../../services/monaco";
+import {
+  followScreenReaderMode,
+  monacoAccessibilitySupport,
+} from "../composables/monacoScreenReader";
 import { isDarkModeActive } from "../../services/theme";
 
 const props = withDefaults(
@@ -133,13 +137,23 @@ function basename(path: string) {
   return path.split("/").filter(Boolean).pop() || path;
 }
 
+let stopFollowingScreenReader: (() => void) | null = null;
+// VoiceOver names the editor by the file in it.
+function editorAriaLabel() {
+  return activePath.value ? `Editing ${relativePath(activePath.value)}` : "File editor";
+}
+watch(activePath, () => editor.value?.updateOptions({ ariaLabel: editorAriaLabel() }));
+
 function relativePath(path: string) {
   const root = props.cwd.replace(/\/+$/, "") + "/";
   return path.startsWith(root) ? path.slice(root.length) : path;
 }
 
 function persistTabs() {
-  localStorage.setItem(storageKey(), JSON.stringify({ tabs: tabs.value, active: activePath.value }));
+  localStorage.setItem(
+    storageKey(),
+    JSON.stringify({ tabs: tabs.value, active: activePath.value }),
+  );
 }
 
 function restoreTabs() {
@@ -150,7 +164,9 @@ function restoreTabs() {
   if (!raw) return;
   try {
     const stored = JSON.parse(raw) as { tabs?: string[]; active?: string };
-    tabs.value = Array.isArray(stored.tabs) ? stored.tabs.filter((path) => typeof path === "string") : [];
+    tabs.value = Array.isArray(stored.tabs)
+      ? stored.tabs.filter((path) => typeof path === "string")
+      : [];
     activePath.value =
       (stored.active && tabs.value.includes(stored.active) ? stored.active : tabs.value[0]) || null;
   } catch (cause) {
@@ -170,8 +186,10 @@ async function ensureEditor() {
     insertSpaces: true,
     scrollBeyondLastLine: false,
     wordWrap: "off",
-    accessibilitySupport: "auto",
+    accessibilitySupport: monacoAccessibilitySupport(),
+    ariaLabel: editorAriaLabel(),
   });
+  stopFollowingScreenReader = followScreenReaderMode(editor.value);
   editorKeyListener = editor.value.onKeyDown((event) => {
     if (event.keyCode !== monaco?.KeyCode.Tab) return;
     event.preventDefault();
@@ -190,7 +208,11 @@ function focusAdjacentElement(backward: boolean) {
   const focusable = Array.from(document.querySelectorAll<HTMLElement>(focusableSelector)).filter(
     (element) => {
       const style = window.getComputedStyle(element);
-      return style.display !== "none" && style.visibility !== "hidden" && element.getClientRects().length > 0;
+      return (
+        style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        element.getClientRects().length > 0
+      );
     },
   );
   const currentIndex = focusable.indexOf(current);
@@ -373,6 +395,7 @@ onBeforeUnmount(() => {
   }
   editorKeyListener?.dispose();
   editorKeyListener = null;
+  stopFollowingScreenReader?.();
   contentListener?.dispose();
   editor.value?.dispose();
   for (const model of models.values()) model.dispose();
