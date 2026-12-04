@@ -348,3 +348,100 @@ func TestHerdWatcherMarksALinkedConversationThatNeedsTheUser(t *testing.T) {
 		t.Fatalf("the cleared set is broadcast without a transition: %+v", frame.HerdAttention)
 	}
 }
+
+// addLinkedMember adds a member running bash whose conversation's last
+// message is an agent turn that ended, so the conversation waits on the user.
+// The member's command ends when the test writes to the returned fifo.
+func addLinkedMember(t *testing.T, srv *Server, database *db.DB, herdID, label string) (herdMemberAPI, string) {
+	t.Helper()
+	conv, err := database.CreateConversation(t.Context(), nil, true, nil, nil, db.ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.CreateMessage(t.Context(), db.CreateMessageParams{
+		ConversationID: conv.ConversationID,
+		Type:           db.MessageTypeAgent,
+		LLMData: llm.Message{
+			Role:      llm.MessageRoleAssistant,
+			Content:   []llm.Content{{Type: llm.ContentTypeText, Text: "Done."}},
+			EndOfTurn: true,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	command, fifo := fifoCommand(t, "exit 0")
+	body, _ := json.Marshal(map[string]any{
+		"label":           label,
+		"recipe":          recipeAPI{Command: command, Cwd: t.TempDir(), Env: map[string]string{}},
+		"conversation_id": conv.ConversationID,
+	})
+	req := httptest.NewRequest("POST", "/api/herds/"+herdID+"/members", bytes.NewReader(body))
+	req.SetPathValue("herd_id", herdID)
+	rec := httptest.NewRecorder()
+	srv.handleAddMemberRoute(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("add member: %d %s", rec.Code, rec.Body.String())
+	}
+	var m herdMemberAPI
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m, fifo
+}
+
+func TestHerdWatcherOpeningAMemberWhoseConversationWaitsIsSilent(t *testing.T) {
+	for _, baseline := range []bool{true, false} {
+		name := "not seen before"
+		if baseline {
+			name = "seen before"
+		}
+		t.Run(name, func(t *testing.T) {
+			srv, database, _ := newTestServer(t)
+			served := make(chan struct{})
+			srv.terminals.SetSpawner(exitRecordingSpawner(served))
+			w := manualHerdWatch(srv)
+			herdID := createTestHerd(t, srv, "agents")
+			m, fifo := addLinkedMember(t, srv, database, herdID, "reviewer")
+			t0 := time.Now()
+			if baseline {
+				mustCheck(t, w, t0)
+			}
+			openTestMember(t, srv, herdID, m.ID)
+			t.Cleanup(func() {
+				_ = os.WriteFile(fifo, []byte("done\n"), 0o600)
+				<-served
+			})
+			if _, transitions := mustCheck(t, w, t0.Add(time.Second)); len(transitions) != 0 {
+				t.Fatalf("opening a member whose conversation already waits is not an event: %+v", transitions)
+			}
+		})
+	}
+}
+
+func TestHerdWatcherKeepsAnOpenThatLandsDuringAPass(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	served := make(chan struct{})
+	srv.terminals.SetSpawner(exitRecordingSpawner(served))
+	w := manualHerdWatch(srv)
+	herdID := createTestHerd(t, srv, "quick")
+	m := addRecipeMember(t, srv, herdID, "lint", recipeAPI{Command: "exit 5", Cwd: t.TempDir(), Env: map[string]string{}})
+	t0 := time.Now()
+	mustCheck(t, w, t0)
+
+	// A pass reads before the open and records after it.
+	w.mu.Lock()
+	start := w.opens
+	w.mu.Unlock()
+	observations, err := w.observe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	openTestMember(t, srv, herdID, m.ID)
+	<-served
+	w.apply(t0.Add(time.Second), start, observations)
+
+	_, transitions := mustCheck(t, w, t0.Add(2*time.Second))
+	if len(transitions) != 1 || transitions[0].Kind != "exited" || *transitions[0].ExitCode != 5 {
+		t.Fatalf("an exit right after an open during a pass is still an exit: %+v", transitions)
+	}
+}

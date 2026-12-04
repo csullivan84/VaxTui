@@ -59,7 +59,12 @@ type herdMemberWatch struct {
 	grewAt     time.Time
 	waiting    bool
 	needsUser  bool
-	mark       *HerdAttentionItem
+	// needsUserUnknown is set on an entry made by opened for a member not
+	// seen before: the next pass takes the conversation state as a baseline.
+	needsUserUnknown bool
+	// openedGen is the watcher's open count when opened made this entry.
+	openedGen uint64
+	mark      *HerdAttentionItem
 }
 
 type herdWatcher struct {
@@ -71,6 +76,9 @@ type herdWatcher struct {
 	// found nothing open to look once more before it stops.
 	running bool
 	poked   bool
+	// opens counts calls to opened. A pass keeps an entry opened after it
+	// began reading, since its observation predates the new terminal.
+	opens uint64
 }
 
 func newHerdWatcher(s *Server) *herdWatcher {
@@ -136,10 +144,20 @@ func (w *herdWatcher) observe(ctx context.Context) ([]herdObservation, error) {
 // check runs one pass at now. It reports whether any member's terminal is
 // open and returns the new marks, which it has broadcast.
 func (w *herdWatcher) check(ctx context.Context, now time.Time) (bool, []HerdAttentionItem, error) {
+	w.mu.Lock()
+	start := w.opens
+	w.mu.Unlock()
 	observations, err := w.observe(ctx)
 	if err != nil {
 		return false, nil, err
 	}
+	open, transitions := w.apply(now, start, observations)
+	return open, transitions, nil
+}
+
+// apply records a pass's observations, read after the watcher's open count
+// was start, and broadcasts what changed.
+func (w *herdWatcher) apply(now time.Time, start uint64, observations []herdObservation) (bool, []HerdAttentionItem) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	open := false
@@ -149,12 +167,19 @@ func (w *herdWatcher) check(ctx context.Context, now time.Time) (bool, []HerdAtt
 	for _, o := range observations {
 		id := o.item.MemberID
 		seen[id] = true
-		open = open || o.alive
 		prev := w.members[id]
+		if prev != nil && prev.openedGen > start {
+			open = open || prev.alive
+			continue // opened while this pass was reading; the next pass sees it
+		}
+		open = open || o.alive
 		cur := &herdMemberWatch{terminalID: o.terminal, alive: o.alive, logSize: o.logSize, needsUser: o.needsUser, grewAt: now}
 		w.members[id] = cur
 		if prev == nil {
 			continue // first sight is a baseline, never an event
+		}
+		if prev.needsUserUnknown {
+			prev.needsUser = o.needsUser
 		}
 		cur.mark = prev.mark
 		if o.alive && o.terminal == prev.terminalID && o.logSize == prev.logSize {
@@ -198,7 +223,7 @@ func (w *herdWatcher) check(ctx context.Context, now time.Time) (bool, []HerdAtt
 	for i := range transitions {
 		w.broadcastLocked(&transitions[i])
 	}
-	return open, transitions, nil
+	return open, transitions
 }
 
 // markEnded reports whether the condition behind a mark is over.
@@ -262,10 +287,21 @@ func (w *herdWatcher) acknowledge(memberID string) {
 }
 
 // opened records a member's new terminal as alive and starts the loop, so a
-// command that exits before the next pass still counts as an exit.
+// command that exits before the next pass still counts as an exit. The linked
+// conversation's state carries over, so opening a member whose conversation
+// already waits on the user is not a new needs_user event.
 func (w *herdWatcher) opened(memberID, terminalID string) {
 	w.mu.Lock()
-	w.members[memberID] = &herdMemberWatch{terminalID: terminalID, alive: true, grewAt: time.Now()}
+	w.opens++
+	next := &herdMemberWatch{terminalID: terminalID, alive: true, grewAt: time.Now(), openedGen: w.opens}
+	if prev := w.members[memberID]; prev != nil {
+		next.needsUser = prev.needsUser
+		next.needsUserUnknown = prev.needsUserUnknown
+		next.mark = prev.mark
+	} else {
+		next.needsUserUnknown = true
+	}
+	w.members[memberID] = next
 	w.mu.Unlock()
 	w.ensureRunning()
 }
