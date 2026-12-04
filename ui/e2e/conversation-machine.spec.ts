@@ -28,7 +28,9 @@ test.describe("Move to another machine", () => {
     const here = dialog.getByRole("radio", { name: "This host" });
     await expect(here).toBeFocused();
     await expect(here).toBeChecked();
-    await expect(dialog.getByRole("group", { name: "Where this conversation works" })).toBeVisible();
+    await expect(
+      dialog.getByRole("group", { name: "Where this conversation works" }),
+    ).toBeVisible();
 
     await dialog.getByRole("radio", { name: "An SSH host" }).check();
     await dialog.getByRole("textbox", { name: "SSH host" }).fill("-oProxyCommand=touch /tmp/x");

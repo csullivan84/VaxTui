@@ -4,7 +4,8 @@
      workspace mode; here it opens from the overflow menu and the command
      palette. The server checks the host and directory before anything moves;
      its refusal is shown and spoken as an alert. A move is announced: where the
-     conversation now works. -->
+     conversation now works. While it moves, every control keeps its focus
+     (readonly, aria-disabled) rather than being disabled under VoiceOver. -->
 <template>
   <Modal :is-open="true" title="Move to another machine" @close="emit('close')">
     <form id="conversation-machine-form" class="conversation-machine-form" @submit.prevent="move">
@@ -18,18 +19,11 @@
             type="radio"
             name="conversation-machine-where"
             value="here"
-            :disabled="moving"
           />
           This host
         </label>
         <label>
-          <input
-            v-model="where"
-            type="radio"
-            name="conversation-machine-where"
-            value="ssh"
-            :disabled="moving"
-          />
+          <input v-model="where" type="radio" name="conversation-machine-where" value="ssh" />
           An SSH host
         </label>
       </fieldset>
@@ -42,7 +36,7 @@
           spellcheck="false"
           placeholder="lifecore-a, or user@host"
           aria-describedby="conversation-machine-host-help"
-          :disabled="moving"
+          :readonly="moving"
         />
         <p id="conversation-machine-host-help" class="conversation-machine-help">
           This host's own SSH configuration and keys reach it.
@@ -57,12 +51,18 @@
         autocomplete="off"
         spellcheck="false"
         :placeholder="where === 'ssh' ? '/home/me/project' : 'the directory it had here'"
-        :disabled="moving"
+        :readonly="moving"
       />
       <p v-if="error" class="error-line" role="alert">{{ error }}</p>
     </form>
     <template #footer>
-      <Button label="Cancel" text severity="secondary" :disabled="moving" @click="emit('close')" />
+      <Button
+        label="Cancel"
+        text
+        severity="secondary"
+        :aria-disabled="moving ? 'true' : undefined"
+        @click="!moving && emit('close')"
+      />
       <Button
         type="submit"
         form="conversation-machine-form"
