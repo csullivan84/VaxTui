@@ -2248,7 +2248,13 @@ async function handleSubmit(e: Event) {
         invalidateSkills();
         setMessage("");
         emit("draft-cleared");
-        if (!("ontouchstart" in window)) requestAnimationFrame(() => textareaRef.value?.focus());
+        if (!("ontouchstart" in window)) {
+          // A command that opened a dialog (/rename, /tag) leaves focus there.
+          requestAnimationFrame(() => {
+            if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+            textareaRef.value?.focus();
+          });
+        }
       });
     } catch {
       // Keep the message on error so user can retry.

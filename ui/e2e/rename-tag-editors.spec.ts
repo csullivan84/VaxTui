@@ -22,9 +22,19 @@ function countSuggestionRequests(page: Page) {
   return () => count;
 }
 
-async function runCommand(page: Page, command: string) {
+// Runs a command that opens an editor, and checks focus stays in the editor
+// once the composer has had a frame to take it back after the send.
+async function openEditor(page: Page, command: string, title: string) {
   await page.getByTestId("message-input").fill(command);
   await page.getByTestId("send-button").click();
+  const dialog = page.getByRole("dialog", { name: title });
+  await expect(dialog).toBeVisible();
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  await expect(page.getByTestId("message-input")).not.toBeFocused();
+  expect(await dialog.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  return dialog;
 }
 
 test("with suggestions off, the editors offer none and Save persists", async ({
@@ -41,8 +51,7 @@ test("with suggestions off, the editors offer none and Save persists", async ({
   await page.goto(`/c/${slug}`);
   await expect(page.getByTestId("message").first()).toBeVisible();
 
-  await runCommand(page, "/rename");
-  const dialog = page.getByRole("dialog", { name: "Rename chat" });
+  const dialog = await openEditor(page, "/rename", "Rename chat");
   const name = dialog.getByRole("textbox", { name: "Chat name" });
   await expect(name).toBeFocused();
   await expect(name).toHaveValue(slug);
@@ -59,8 +68,7 @@ test("with suggestions off, the editors offer none and Save persists", async ({
     .toBe(renamed);
   expect(await spoken()).toContain(`Renamed to ${renamed}.`);
 
-  await runCommand(page, "/tag");
-  const tags = page.getByRole("dialog", { name: "Edit tags" });
+  const tags = await openEditor(page, "/tag", "Edit tags");
   await expect(tags.getByRole("button", { name: "Suggest tags" })).toHaveCount(0);
   const input = tags.getByRole("textbox", { name: "New tag" });
   await input.fill("#garden");
@@ -105,8 +113,7 @@ test("with suggestions on, opening asks nothing and a suggestion only changes th
   await page.goto(`/c/${slug}`);
   await expect(page.getByTestId("message").first()).toBeVisible();
 
-  await runCommand(page, "/rename");
-  const dialog = page.getByRole("dialog", { name: "Rename chat" });
+  const dialog = await openEditor(page, "/rename", "Rename chat");
   const suggest = dialog.getByRole("button", { name: "Suggest a new name" });
   await expect(suggest).toBeVisible();
   expect(suggestionRequests()).toBe(0);
@@ -120,8 +127,7 @@ test("with suggestions on, opening asks nothing and a suggestion only changes th
   const stored = await (await request.get(`/api/conversation/${conversationId}`)).json();
   expect(stored.conversation.slug).toBe(slug);
 
-  await runCommand(page, "/tag");
-  const tags = page.getByRole("dialog", { name: "Edit tags" });
+  const tags = await openEditor(page, "/tag", "Edit tags");
   await expect(tags.getByRole("button", { name: "Suggest tags" })).toBeVisible();
   expect(suggestionRequests()).toBe(1);
   await tags.getByRole("button", { name: "Suggest tags" }).click();
