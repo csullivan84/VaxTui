@@ -454,6 +454,9 @@ func TestGoalRunAnnouncesItsEndOnce(t *testing.T) {
 			waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == tc.want })
 			waitForGoalSettled(t, server, id)
 			waitForIdle(t, server, id)
+			// The turn end that found the goal stopped may still be on its
+			// way: it goes out with the idle state, apart from the goal step.
+			waitFor(t, 10*time.Second, func() bool { return turnEnds.count() >= 1 })
 			if n := turnEnds.count(); n != 1 {
 				t.Fatalf("turn-end notifications = %d, want 1", n)
 			}
