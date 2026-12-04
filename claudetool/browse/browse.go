@@ -870,8 +870,8 @@ Device/display emulation, network monitoring, accessibility, and profiling:
 - emulate_device(device)
 - emulate_custom(width, height, device_scale_factor?, mobile?, touch?)
 - emulate_color_scheme(color_scheme): set prefers-color-scheme to light or dark (the OS
-  dark mode setting) for this and later pages until changed; system clears it (headless
-  Chromium reports light). Pages that choose their theme only on load need a navigate.
+  dark mode setting) for this and later pages until changed; system clears it (back to the
+  browser's own scheme). Pages that choose their theme only on load need a navigate.
   To check both themes, screenshot after each setting.
 - emulate_media(media?)
 - network_get_log(limit?, filter?)

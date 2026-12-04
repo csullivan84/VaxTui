@@ -219,6 +219,17 @@ type colorSchemeEnv struct {
 	tools *BrowseTools
 	tool  *llm.Tool
 	url   string
+	// own is the browser's own color scheme, "light" or "dark", measured
+	// before any emulation: headless Chrome follows the system appearance.
+	own string
+}
+
+// ownColors are the body and square colors of the browser's own scheme.
+func (e *colorSchemeEnv) ownColors() (body, square [3]uint8) {
+	if e.own == "dark" {
+		return black, blue
+	}
+	return white, yellow
 }
 
 // newColorSchemeEnv serves colorSchemePage and opens it, skipping the test if
@@ -245,6 +256,10 @@ func newColorSchemeEnv(t *testing.T) *colorSchemeEnv {
 		}
 		t.Fatalf("navigate: %v", out.Error)
 	}
+	e.own = "light"
+	if e.eval(t, `matchMedia("(prefers-color-scheme: dark)").matches`) == "true" {
+		e.own = "dark"
+	}
 	return e
 }
 
@@ -268,16 +283,6 @@ func (e *colorSchemeEnv) wantMatches(t *testing.T, query string, want bool) {
 	t.Helper()
 	if got := e.eval(t, fmt.Sprintf("matchMedia(%q).matches", query)); got != fmt.Sprint(want) {
 		t.Fatalf("matchMedia(%q).matches = %s, want %v", query, got, want)
-	}
-}
-
-// needLightDefault skips a test that expects the browser's own color scheme
-// to be light. Headless Chrome follows the system appearance, so on a Mac in
-// dark mode it is dark.
-func (e *colorSchemeEnv) needLightDefault(t *testing.T) {
-	t.Helper()
-	if e.eval(t, `matchMedia("(prefers-color-scheme: dark)").matches`) == "true" {
-		t.Skip("the browser's own color scheme is dark (the system is in dark mode); this test needs a light default")
 	}
 }
 
@@ -332,14 +337,14 @@ func (e *colorSchemeEnv) screenshot(t *testing.T, scheme string, body, square [3
 // Not parallel: shares browser process via NewBrowseTools.
 func TestEmulateColorScheme(t *testing.T) {
 	e := newColorSchemeEnv(t)
-	e.needLightDefault(t)
+	ownBody, ownSquare := e.ownColors()
 	// Same server, different origin: emulation must survive cross-origin navigation.
 	otherOrigin := strings.Replace(e.url, "127.0.0.1", "localhost", 1)
 	dark := "(prefers-color-scheme: dark)"
 
-	e.wantMatches(t, dark, false)
-	e.wantMatches(t, "(prefers-color-scheme: light)", true)
-	e.screenshot(t, "", white, yellow)
+	e.wantMatches(t, dark, e.own == "dark")
+	e.wantMatches(t, "(prefers-color-scheme: light)", e.own == "light")
+	e.screenshot(t, "", ownBody, ownSquare)
 
 	// The tool returns once the page shows the new theme, fade included.
 	if out := e.run(t, `{"action":"emulate_color_scheme","color_scheme":"dark"}`); !strings.Contains(out, "prefers-color-scheme: dark") {
@@ -372,10 +377,10 @@ func TestEmulateColorScheme(t *testing.T) {
 	e.wantMatches(t, dark, true)
 	e.screenshot(t, "dark", black, blue)
 
-	if out := e.run(t, `{"action":"emulate_color_scheme","color_scheme":"system"}`); !strings.Contains(out, "prefers-color-scheme: light") {
-		t.Errorf("emulate_color_scheme system output %q does not report the resulting scheme", out)
+	if out := e.run(t, `{"action":"emulate_color_scheme","color_scheme":"system"}`); !strings.Contains(out, "prefers-color-scheme: "+e.own) {
+		t.Errorf("emulate_color_scheme system output %q does not report the browser's own scheme, %s", out, e.own)
 	}
-	e.screenshot(t, "", white, yellow)
+	e.screenshot(t, "", ownBody, ownSquare)
 }
 
 // TestEmulateColorSchemeBusyPage checks that a change a busy page can't take
@@ -443,7 +448,7 @@ func TestEmulateColorSchemeUnsent(t *testing.T) {
 // and one whose change listener never returns.
 func TestEmulateColorSchemeStuckPage(t *testing.T) {
 	e := newColorSchemeEnv(t)
-	e.needLightDefault(t)
+	e.run(t, `{"action":"emulate_color_scheme","color_scheme":"light"}`)
 	e.run(t, fmt.Sprintf(`{"action":"navigate","url":%q}`, e.url+"?fade=5000"))
 	e.fail(t, `{"action":"emulate_color_scheme","color_scheme":"dark","timeout":"300ms"}`, "color_scheme is now dark, but the page did not show it in time")
 	e.run(t, fmt.Sprintf(`{"action":"navigate","url":%q,"timeout":"1s"}`, e.url))
@@ -461,16 +466,16 @@ func TestEmulateColorSchemeStuckPage(t *testing.T) {
 // change the scheme it reports.
 func TestEmulateColorSchemeHostilePage(t *testing.T) {
 	e := newColorSchemeEnv(t)
-	e.needLightDefault(t)
 	e.run(t, fmt.Sprintf(`{"action":"navigate","url":%q}`, e.url+"?hostile"))
 	if out := e.run(t, `{"action":"emulate_color_scheme","color_scheme":"dark"}`); !strings.Contains(out, "prefers-color-scheme: dark") {
 		t.Errorf("emulate_color_scheme dark output %q does not report dark", out)
 	}
 	e.screenshot(t, "dark", black, blue)
-	if out := e.run(t, `{"action":"emulate_color_scheme","color_scheme":"system"}`); !strings.Contains(out, "prefers-color-scheme: light") {
-		t.Errorf("emulate_color_scheme system output %q does not report light", out)
+	if out := e.run(t, `{"action":"emulate_color_scheme","color_scheme":"system"}`); !strings.Contains(out, "prefers-color-scheme: "+e.own) {
+		t.Errorf("emulate_color_scheme system output %q does not report the browser's own scheme, %s", out, e.own)
 	}
-	e.screenshot(t, "", white, yellow)
+	ownBody, ownSquare := e.ownColors()
+	e.screenshot(t, "", ownBody, ownSquare)
 }
 
 // TestColorSchemeInputErrors checks that bad color scheme and media inputs are
