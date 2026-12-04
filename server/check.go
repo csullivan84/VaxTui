@@ -162,7 +162,7 @@ func decodeLLM(m generated.Message) (llm.Message, bool) {
 
 // checkFigure matches a figure: digits, with an optional currency sign,
 // separators, decimals and percent sign.
-var checkFigure = regexp.MustCompile(`[$£€]?\d[\d,]*(?:\.\d+)?%?`)
+var checkFigure = regexp.MustCompile(`[$£€]?\d+(?:[.,]\d+)*%?`)
 
 // checkPrompt asks for the check, naming the answer's figures that appear
 // nowhere in the tool output.

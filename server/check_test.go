@@ -136,3 +136,12 @@ func TestCheckCommandRefusedMidTurn(t *testing.T) {
 	}
 	stopConversation(t, server, id)
 }
+
+// The prompt names the answer's figures found nowhere in the tool output,
+// as written (no trailing comma).
+func TestCheckPromptNamesUnquotedFigures(t *testing.T) {
+	prompt := checkPrompt("Due Oct 30, $84.12, 3 items", "Amount Due $84.12")
+	if !strings.Contains(prompt, "found nowhere in the tool output: 30, 3\n") {
+		t.Fatalf("prompt = %q, want 30 and 3 named", prompt)
+	}
+}
