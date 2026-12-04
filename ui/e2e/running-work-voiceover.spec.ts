@@ -17,6 +17,20 @@ async function captureSpeech(page: Page) {
   return () => page.evaluate(() => (window as Window & { spoken?: string[] }).spoken ?? []);
 }
 
+// Every text the status announcer shows. It holds one message at a time, and
+// the predictable model's instant replies replace it faster than a poll.
+async function captureAnnouncer(page: Page) {
+  await page.addInitScript(() => {
+    const heard: string[] = [];
+    (window as Window & { heard?: string[] }).heard = heard;
+    new MutationObserver(() => {
+      const text = document.querySelector('[data-testid="status-announcer"]')?.textContent?.trim();
+      if (text && text !== heard[heard.length - 1]) heard.push(text);
+    }).observe(document, { subtree: true, childList: true, characterData: true });
+  });
+  return () => page.evaluate(() => (window as Window & { heard?: string[] }).heard ?? []);
+}
+
 async function runPalette(page: Page, title: string) {
   await page.keyboard.press("ControlOrMeta+k");
   await page.locator(".command-palette-input").fill(title);
@@ -25,6 +39,7 @@ async function runPalette(page: Page, title: string) {
 
 test("running work is one named landmark that the palette focuses", async ({ page, request }) => {
   const spoken = await captureSpeech(page);
+  const heard = await captureAnnouncer(page);
   const { conversationId, slug } = await createConversationViaAPIWithDetails(
     request,
     "echo: ready",
@@ -62,9 +77,15 @@ test("running work is one named landmark that the palette focuses", async ({ pag
     const stop = strip.getByRole("button", { name: "Stop command: echo ready; sleep 600" });
     await stop.focus();
     await page.keyboard.press("Enter");
-    await expect(announcer).toContainText("Command stopped: echo ready; sleep 600.", {
-      timeout: 15000,
-    });
+    await expect
+      .poll(
+        async () =>
+          (await heard()).some((t) => t.includes("Command stopped: echo ready; sleep 600.")),
+        {
+          timeout: 15000,
+        },
+      )
+      .toBe(true);
   } finally {
     const jobs = await (
       await request.get(`/api/conversation/${conversationId}/background-jobs`)

@@ -86,10 +86,10 @@
         </svg>
         <span class="status-stop-label">{{ cancelling ? "Cancelling..." : "Stop" }}</span>
       </button>
-      <span v-else class="status-background-work" data-testid="background-work-running">
+      <template v-else>
         <span class="working-indicator" title="Background work running" aria-hidden="true" />
-        <span class="sr-only">Background work running</span>
-      </span>
+        <span class="sr-only" data-testid="background-work-running">Background work running</span>
+      </template>
     </template>
     <div
       v-else-if="interrupted"
