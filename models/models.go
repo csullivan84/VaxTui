@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -515,12 +516,19 @@ type ConfigInfo interface {
 	ConfigDetails() map[string]string
 }
 
-// loggingService wraps an llm.Service with request/usage logging.
+// loggingService wraps an llm.Service with request/usage logging. For
+// DB-backed custom models it also prefixes request errors with
+// customModelErrorPrefix, so every caller can tell that the failing request
+// went out with the custom model's own API key.
 type loggingService struct {
-	service  llm.Service
-	logger   *slog.Logger
-	modelID  string
-	provider Provider
+	service     llm.Service
+	logger      *slog.Logger
+	modelID     string
+	provider    Provider
+	source      string
+	sourceID    string
+	displayName string
+	baseURL     string
 }
 
 func (l *loggingService) Do(ctx context.Context, request *llm.Request) (*llm.Response, error) {
@@ -539,6 +547,9 @@ func (l *loggingService) Do(ctx context.Context, request *llm.Request) (*llm.Res
 		}
 		logAttrs = append(logAttrs, "error", err)
 		l.logger.Error("LLM request failed", logAttrs...)
+		if l.source == SourceCustomLabel && l.sourceID == "" {
+			err = &llm.AnnotatedError{Note: customModelErrorPrefix(l.displayName, l.modelID, l.baseURL), Err: err}
+		}
 		return response, err
 	}
 
@@ -568,6 +579,17 @@ func (l *loggingService) Do(ctx context.Context, request *llm.Request) (*llm.Res
 		}
 	}
 	return response, err
+}
+
+// customModelErrorPrefix names a custom model and where to change it. It never
+// includes the model's API key.
+func customModelErrorPrefix(displayName, modelID, baseURL string) string {
+	host := baseURL
+	if u, err := url.Parse(baseURL); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return fmt.Sprintf("custom model %q (id %s, host %s) used its own API key; edit or remove it under Manage models in the model picker",
+		displayName, modelID, host)
 }
 
 func (l *loggingService) CacheTTL() time.Duration { return llm.CacheTTL(l.service) }
@@ -778,12 +800,18 @@ func (m *Manager) GetService(modelID string) (llm.Service, error) {
 	return m.loggedService(entry), nil
 }
 
+// loggedService always wraps, even without a logger, so custom-model errors
+// carry their prefix regardless of logging configuration.
 func (m *Manager) loggedService(entry serviceEntry) llm.Service {
 	return &loggingService{
-		service:  entry.service,
-		logger:   m.logger,
-		modelID:  entry.modelID,
-		provider: entry.provider,
+		service:     entry.service,
+		logger:      m.logger,
+		modelID:     entry.modelID,
+		provider:    entry.provider,
+		source:      entry.source,
+		sourceID:    entry.sourceID,
+		displayName: entry.displayName,
+		baseURL:     entry.baseURL,
 	}
 }
 
