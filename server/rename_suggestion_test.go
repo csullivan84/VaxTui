@@ -29,7 +29,7 @@ func (s *namingTestService) Do(_ context.Context, req *llm.Request) (*llm.Respon
 	return &llm.Response{Content: llm.TextContent("chapter-based-chat-naming")}, nil
 }
 
-func TestRenameSuggestionUsesWorkhorseWithoutReasoning(t *testing.T) {
+func TestRenameSuggestionUsesWorkhorseAtLeastReasoning(t *testing.T) {
 	database, cleanup := setupTestDB(t)
 	t.Cleanup(cleanup)
 	ctx := t.Context()
@@ -54,10 +54,14 @@ func TestRenameSuggestionUsesWorkhorseWithoutReasoning(t *testing.T) {
 	conversation := &namingTestService{Service: predictable.NewService()}
 	workhorse := &namingTestService{Service: predictable.NewService()}
 	built := []models.Built{{ID: "gpt-6-sol", Provider: models.ProviderOpenAI, Service: conversation}}
-	for _, mode := range []string{"absent", "present"} {
+	want := map[string]llm.ThinkingLevel{"requires reasoning": llm.ThinkingLevelLow, "supports off": llm.ThinkingLevelOff}
+	for _, mode := range []string{"absent", "requires reasoning", "supports off"} {
 		candidates := built
 		if mode != "absent" {
-			workhorse.levels = []llm.ThinkingLevel{llm.ThinkingLevelLow, llm.ThinkingLevelOff}
+			workhorse.levels = []llm.ThinkingLevel{llm.ThinkingLevelLow, llm.ThinkingLevelMedium}
+			if mode == "supports off" {
+				workhorse.levels = append(workhorse.levels, llm.ThinkingLevelOff)
+			}
 			candidates = append(candidates, models.Built{ID: "gpt-6-luna", Provider: models.ProviderOpenAI, Service: workhorse})
 		}
 		registry, err := models.NewManager(&models.Config{Models: candidates})
@@ -76,11 +80,12 @@ func TestRenameSuggestionUsesWorkhorseWithoutReasoning(t *testing.T) {
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"slug":"chapter-based-chat-naming"`) {
 			t.Fatalf("suggestion response status %d: %s", w.Code, w.Body)
 		}
+		// A model that cannot turn thinking off gets its lowest level.
+		if req := workhorse.request; req.ThinkingLevel != want[mode] || len(req.Tools) != 0 || conversation.request != nil {
+			t.Fatalf("workhorse %s: want only a workhorse request at %v without tools, got %v", mode, want[mode], req.ThinkingLevel)
+		}
 	}
 	req := workhorse.request
-	if req == nil || req.ThinkingLevel != llm.ThinkingLevelOff || len(req.Tools) != 0 || conversation.request != nil {
-		t.Fatalf("expected only a workhorse request without reasoning or tools, got %+v", req)
-	}
 	prompt := req.Messages[0].Content[0].Text
 	for _, want := range []string{"old-name", "Conversation navigation", `"m4","m6","m8"`} {
 		if !strings.Contains(prompt, want) {

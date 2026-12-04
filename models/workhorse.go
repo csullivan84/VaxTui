@@ -142,9 +142,15 @@ func (m *Manager) GetWorkhorseServiceNoFallback(conversationModelID string) (llm
 }
 
 // LowestThinkingLevel is the least thinking service accepts, for a request
-// that needs none.
+// that needs none: Off where the model allows it, else its lowest level.
 func LowestThinkingLevel(service llm.Service) llm.ThinkingLevel {
-	return workhorseThinkingLevel(service)
+	level := workhorseThinkingLevel(service)
+	if level == llm.ThinkingLevelOff && llm.SupportsReasoning(service) {
+		if levels := llm.SupportedReasoningLevels(service); len(levels) > 0 {
+			return llm.ClampThinkingLevel(llm.ThinkingLevelOff, levels)
+		}
+	}
+	return level
 }
 
 func (m *Manager) newWorkhorseService(modelID, conversationModelID string) (llm.Service, error) {
