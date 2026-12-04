@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -203,6 +204,20 @@ func TestWaitOnBusyConversationReportsItsOwnTurn(t *testing.T) {
 	// message arrives: no later round takes the message, so it runs after.
 	body = buildChatRequestBody("delay: 2", "predictable", "", true, id)
 	if err := cc.doJSON(httpClient, http.MethodPost, baseURL+"/api/conversation/"+id+"/chat", body, &resp); err != nil {
+		t.Fatal(err)
+	}
+	// The conversation can still be busy just after the first turn ends, so
+	// the delay message may be queued. Wait for its own row: its turn has
+	// started, and the next message queues behind it instead of being
+	// drained together with it into one turn.
+	delayID, _ := resp["message_id"].(string)
+	if delayID == "" {
+		t.Fatalf("chat answer %v names no message", resp)
+	}
+	started := fmt.Sprintf("%s/api/conversation/%s/stream?last_sequence_id=0", baseURL, id)
+	if err := streamConversationURL(cc, httpClient, started, func(sr streamResponseWire) bool {
+		return slices.ContainsFunc(sr.Messages, func(m messageWire) bool { return m.MessageID == delayID })
+	}); err != nil {
 		t.Fatal(err)
 	}
 	sentAfter, err := lastSequenceID(cc, httpClient, baseURL, id)
