@@ -66,6 +66,9 @@ type openAIRecordingTranscriber struct {
 	client       *http.Client
 	resolveModel func(string) (models.TranscriptionModel, error)
 	mediaRun     mediaCommandRunner
+	// checkSpend, when set, refuses a recording at the daily spend limit.
+	// Transcription is not counted toward the limit.
+	checkSpend func(context.Context) error
 }
 
 type transcriptionAPIResponse struct {
@@ -100,8 +103,13 @@ func (e *transcriptionHTTPError) Error() string {
 
 // With predictableOnly every route is ignored, as real LLM models are.
 func newOpenAIRecordingTranscriber(provider LLMProvider, predictableOnly bool) recordingTranscriber {
+	var checkSpend func(context.Context) error
+	if c, ok := provider.(spendChecker); ok {
+		checkSpend = c.CheckSpend
+	}
 	return &openAIRecordingTranscriber{
-		client: http.DefaultClient,
+		checkSpend: checkSpend,
+		client:     http.DefaultClient,
 		resolveModel: func(modelName string) (models.TranscriptionModel, error) {
 			modelProvider, ok := provider.(transcriptionModelProvider)
 			if !ok || predictableOnly {
@@ -185,6 +193,11 @@ func (t *openAIRecordingTranscriber) deepgramRoute() (models.TranscriptionModel,
 }
 
 func (t *openAIRecordingTranscriber) Transcribe(ctx context.Context, mediaPath, prompt string, keywords []string, timestamps bool) (transcriptionResult, error) {
+	if t.checkSpend != nil {
+		if err := t.checkSpend(ctx); err != nil {
+			return transcriptionResult{}, err
+		}
+	}
 	uploadPath, cleanup, err := t.prepareUpload(ctx, mediaPath)
 	if err != nil {
 		return transcriptionResult{}, err

@@ -606,11 +606,10 @@ func (s *Server) handleTestModel(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	// The test call bypasses the model manager, so it neither counts toward
-	// the daily spend nor is refused there; refuse it here at the limit.
-	if spend, ok := s.dailySpend(); ok && spend.Level == "limit" {
-		limitErr := &models.SpendLimitError{SpentUSD: spend.SpentUSD, LimitUSD: spend.LimitUSD}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "message": "Test not run: " + limitErr.Error()})
+	// The test call bypasses the model manager, so it is not counted toward
+	// the daily spend; it is refused here as the manager would refuse it.
+	if err := s.checkSpend(ctx); err != nil {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "message": "Test not run: " + err.Error()})
 		return
 	}
 	response, err := service.Do(ctx, request)

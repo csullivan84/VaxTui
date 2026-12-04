@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 
 	"shelley.exe.dev/models"
@@ -10,6 +11,21 @@ import (
 type spendReporter interface {
 	SpendStatus() (models.SpendStatus, error)
 	OnSpendChange(func(models.SpendStatus))
+}
+
+// spendChecker refuses a model call made outside the model manager, as the
+// manager refuses its own.
+type spendChecker interface {
+	CheckSpend(context.Context) error
+}
+
+// checkSpend is nil unless the model manager keeps a daily spend limit that
+// refuses new calls now (reached, or unreadable).
+func (s *Server) checkSpend(ctx context.Context) error {
+	if c, ok := s.llmManager.(spendChecker); ok {
+		return c.CheckSpend(ctx)
+	}
+	return nil
 }
 
 // watchDailySpend streams each change to the day's spend while a limit is set,

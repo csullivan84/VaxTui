@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -56,5 +57,42 @@ func TestDailySpendPricesChatCompletionsRoutes(t *testing.T) {
 				t.Fatalf("spent = %v, want an estimated $3.00", s.SpentUSD)
 			}
 		})
+	}
+}
+
+// warmOnly warms the cache and reports usage whose reply names no model.
+type warmOnly struct {
+	recordingService
+	usage llm.Usage
+}
+
+func (w *warmOnly) CacheTTL() time.Duration { return time.Minute }
+func (w *warmOnly) WarmCache(context.Context, *llm.Request) (llm.Usage, error) {
+	return w.usage, nil
+}
+
+// A cache warm whose reply names no model is priced by the route's wire
+// model, not the route id.
+func TestDailySpendPricesCacheWarmsByWireModel(t *testing.T) {
+	database := newSpendDB(t)
+	manager, err := NewManager(&Config{DB: database, Models: []Built{{
+		ID:           "provider:d29yaw==:Y2xhdWRl",
+		Provider:     ProviderAnthropic,
+		APIModelName: "claude-sonnet-4-5-20250929",
+		BaseURL:      "https://api.anthropic.com",
+		Service:      &warmOnly{usage: llm.Usage{InputTokens: 1_000_000}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, err := manager.GetService("provider:d29yaw==:Y2xhdWRl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := llm.WarmCache(t.Context(), svc, &llm.Request{}); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := manager.SpendStatus(); s.SpentUSD < 2.99 || s.SpentUSD > 3.01 {
+		t.Fatalf("spent = %v, want an estimated $3.00", s.SpentUSD)
 	}
 }

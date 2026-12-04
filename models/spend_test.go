@@ -156,3 +156,80 @@ func TestDailySpendRefusesWhenTheLimitCannotBeRead(t *testing.T) {
 		t.Fatalf("request with an unreadable limit: err = %v, calls = %d; want refused", err, svc.calls)
 	}
 }
+
+// A stored total that does not parse never refuses requests: with no limit
+// set they go through, and with a limit the day starts again from nothing.
+func TestDailySpendStartsFreshFromAnUnreadableTotal(t *testing.T) {
+	for _, limit := range []string{"", "10"} {
+		t.Run("limit "+limit, func(t *testing.T) {
+			database := newSpendDB(t)
+			if err := database.SetSetting(t.Context(), dailySpendStateKey, `{"day":`); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.SetSetting(t.Context(), DailySpendLimitSettingKey, limit); err != nil {
+				t.Fatal(err)
+			}
+			svc := &costService{usage: llm.Usage{CostUSD: 1}}
+			manager := newSpendManager(t, database, svc)
+			if err := request(t, manager); err != nil || svc.calls != 1 {
+				t.Fatalf("request with a damaged total: err = %v, calls = %d", err, svc.calls)
+			}
+			if s, err := manager.SpendStatus(); err != nil || s.SpentUSD != 1 {
+				t.Fatalf("status = %+v, %v; want $1 counted from nothing", s, err)
+			}
+		})
+	}
+}
+
+// A metered reply with no reported cost and no models.dev price is counted
+// as unpriced rather than silently as $0; the built-in test model is not.
+func TestDailySpendCountsUnpricedReplies(t *testing.T) {
+	database := newSpendDB(t)
+	svc := &costService{model: "house-model-nobody-prices", usage: llm.Usage{InputTokens: 1000, OutputTokens: 10}}
+	manager, err := NewManager(&Config{DB: database, Models: []Built{
+		{ID: "metered", Provider: ProviderAnthropic, Service: svc},
+		{ID: "builtin", Provider: ProviderBuiltIn, Service: svc},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"metered", "metered", "builtin"} {
+		s, err := manager.GetService(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Do(t.Context(), &llm.Request{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, _ := manager.SpendStatus(); s.SpentUSD != 0 || s.Unpriced != 2 {
+		t.Fatalf("status = %+v, want $0 and 2 unpriced replies", s)
+	}
+}
+
+// CheckSpend refuses a call made outside the manager at the limit and when
+// the limit cannot be read, and lets it through otherwise.
+func TestCheckSpend(t *testing.T) {
+	database := newSpendDB(t)
+	manager := newSpendManager(t, database, &costService{})
+	if err := manager.CheckSpend(t.Context()); err != nil {
+		t.Fatalf("no limit: %v", err)
+	}
+	today := time.Now().Format(time.DateOnly)
+	if err := database.SetSetting(t.Context(), dailySpendStateKey, `{"day":"`+today+`","spent_usd":11}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.SetSetting(t.Context(), DailySpendLimitSettingKey, "10"); err != nil {
+		t.Fatal(err)
+	}
+	var limitErr *SpendLimitError
+	if err := newSpendManager(t, database, &costService{}).CheckSpend(t.Context()); !errors.As(err, &limitErr) {
+		t.Fatalf("at the limit: %v, want a SpendLimitError", err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.CheckSpend(t.Context()); err == nil {
+		t.Fatal("unreadable limit: want refused")
+	}
+}

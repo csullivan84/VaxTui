@@ -542,7 +542,7 @@ func (l *loggingService) Do(ctx context.Context, request *llm.Request) (*llm.Res
 	ctx = llmhttp.WithProvider(ctx, string(l.provider))
 	response, err := l.service.Do(ctx, request)
 	if err == nil && l.spend != nil {
-		l.spend.add(ctx, response.UsageWithMeta(), l.priceModel, l.baseURL)
+		l.spend.add(ctx, response.UsageWithMeta(), l.priceModel, l.baseURL, l.provider != ProviderBuiltIn)
 	}
 	durationSeconds := time.Since(start).Seconds()
 
@@ -614,11 +614,13 @@ func (l *loggingService) WarmCache(ctx context.Context, request *llm.Request) (l
 	if err != nil {
 		return usage, err
 	}
+	// Priced before the route id fills in a missing model name, so a reply
+	// that names none is priced by the route's wire model.
+	if l.spend != nil {
+		l.spend.add(ctx, usage, l.priceModel, l.baseURL, l.provider != ProviderBuiltIn)
+	}
 	if usage.Model == "" {
 		usage.Model = l.modelID
-	}
-	if l.spend != nil {
-		l.spend.add(ctx, usage, l.priceModel, l.baseURL)
 	}
 	l.logger.Info("LLM prompt cache warmed", "model", l.modelID, "input_tokens", usage.InputTokens,
 		"cache_read_input_tokens", usage.CacheReadInputTokens,

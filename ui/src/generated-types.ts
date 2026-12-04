@@ -87,6 +87,7 @@ export interface DailySpendStatus {
   spent_usd: number;
   limit_usd: number;
   level: string;
+  unpriced: number;
 }
 
 export interface ApiMessageForTS {

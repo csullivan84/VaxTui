@@ -33,6 +33,9 @@ type SpendStatus struct {
 	// Level is "" below the warning, "warning" from 80 percent of the limit
 	// and "limit" once it is reached.
 	Level string `json:"level"`
+	// Unpriced counts today's replies with no reported cost and no models.dev
+	// price; they are not in SpentUSD.
+	Unpriced int `json:"unpriced"`
 }
 
 // ParseSpendLimit reads the daily_spend_limit_usd setting: "" is no limit (0).
@@ -65,6 +68,7 @@ func (e *SpendLimitError) RequestErrorInfo() llm.RequestErrorInfo {
 type spendState struct {
 	Day      string  `json:"day"`
 	SpentUSD float64 `json:"spent_usd"`
+	Unpriced int     `json:"unpriced,omitempty"`
 }
 
 // spendTracker keeps the day's running total in the settings table.
@@ -81,7 +85,9 @@ type spendTracker struct {
 func (t *spendTracker) today() string { return t.now().Format(time.DateOnly) }
 
 // currentLocked is the persisted total for today, loading it once. rolled
-// reports that a total from an earlier day was just dropped.
+// reports that a total from an earlier day was just dropped. A stored total
+// that does not parse is logged and today starts from nothing, so a damaged
+// row cannot refuse requests for good; the next reply rewrites it.
 func (t *spendTracker) currentLocked(ctx context.Context) (state spendState, rolled bool, err error) {
 	if !t.loaded {
 		raw, err := t.db.GetSetting(ctx, dailySpendStateKey)
@@ -90,7 +96,8 @@ func (t *spendTracker) currentLocked(ctx context.Context) (state spendState, rol
 		}
 		if raw != "" {
 			if err := json.Unmarshal([]byte(raw), &t.state); err != nil {
-				return spendState{}, false, fmt.Errorf("read the daily spend total: %w", err)
+				t.logger.Error("Unreadable daily spend total; starting today from nothing", "error", err)
+				t.state = spendState{}
 			}
 		}
 		t.loaded = true
@@ -102,11 +109,9 @@ func (t *spendTracker) currentLocked(ctx context.Context) (state spendState, rol
 	return t.state, rolled, nil
 }
 
+// statusLocked reads the limit first: with no limit set, a total that cannot
+// be read is logged and never refuses a request.
 func (t *spendTracker) statusLocked(ctx context.Context) (SpendStatus, bool, error) {
-	state, rolled, err := t.currentLocked(ctx)
-	if err != nil {
-		return SpendStatus{}, false, err
-	}
 	raw, err := t.db.GetSetting(ctx, DailySpendLimitSettingKey)
 	if err != nil {
 		return SpendStatus{}, false, fmt.Errorf("read the daily spend limit: %w", err)
@@ -115,7 +120,15 @@ func (t *spendTracker) statusLocked(ctx context.Context) (SpendStatus, bool, err
 	if err != nil {
 		return SpendStatus{}, false, err
 	}
-	status := SpendStatus{Day: state.Day, SpentUSD: state.SpentUSD, LimitUSD: limit}
+	state, rolled, err := t.currentLocked(ctx)
+	if err != nil {
+		if limit > 0 {
+			return SpendStatus{}, false, err
+		}
+		t.logger.Error("Failed to read the daily spend total", "error", err)
+		return SpendStatus{Day: t.today()}, false, nil
+	}
+	status := SpendStatus{Day: state.Day, SpentUSD: state.SpentUSD, LimitUSD: limit, Unpriced: state.Unpriced}
 	switch {
 	case limit == 0:
 	case state.SpentUSD >= limit:
@@ -154,15 +167,19 @@ func (t *spendTracker) check(ctx context.Context) error {
 
 // add records one response's cost: the provider's reported cost, else the
 // models.dev estimate for the model that served it (the route's wire model
-// and base URL when the reply names none).
-func (t *spendTracker) add(ctx context.Context, usage llm.Usage, wireModel, baseURL string) {
+// and base URL when the reply names none). A metered reply with neither is
+// counted as unpriced.
+func (t *spendTracker) add(ctx context.Context, usage llm.Usage, wireModel, baseURL string, metered bool) {
 	usd := usage.CostUSD
-	if usd <= 0 {
+	priced := usd > 0
+	if !priced {
 		if cost, ok := modelsdev.LookupCost(cmp.Or(usage.URL, baseURL), cmp.Or(usage.Model, wireModel)); ok {
 			usd = cost.Price(usage)
+			priced = true
 		}
 	}
-	if usd <= 0 {
+	tokens := usage.InputTokens + usage.OutputTokens + usage.CacheReadInputTokens + usage.CacheCreationInputTokens
+	if usd <= 0 && (priced || !metered || tokens == 0) {
 		return
 	}
 	ctx = context.WithoutCancel(ctx)
@@ -172,7 +189,11 @@ func (t *spendTracker) add(ctx context.Context, usage llm.Usage, wireModel, base
 		t.logger.Error("Failed to count model spend", "error", err)
 		return
 	}
-	t.state.SpentUSD += usd
+	if usd > 0 {
+		t.state.SpentUSD += usd
+	} else {
+		t.state.Unpriced++
+	}
 	raw, _ := json.Marshal(t.state)
 	if err := t.db.SetSetting(ctx, dailySpendStateKey, string(raw)); err != nil {
 		t.logger.Error("Failed to save the daily spend total", "error", err)
@@ -187,6 +208,15 @@ func (t *spendTracker) add(ctx context.Context, usage llm.Usage, wireModel, base
 	if notify != nil {
 		notify(status)
 	}
+}
+
+// CheckSpend refuses a model call made outside the manager, as the manager
+// refuses its own: at the limit, or when the limit cannot be checked.
+func (m *Manager) CheckSpend(ctx context.Context) error {
+	if m.spend == nil {
+		return nil
+	}
+	return m.spend.check(ctx)
 }
 
 // SpendStatus is today's estimated spend against the daily limit.

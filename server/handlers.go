@@ -2512,6 +2512,7 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 	// Held until after the early heartbeat below so the bare heartbeat stays the
 	// first frame on a caught-up stream; the snapshot itself is still always sent.
 	var hookHealthSnapshot *HookHealthStatus
+	var spendSnapshot *models.SpendStatus
 	if includeConversationListPatches && s.streamPub != nil {
 		next, status, resources, hookHealth := s.subscribeStream(ctx)
 		watchSubscription(status, "global")
@@ -2531,10 +2532,10 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 				return
 			}
 		}
-		if spend, ok := s.dailySpend(); ok && spend.LimitUSD > 0 {
-			if !writeStreamData(StreamResponse{DailySpend: &spend}) {
-				return
-			}
+		// Sent with or without a limit, so a tab that missed the limit being
+		// removed drops its old notice.
+		if spend, ok := s.dailySpend(); ok {
+			spendSnapshot = &spend
 		}
 		hookHealthSnapshot = &hookHealth
 	}
@@ -2557,6 +2558,9 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 		if !writeStreamData(StreamResponse{HookHealth: hookHealthSnapshot}) {
 			return
 		}
+	}
+	if spendSnapshot != nil && !writeStreamData(StreamResponse{DailySpend: spendSnapshot}) {
+		return
 	}
 
 	// The subscription is active before this private snapshot, so acknowledgements

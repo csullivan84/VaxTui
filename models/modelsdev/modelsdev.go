@@ -163,14 +163,6 @@ func (c *Cost) UnmarshalJSON(data []byte) error {
 // otherwise it picks the highest tier whose threshold the prompt exceeds.
 // Anthropic-style: crossing the threshold reprices the entire request, not
 // just the tokens past it. The returned Cost carries no Tiers.
-// Price is the estimated US dollar cost of one call's usage, at the rates of
-// the context tier its prompt (fresh input plus cache reads and writes) lands in.
-func (c Cost) Price(u llm.Usage) float64 {
-	in, write, read := float64(u.InputTokens), float64(u.CacheCreationInputTokens), float64(u.CacheReadInputTokens)
-	r := c.AtContext(int(in + write + read))
-	return (in*r.Input + write*r.CacheWrite + read*r.CacheRead + float64(u.OutputTokens)*r.Output) / 1e6
-}
-
 func (c Cost) AtContext(promptTokens int) Cost {
 	rates := Cost{Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite}
 	for _, t := range c.Tiers { // ascending by Context
@@ -182,6 +174,14 @@ func (c Cost) AtContext(promptTokens int) Cost {
 		}
 	}
 	return rates
+}
+
+// Price is the estimated US dollar cost of one call's usage, at the rates of
+// the context tier its prompt (fresh input plus cache reads and writes) lands in.
+func (c Cost) Price(u llm.Usage) float64 {
+	in, write, read := float64(u.InputTokens), float64(u.CacheCreationInputTokens), float64(u.CacheReadInputTokens)
+	r := c.AtContext(int(in + write + read))
+	return (in*r.Input + write*r.CacheWrite + read*r.CacheRead + float64(u.OutputTokens)*r.Output) / 1e6
 }
 
 func (c Cost) isZero() bool {
