@@ -17148,12 +17148,10 @@ kbd {
 .p-select-overlay.model-picker-panel .model-picker-group-label::after {
   display: none;
 }
+.directory-picker-recent-set:not(:first-child) > .directory-picker-recent-group,
 .p-select-overlay.model-picker-panel
   .p-select-option-group:has(.model-picker-group-label)
   + .p-select-option {
-  border-top: 1px solid var(--border);
-}
-.directory-picker-recent-set:not(:first-child) > .directory-picker-recent-group {
   border-top: 1px solid var(--border);
 }
 .p-select-overlay.model-picker-panel .model-picker-group-divider {
