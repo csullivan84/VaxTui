@@ -4,8 +4,14 @@
     <span class="generation-context-icon" aria-hidden="true">🤖</span>
     <span class="generation-context-copy model-bar-copy">
       <span class="generation-context-label">Model:</span>
-      <span class="generation-context-value model-bar-value">
+      <span
+        class="generation-context-value model-bar-value"
+        :class="{ 'model-bar-value-custom': badge }"
+      >
         <span class="model-bar-name" :title="modelTitle">{{ displayName }}</span>
+        <span v-if="badge" class="model-bar-custom-badge" :title="badge.title"
+          >{{ badge.label }}<span class="sr-only"> model at {{ badge.title }}</span></span
+        >
         <span class="model-bar-metadata">
           <span class="model-bar-reasoning">Reasoning: {{ effectiveReasoning }}</span>
           <span class="model-bar-health">Health: {{ healthText }}</span>
@@ -18,6 +24,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { prettyModelLabels } from "../../utils/modelNames";
+import { customModelBadge } from "../../utils/customModelBadge";
 import type { Model } from "../../types";
 import { modelHealthText } from "../../services/modelHealth";
 import { reasoningLevelLabel } from "./thinkingLevel";
@@ -59,6 +66,8 @@ const modelObj = computed(() => {
   );
 });
 
+const badge = computed(() => (isMixed.value ? null : customModelBadge(modelObj.value)));
+
 // A generation that ran more than one model (via a mid-generation /model
 // switch) shows "Mixed"; the full list is on hover. Otherwise show the single
 // model's display name.
@@ -73,9 +82,7 @@ const modelTitle = computed(() =>
 // The reasoning badge is always shown so a conversation never hides how much
 // thinking it actually uses. Resolve the sentinel to a concrete model default
 // whenever possible and name the provider fallback when it is unknowable.
-const effectiveReasoning = computed(
-  () => reasoningLevelLabel(props.thinkingLevel, modelObj.value),
-);
+const effectiveReasoning = computed(() => reasoningLevelLabel(props.thinkingLevel, modelObj.value));
 
 const healthText = computed(() => {
   void props.healthRevision;

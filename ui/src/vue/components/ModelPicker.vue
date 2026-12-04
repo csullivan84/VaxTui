@@ -63,6 +63,13 @@
         <span :class="['model-picker-value-name', { 'status-readout-affordance': inline }]">{{
           triggerLabel || selectedLabel
         }}</span>
+        <span
+          v-if="selectedBadge"
+          class="model-picker-custom-badge"
+          :title="inline ? undefined : selectedBadge.title"
+          >{{ selectedBadge.label
+          }}<span class="sr-only"> model at {{ selectedBadge.title }}</span></span
+        >
         <span v-if="effortText && !inline && !triggerLabel" class="model-picker-value-effort"
           >· {{ effortText }}</span
         >
@@ -83,8 +90,12 @@
       >
         <span class="model-picker-option-name">{{ option.label }}</span>
         <span
-          v-if="option.source && option.source !== dominantSource"
+          v-if="
+            option.source &&
+            (option.source_id || option.source !== dominantSource || isCustom(option))
+          "
           class="model-picker-option-source"
+          :title="isCustom(option) ? endpointHost(option.base_url) : undefined"
           >{{ option.source }}</span
         >
       </div>
@@ -326,6 +337,8 @@ import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Select from "primevue/select";
 import { statusPickerDt } from "./statusPickerDt";
 import { prettyModelLabels } from "../../utils/modelNames";
+import { customModelBadge, endpointHost } from "../../utils/customModelBadge";
+import { accountSuffixes } from "../../utils/providerAccounts";
 import { THINKING_LEVELS, type ThinkingLevel } from "./thinkingLevel";
 import { useI18n } from "../composables/i18n";
 import type { Model } from "../../types";
@@ -423,8 +436,22 @@ if (!conversations) throw new Error("ModelPicker requires ConversationsListKey")
 // ---- model list -------------------------------------------------------
 
 const labels = computed(() => prettyModelLabels(props.models));
+const sourceSuffixes = computed(() => {
+  const accounts = new Map<string, string>();
+  for (const model of props.models) {
+    if (model.source_id && model.source) accounts.set(model.source_id, model.source);
+  }
+  return accountSuffixes([...accounts].map(([id, label]) => ({ id, label })));
+});
 const decorated = computed<PickerModel[]>(() =>
-  props.models.map((m) => ({ ...m, label: labels.value.get(m.id) || m.id })),
+  props.models.map((model) => {
+    const suffix = model.source_id ? sourceSuffixes.value.get(model.source_id) : undefined;
+    return {
+      ...model,
+      source: suffix ? `${model.source} ${suffix}` : model.source,
+      label: labels.value.get(model.id) || model.id,
+    };
+  }),
 );
 
 // Source sub-labels are pure noise when every model comes from the same
@@ -497,13 +524,21 @@ const recentOptions = computed<PickerOption[]>(() => {
     });
 });
 
-// PrimeVue names each option by its bare label; recent shortcuts also set the
-// effort, so say so or they read identically to the plain model rows.
+// PrimeVue names each option by its bare label. Saved provider accounts can
+// offer the same model, so their options also name the account; recent
+// shortcuts also set the effort, so say so or they read identically to the
+// plain model rows.
 function optionPt({ context }: { context: { option: PickerOption } }) {
   const option = context.option;
-  if (option.kind !== "recent") return {};
+  const account =
+    option.source_id && option.source
+      ? `, ${option.source}`
+      : isCustom(option)
+        ? `, custom model at ${endpointHost(option.base_url)}`
+        : "";
+  if (option.kind !== "recent") return account ? { "aria-label": `${option.label}${account}` } : {};
   const effort = option.recentEffortLabel ? `, ${option.recentEffortLabel} effort` : "";
-  return { "aria-label": `${option.label}${effort}, recent` };
+  return { "aria-label": `${option.label}${account}${effort}, recent` };
 }
 
 const modelOptions = computed<PickerOption[]>(() =>
@@ -543,6 +578,13 @@ const selectedLabel = computed(
 
 // ---- reasoning effort --------------------------------------------------
 
+// A hook-supplied trigger label replaces the model label, so the badge would
+// describe a model the trigger is not showing.
+const selectedBadge = computed(() =>
+  props.triggerLabel ? null : customModelBadge(selectedModelObj.value),
+);
+const isCustom = (m: Pick<Model, "source" | "source_id" | "base_url">) =>
+  customModelBadge(m) !== null;
 const reasoningSupported = computed(() => selectedModelObj.value?.supports_reasoning !== false);
 
 // The model's default as a real, selectable level (null when the provider's

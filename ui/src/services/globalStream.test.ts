@@ -184,6 +184,7 @@ function newStream() {
   let reconnects = 0;
   const readSnapshots: unknown[] = [];
   const readUpdates: unknown[] = [];
+  let modelsChanged = 0;
   const statuses: string[] = [];
   let staleBuilds = 0;
   const handle = connectGlobalStream({
@@ -191,6 +192,9 @@ function newStream() {
     onListPatch: () => {},
     onConversationReads: (reads) => readSnapshots.push(reads),
     onConversationRead: (read) => readUpdates.push(read),
+    onModelsChanged: () => {
+      modelsChanged += 1;
+    },
     onStatusChange: (s) => statuses.push(s),
     onReconnect: () => {
       reconnects += 1;
@@ -204,6 +208,9 @@ function newStream() {
     statuses,
     readSnapshots,
     readUpdates,
+    get modelsChanged() {
+      return modelsChanged;
+    },
     get reconnects() {
       return reconnects;
     },
@@ -228,6 +235,14 @@ await run("connects on creation", () => {
   // First connect must NOT trigger a stale-backfill.
   assert(markAllStaleCalls === 0, "no markAllStale on first connect");
   assert(s.reconnects === 0, "no onReconnect on first connect");
+  s.handle.close();
+});
+
+await run("routes global model changes", () => {
+  reset();
+  const s = newStream();
+  latest().emitMessage({ models_changed: true });
+  assert(s.modelsChanged === 1, "global model change routed to App callback");
   s.handle.close();
 });
 

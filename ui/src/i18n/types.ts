@@ -219,8 +219,40 @@ export interface TranslationKeys {
   // Models Modal
   manageModels: string;
   addModel: string;
+  addModels: string;
+  accountLabelPlaceholder: string;
+  checkModels: string;
+  checkingModels: string;
+  providerNoModels: string;
+  providerChatModelCount: string;
+
   refreshModels: string;
   refreshingModels: string;
+  providerAccounts: string;
+  addProvider: string;
+  addModelSingle: string;
+  connectProvider: string;
+  editProvider: string;
+  refreshProvider: string;
+  removeProvider: string;
+  removeProviderTitle: string;
+  removeProviderConfirmation: string;
+  providerModelCount: string;
+  providerListUnavailable: string;
+  noProviderAccounts: string;
+  providerKeySaved: string;
+  providerDisplayName: string;
+  providerSaving: string;
+  removingProvider: string;
+  providerSelectionRequired: string;
+  endpointPresets: string;
+  providerCheckingAt: string;
+  providerConnectingTo: string;
+  providerConnected: string;
+  providerCloseBlocked: string;
+  providerRefreshing: string;
+  providerRefreshed: string;
+  providerRemoved: string;
   searchModels: string;
   recentModels: string;
   noModelsFound: string;
@@ -265,6 +297,7 @@ export interface TranslationKeys {
   model: string;
   displayName: string;
   nameShownInSelector: string;
+  displayNameCollisionWarning: string;
   apiKey: string;
   enterApiKey: string;
   providerApiKeyKeepExisting: string;

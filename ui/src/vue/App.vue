@@ -1703,6 +1703,7 @@ onMounted(() => {
     onConversationRead: (read) => readMarks.read(read),
     onConversationUnread: (mark) => readMarks.mark(mark, drawerCurrentConversationId.value),
     onNotificationEvent: handleNotificationEvent,
+    onModelsChanged: () => modelsRefreshTrigger.value++,
     onStatusChange: (status) => {
       streamStatus.value = status;
       streamOpen = status === "connected";
