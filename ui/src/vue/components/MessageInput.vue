@@ -934,7 +934,7 @@ function savableDraft(): string | undefined {
 // listed: they go anyway.
 const secretChips = computed(() => {
   const { text, spans } = secretPreview.preview.value;
-  if (!message.value.includes(text)) return [];
+  if (!reachesChat(message.value) || !message.value.includes(text)) return [];
   const offset = message.value.indexOf(text);
   return found(spans).map((s) => {
     const value = text.slice(s.start, s.end);
@@ -972,6 +972,11 @@ function keepFoundSecrets(value: string): boolean {
 function found(spans: SecretSpan[]): SecretSpan[] {
   return spans.filter((s) => !s.manual && !s.stored);
 }
+// A "!" command runs in a terminal as typed: it never reaches the chat API,
+// so sending it captures nothing.
+function reachesChat(value: string): boolean {
+  return !value.trimStart().startsWith("!");
+}
 watch(message, (value) => {
   if (!value.trim()) notSecrets.value = new Set();
 });
@@ -979,7 +984,8 @@ watch(message, (value) => {
 // keystroke: the check's answer, not the text, keys it.
 let announcedFindings = "";
 watch(
-  () => found(secretPreview.preview.value.spans).map((s) => s.label),
+  () =>
+    reachesChat(message.value) ? found(secretPreview.preview.value.spans).map((s) => s.label) : [],
   (labels) => {
     const key = labels.join("\n");
     if (key === announcedFindings) return;
@@ -996,7 +1002,7 @@ watch(
 /** How many secrets sending value captures, as far as the last check knows. */
 function capturedOnSend(value: string, keep: boolean): number {
   const { text, spans } = secretPreview.preview.value;
-  if (text !== value) return 0;
+  if (text !== value || !reachesChat(value)) return 0;
   return keep ? spans.length - found(spans).length : spans.length;
 }
 function announceCaptured(count: number) {

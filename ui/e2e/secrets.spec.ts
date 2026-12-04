@@ -1,10 +1,16 @@
-import { expect, test, type Page } from "@playwright/test";
-import { testWorkingDirectory } from "./helpers";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { createConversationViaAPIWithDetails, testWorkingDirectory } from "./helpers";
 
 // Secrets (server/secrets.go): what VoiceOver hears of the composer's
 // "Captured on send" row, "Don't capture", and a pill's way into the
-// Secrets modal and back. Split, so the source holds no key-shaped literal.
-const token = (tag: string) => "ghp_" + `${tag}secretVALUE0123456789abcdefABCDE`.slice(0, 36);
+// Secrets modal and back. Each token is new, so a retry finds none stored,
+// and built here, so the source holds no key-shaped literal.
+const token = (tag: string) =>
+  "ghp_" +
+  `${tag}${Date.now().toString(36)}${Math.random().toString(36).slice(2)}secretVALUE0123456789`.slice(
+    0,
+    36,
+  );
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript((cwd) => {
@@ -61,6 +67,7 @@ test("the row is announced once per finding, and Don't capture sends the text as
   const stored = await page.evaluate(() => Object.values(localStorage).join("\n"));
   expect(stored).not.toContain(value);
   expect(bodies.join("\n")).not.toContain(value);
+  expect((await heard(page)).filter((t) => t.startsWith("Secret found")).length).toBe(1);
 
   const dontCapture = row.getByRole("button", { name: "Don't capture" });
   await expect(dontCapture).toHaveAttribute("aria-pressed", "false");
@@ -75,8 +82,26 @@ test("the row is announced once per finding, and Don't capture sends the text as
   expect(await heard(page)).not.toContainEqual(expect.stringMatching(/secrets? captured/));
 });
 
+test("a ! command runs in a terminal as typed, so nothing says it will be captured", async ({
+  page,
+}) => {
+  const value = token("TERM");
+  await page.goto("/new");
+  await detected(page, () => page.getByTestId("message-input").fill(`!echo ${value}`));
+  await expect(page.getByRole("group", { name: "Secrets in this message" })).toHaveCount(0);
+  expect(await heard(page)).not.toContainEqual(expect.stringMatching(/^Secret found/));
+});
+
+async function conversationJSON(page: Page, request: APIRequestContext): Promise<string> {
+  const slug = decodeURIComponent(new URL(page.url()).pathname.replace(/^\/c\//, ""));
+  const conversation = await (await request.get(`/api/conversation-by-slug/${slug}`)).json();
+  const resp = await request.get(`/api/conversation/${conversation.conversation_id}`);
+  return JSON.stringify(await resp.json());
+}
+
 test("a captured secret becomes a pill that opens the Secrets modal on its row and gets focus back", async ({
   page,
+  request,
 }) => {
   const value = token("PILL");
   await page.goto("/new");
@@ -106,4 +131,55 @@ test("a captured secret becomes a pill that opens the Secrets modal on its row a
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(pill).toBeFocused();
+
+  // The agent reads it as the marker tells it to: `shelley secret ID` is on
+  // its PATH and prints a file holding the value, whose output comes back
+  // to the model as the marker again.
+  const marker = `shelley secret ${id} prints the path of a file holding it`;
+  const markers = async () => (await conversationJSON(page, request)).split(marker).length - 1;
+  const before = await markers();
+  await input.fill(`bash: cat "$(shelley secret ${id})"`);
+  await page.getByTestId("send-button").click();
+  await expect.poll(markers).toBeGreaterThan(before);
+  const json = await conversationJSON(page, request);
+  expect(json).not.toContain(value);
+  expect(json).not.toMatch(/command not found|No such file|expired or was deleted/);
+});
+
+// In-app, as the drawer would: the command palette's conversation search.
+async function openConversation(page: Page, slug: string) {
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByRole("combobox", { name: "Search commands and conversations" }).fill(slug);
+  await page
+    .getByRole("option", { name: new RegExp(slug) })
+    .first()
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/c/${slug}$`));
+}
+
+test("held text stays in the tab across conversation switches, and sent text doesn't come back", async ({
+  page,
+  request,
+}) => {
+  const value = token("HOLD");
+  const a = await createConversationViaAPIWithDetails(request, "echo: held a");
+  const b = await createConversationViaAPIWithDetails(request, "echo: held b");
+  await page.goto(`/c/${a.slug}`);
+  const input = page.getByTestId("message-input");
+  const text = `echo: held ${value}`;
+  await detected(page, () => input.fill(text));
+  await expect(page.getByRole("group", { name: "Secrets in this message" })).toBeVisible();
+
+  await openConversation(page, b.slug);
+  await expect(input).toHaveValue("");
+  await openConversation(page, a.slug);
+  await expect(input).toHaveValue(text);
+  const stored = await page.evaluate(() => Object.values(localStorage).join("\n"));
+  expect(stored).not.toContain(value);
+
+  await page.getByTestId("send-button").click();
+  await expect(input).toHaveValue("");
+  await openConversation(page, b.slug);
+  await openConversation(page, a.slug);
+  await expect(input).toHaveValue("");
 });
