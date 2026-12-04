@@ -10,8 +10,8 @@ import (
 )
 
 // Client holds the text streamed for each reply of one conversation, by
-// message id. It applies only the first rule in API.md: it does not handle
-// saved messages or the end of a turn.
+// message id: deltas with the same id belong to one reply, and a new id
+// starts a new one. It does not handle saved messages or the end of a turn.
 type Client map[string]*LegacyClient
 
 // Apply appends one delta's text to what its message id has streamed.
