@@ -83,7 +83,7 @@
           v-if="!isActive"
           type="button"
           class="btw-inline-action"
-          :disabled="busy"
+          v-aria-disabled="busy"
           @click="dismiss"
         >
           Dismiss
@@ -92,7 +92,7 @@
           v-if="isActive"
           type="button"
           class="btw-inline-action"
-          :disabled="busy"
+          v-aria-disabled="busy"
           @click="cancel"
         >
           Cancel
@@ -101,7 +101,7 @@
           v-if="exchange.status === 'failed' && exchange.retryable"
           type="button"
           class="btw-inline-action"
-          :disabled="busy"
+          v-aria-disabled="busy"
           @click="retry"
         >
           Retry
@@ -110,7 +110,7 @@
           v-if="canOfferSummary"
           type="button"
           class="btw-inline-action"
-          :disabled="busy"
+          v-aria-disabled="busy"
           @click="summarize"
         >
           Summarize to input
@@ -123,7 +123,7 @@
           rows="1"
           aria-label="Follow up"
           placeholder="Follow up"
-          :disabled="isActive || busy"
+          v-aria-disabled="isActive || busy"
           @keydown.enter.exact.prevent="followUp"
         />
         <button
@@ -153,6 +153,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, ref, toRef } from "vue";
 import type { BtwExchange, BtwTurn } from "../../types";
 import { api } from "../../services/api";

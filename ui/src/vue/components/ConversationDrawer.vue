@@ -512,7 +512,7 @@
           text
           size="small"
           severity="secondary"
-          :disabled="bulkBusy"
+          v-aria-disabled="bulkBusy"
           @click="undoBulk"
         />
       </div>
@@ -763,6 +763,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, nextTick, onUnmounted, provide, ref, shallowRef, watch } from "vue";
 import type {
   Conversation,

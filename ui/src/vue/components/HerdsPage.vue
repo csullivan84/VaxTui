@@ -30,13 +30,15 @@
         <template v-else>
           <Button
             label="Open all"
-            :disabled="detail.lifecycle !== 'active' || bulkBusy"
+            v-aria-disabled="bulkBusy"
+            :disabled="detail.lifecycle !== 'active'"
             @click="openAll"
           />
           <Button
             label="Close all"
             severity="secondary"
-            :disabled="detail.lifecycle !== 'active' || bulkBusy"
+            v-aria-disabled="bulkBusy"
+            :disabled="detail.lifecycle !== 'active'"
             @click="beginCloseAll"
           />
           <Button
@@ -479,6 +481,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import Button from "primevue/button";
 import Modal from "./Modal.vue";

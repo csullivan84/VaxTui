@@ -116,7 +116,7 @@
                 size="small"
                 severity="danger"
                 :label="`${pending.action === 'restore' ? 'Restore' : 'Delete'} “${p.name}”`"
-                :disabled="busy"
+                v-aria-disabled="busy"
                 data-action="confirm"
                 :aria-describedby="pending.action === 'restore' ? confirmHintId : undefined"
                 @click="pending.action === 'restore' ? restore(p.name) : remove(p.name)"
@@ -194,12 +194,18 @@
     <template v-if="draft" #footer>
       <span class="settings-modal-error" role="alert">{{ error }}</span>
       <Button severity="secondary" label="Cancel" @click="closeEditor" />
-      <Button label="Save" :loading="busy" :disabled="!canSave" @click="save" />
+      <Button
+        label="Save"
+        :icon="busy ? 'pi pi-spin pi-spinner' : undefined"
+        v-aria-disabled="busy || !canSave"
+        @click="save"
+      />
     </template>
   </Modal>
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, nextTick, ref, useId, watch } from "vue";
 import Button from "primevue/button";
 import Modal from "./Modal.vue";

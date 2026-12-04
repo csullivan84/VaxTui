@@ -228,7 +228,7 @@
                 <button
                   v-tooltip.top="'Previous file (<)'"
                   class="diff-viewer-nav-btn"
-                  :disabled="!hasPrevFile"
+                  v-aria-disabled="!hasPrevFile"
                   aria-label="Previous file (<)"
                   @click="goToPreviousFile"
                 >
@@ -255,7 +255,7 @@
                 <button
                   v-tooltip.top="'Next file (>)'"
                   class="diff-viewer-nav-btn"
-                  :disabled="!hasNextFile"
+                  v-aria-disabled="!hasNextFile"
                   aria-label="Next file (>)"
                   @click="goToNextFile()"
                 >
@@ -722,7 +722,7 @@
         <button
           v-tooltip.top="'Previous file (<)'"
           class="diff-viewer-mobile-nav-btn"
-          :disabled="!hasPrevFile"
+          v-aria-disabled="!hasPrevFile"
           aria-label="Previous file (<)"
           @click="goToPreviousFile"
         >
@@ -749,7 +749,7 @@
         <button
           v-tooltip.top="'Next file (>)'"
           class="diff-viewer-mobile-nav-btn"
-          :disabled="!hasNextFile"
+          v-aria-disabled="!hasNextFile"
           aria-label="Next file (>)"
           @click="goToNextFile()"
         >
@@ -794,6 +794,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
 import type * as Monaco from "monaco-editor";
 import { api, type GitTourResponse } from "../../services/api";

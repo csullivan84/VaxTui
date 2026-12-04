@@ -39,7 +39,7 @@
           v-if="canRequestTour"
           type="button"
           class="msg-tour-action"
-          :disabled="requestingTour"
+          v-aria-disabled="requestingTour"
           v-tooltip.top="tourStatus?.error || 'The subagent did not attach a valid tour'"
           @click="requestTour"
         >
@@ -121,7 +121,7 @@
           type="button"
           class="msg-tour-action"
           data-testid="gitinfo-tour-request"
-          :disabled="requestingTour"
+          v-aria-disabled="requestingTour"
           v-tooltip.top="'Build a guided tour in a subagent'"
           @click="requestTour"
         >
@@ -151,7 +151,7 @@
         <button
           type="button"
           class="msg-tour-action"
-          :disabled="requestingTour"
+          v-aria-disabled="requestingTour"
           v-tooltip.top="tourStatus?.error || 'The subagent did not attach a valid tour'"
           @click="requestTour"
         >
@@ -163,6 +163,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { GitTourBuildStatus } from "../../services/api";
 import {

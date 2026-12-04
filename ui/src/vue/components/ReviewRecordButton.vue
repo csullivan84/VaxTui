@@ -35,7 +35,7 @@
     v-tooltip.top="`Record a narrated review${startsConversation ? ' for a new conversation' : ''}`"
     type="button"
     class="review-record-btn"
-    :disabled="phase !== 'idle'"
+    v-aria-disabled="phase !== 'idle'"
     :aria-busy="phase !== 'idle'"
     aria-label="Record review"
     data-testid="review-record-start"
@@ -57,6 +57,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { nextTick, ref, watch, type Ref } from "vue";
 import { useConfirmTwice } from "../composables/confirmTwice";
 import type { ReviewRecordingPhase } from "./useReviewRecording";

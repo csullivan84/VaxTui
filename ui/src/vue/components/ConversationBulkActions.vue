@@ -20,7 +20,7 @@
       aria-haspopup="dialog"
       :aria-expanded="tagsOpen"
       v-tooltip.top="'Tags'"
-      :disabled="!selected.length || busy"
+      v-aria-disabled="!selected.length || busy"
       @click="openTags"
     />
     <Button
@@ -32,7 +32,7 @@
         archivedOnly ? 'Restore selected conversations' : 'Archive selected conversations'
       "
       v-tooltip.top="archivedOnly ? 'Restore' : 'Archive'"
-      :disabled="!selected.length || busy"
+      v-aria-disabled="!selected.length || busy"
       @click="$emit('archive')"
     />
     <Button
@@ -84,7 +84,7 @@
           class="conversation-tag-inline-input"
           placeholder="New tag…"
           aria-label="New tag"
-          :disabled="busy"
+          v-aria-disabled="busy"
         />
         <Button
           label="Add"
@@ -92,7 +92,7 @@
           text
           size="small"
           severity="secondary"
-          :disabled="busy || !newTag.trim()"
+          v-aria-disabled="busy || !newTag.trim()"
         />
       </div>
       <div class="drawer-bulk-popover-actions">
@@ -109,7 +109,7 @@
           text
           size="small"
           severity="secondary"
-          :disabled="busy"
+          v-aria-disabled="busy"
           @click="applyTags"
         />
       </div>
@@ -118,6 +118,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, nextTick, ref } from "vue";
 import Button from "primevue/button";
 import Popover from "primevue/popover";

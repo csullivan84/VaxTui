@@ -21,7 +21,7 @@
     v-tooltip.top="status.error || 'Build a guided tour in a subagent'"
     type="button"
     class="commit-tour-action"
-    :disabled="requesting"
+    v-aria-disabled="requesting"
     @click="request(conversationId)"
   >
     <span v-if="requesting" class="spinner spinner-small" aria-hidden="true" />
@@ -30,6 +30,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { nextTick, ref, watch } from "vue";
 import type { GitTourBuildStatus } from "../../services/api";
 import {

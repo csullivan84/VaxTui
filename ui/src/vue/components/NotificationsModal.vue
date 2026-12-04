@@ -60,7 +60,7 @@
         v-if="editingChannelId"
         severity="secondary"
         :label="testing ? t('testingButton') : t('testButton')"
-        :disabled="testing"
+        v-aria-disabled="testing"
         @click="handleTest(editingChannelId)"
       />
       <Button
@@ -258,6 +258,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { useSounds } from "../composables/sounds";
 import { SOUND_NAMES, type SoundKind } from "../../services/notifications/handlers/sound";
 import { computed, reactive, ref, watch } from "vue";

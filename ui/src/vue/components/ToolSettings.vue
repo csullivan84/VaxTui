@@ -7,7 +7,7 @@
     <button
       type="button"
       class="advanced-settings-reset"
-      :disabled="Object.keys(overrides).length === 0"
+      v-aria-disabled="Object.keys(overrides).length === 0"
       @click="overrides = {}"
     >
       Reset to defaults
@@ -66,6 +66,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed } from "vue";
 import { useI18n } from "../composables/i18n";
 import {

@@ -30,7 +30,7 @@
         type="button"
         class="btn btn-primary"
         data-testid="review-recording-send"
-        :disabled="busy"
+        v-aria-disabled="busy"
         @click="emit('retry', session)"
       >
         Send
@@ -42,7 +42,7 @@
         type="button"
         class="btn btn-secondary"
         data-testid="review-recording-discard"
-        :disabled="busy"
+        v-aria-disabled="busy"
         @click="confirmDiscard(session.id, () => emit('discard', session))"
       >
         {{ discarding === session.id ? "Discard for good?" : "Discard" }}
@@ -60,6 +60,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { useConfirmTwice } from "../composables/confirmTwice";
 import type { ReviewSession } from "./reviewRecordingStore";
 import { formatDuration } from "./reviewRecordingFormat";

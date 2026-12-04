@@ -71,7 +71,7 @@
           v-if="onSendNow"
           type="button"
           class="queue-menu-item"
-          :disabled="sendNowPending"
+          v-aria-disabled="sendNowPending"
           data-testid="send-queued-now"
           @click="act(() => onSendNow!(queued.id))"
         >
@@ -101,6 +101,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { type Message, type QueuedMessage, goalNotice, queuedMessageText } from "../../types";
 import {

@@ -309,7 +309,7 @@
           <button
             class="model-picker-refresh"
             type="button"
-            :disabled="refreshing"
+            v-aria-disabled="refreshing"
             v-tooltip.top="refreshing ? t('refreshingModels') : t('refreshModels')"
             :aria-label="refreshing ? t('refreshingModels') : t('refreshModels')"
             @click="handleRefreshModels"
@@ -333,6 +333,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import Select from "primevue/select";
 import { statusPickerDt } from "./statusPickerDt";

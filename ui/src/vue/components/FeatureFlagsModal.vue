@@ -26,7 +26,7 @@
             type="checkbox"
             :aria-label="flag.name"
             :checked="effective(flag) === true"
-            :disabled="busy[flag.name]"
+            v-aria-disabled="busy[flag.name]"
             @change="toggleBool(flag, ($event.target as HTMLInputElement).checked)"
           />
           <span>{{ effective(flag) === true ? "true" : "false" }}</span>
@@ -40,14 +40,14 @@
             fluid
             :dt="inputFieldDt"
             :rows="Math.min(8, (draft[flag.name] ?? '').split('\n').length)"
-            :disabled="busy[flag.name]"
+            v-aria-disabled="busy[flag.name]"
             @update:model-value="draft[flag.name] = $event ?? ''"
           />
           <div class="feature-flag-actions">
             <Button
               label="Save"
               :aria-label="`Save ${flag.name}`"
-              :disabled="busy[flag.name] || draft[flag.name] === effectiveJSON(flag)"
+              v-aria-disabled="busy[flag.name] || draft[flag.name] === effectiveJSON(flag)"
               @click="commitJSON(flag)"
             />
           </div>
@@ -63,7 +63,7 @@
             class="feature-flag-clear"
             label="Reset to default"
             :aria-label="`Reset ${flag.name} to default`"
-            :disabled="busy[flag.name]"
+            v-aria-disabled="busy[flag.name]"
             @click="clear(flag)"
           />
         </div>
@@ -75,6 +75,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { reactive, ref, watch } from "vue";
 import Modal from "./Modal.vue";
 import Button from "primevue/button";

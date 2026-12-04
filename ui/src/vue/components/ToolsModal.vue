@@ -9,12 +9,18 @@
         error || (locked ? "Applying waits for the agent to finish." : "")
       }}</span>
       <Button severity="secondary" label="Cancel" @click="emit('close')" />
-      <Button :label="applyLabel" :loading="busy" :disabled="!changed || locked" @click="apply" />
+      <Button
+        :label="applyLabel"
+        :icon="busy ? 'pi pi-spin pi-spinner' : undefined"
+        v-aria-disabled="busy || !changed || locked"
+        @click="apply"
+      />
     </template>
   </Modal>
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, ref, watch } from "vue";
 import Button from "primevue/button";
 import Modal from "./Modal.vue";

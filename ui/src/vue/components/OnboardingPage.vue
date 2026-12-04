@@ -29,16 +29,17 @@
           <Button
             type="submit"
             label="Start using Shelley"
-            :loading="submitting"
-            :disabled="!canContinue || submitting"
+            :icon="submitting ? 'pi pi-spin pi-spinner' : undefined"
+            v-aria-disabled="submitting"
+            :disabled="!canContinue"
           />
           <Button
             v-if="!canContinue"
             type="button"
             label="Continue without a provider"
             severity="secondary"
-            :loading="submitting"
-            :disabled="submitting"
+            :icon="submitting ? 'pi pi-spin pi-spinner' : undefined"
+            v-aria-disabled="submitting"
             @click="complete(true)"
           />
           <span v-if="status.has_ready_models" class="existing-provider-note">
@@ -51,6 +52,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, ref } from "vue";
 import Button from "primevue/button";
 import type { OnboardingStatus } from "../../services/api";

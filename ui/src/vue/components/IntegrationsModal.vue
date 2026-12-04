@@ -10,7 +10,7 @@
         :label="t('refresh')"
         severity="secondary"
         size="small"
-        :disabled="loadingList || loadingDetail || busy"
+        v-aria-disabled="loadingList || loadingDetail || busy"
         @click="refresh"
       />
     </template>
@@ -172,13 +172,13 @@
                 id="integrations-test-message"
                 v-model="testMessage"
                 maxlength="200"
-                :disabled="sendingTest"
+                v-aria-disabled="sendingTest"
                 @input="testResult = ''"
               />
               <Button
                 type="submit"
                 :label="sendingTest ? t('sending') : t('sendTestNotification')"
-                :disabled="sendingTest || !testMessage.trim()"
+                v-aria-disabled="sendingTest || !testMessage.trim()"
               />
             </div>
           </form>
@@ -261,6 +261,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, ref, watch } from "vue";
 import Button from "primevue/button";
 import { api, ApiError, type AttachedIntegration } from "../../services/api";

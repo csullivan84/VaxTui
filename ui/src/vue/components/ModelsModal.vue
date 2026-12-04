@@ -28,7 +28,7 @@
           :label="refreshing ? t('refreshingModels') : t('refreshModels')"
           severity="secondary"
           size="small"
-          :disabled="refreshing || loading"
+          v-aria-disabled="refreshing || loading"
           @click="handleRefreshModels"
         />
         <Button size="small" @click="handleAddNew">+ {{ t("addModels") }}</Button>
@@ -303,7 +303,8 @@
           type="button"
           severity="danger"
           :label="removingProvider ? t('removingProvider') : t('removeProvider')"
-          :disabled="removingProvider || !providerToRemove"
+          v-aria-disabled="removingProvider"
+          :disabled="!providerToRemove"
           data-testid="confirm-remove-provider"
           @click="confirmRemoveProvider"
         />
@@ -313,6 +314,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, ref, watch } from "vue";
 import DataTable from "primevue/datatable";
 import Column from "primevue/column";

@@ -558,7 +558,7 @@
             :placeholder="suggestion ? undefined : placeholderText"
             :aria-describedby="suggestion ? 'next-prompt-suggestion' : undefined"
             class="message-textarea"
-            :disabled="isDisabled"
+            v-aria-disabled="isDisabled"
             :rows="initialRows ?? 1"
             id="shelley-message-input"
             aria-label="Message input"
@@ -823,6 +823,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { responseDetail } from "../../services/responseDetail";
 import {
   computed,

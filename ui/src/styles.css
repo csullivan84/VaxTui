@@ -371,7 +371,12 @@ body {
   background: var(--bg-tertiary);
 }
 
-.btn:disabled {
+/* [aria-disabled]: v-aria-disabled (vue/utils/ariaDisabled.ts), unavailable
+   yet still focusable, so VoiceOver focus is not dropped to the page. */
+.btn:disabled,
+button[aria-disabled="true"],
+input[aria-disabled="true"],
+textarea[aria-disabled="true"] {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -3800,7 +3805,9 @@ diffs-container {
 }
 
 .message-textarea:disabled,
-.message-textarea:disabled + .next-prompt-suggestion {
+.message-textarea[aria-disabled="true"],
+.message-textarea:disabled + .next-prompt-suggestion,
+.message-textarea[aria-disabled="true"] + .next-prompt-suggestion {
   opacity: 0.5;
   cursor: not-allowed;
 }

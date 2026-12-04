@@ -103,7 +103,8 @@
             <div v-if="upgradeError" class="version-error">{{ upgradeError }}</div>
             <div class="version-rebase-bar">
               <button
-                :disabled="startingRebase || !rebaseModel"
+                v-aria-disabled="startingRebase"
+                :disabled="!rebaseModel"
                 class="version-rebase-action"
                 @click="handleRebaseUpgrade"
               >
@@ -152,7 +153,7 @@
           <div v-if="versionInfo.has_update && versionInfo.download_url" class="version-actions">
             <div v-if="upgradeError" class="version-error">{{ upgradeError }}</div>
             <button
-              :disabled="upgrading"
+              v-aria-disabled="upgrading"
               class="version-btn version-btn-primary"
               @click="handleUpgradeAndRestart"
             >
@@ -178,7 +179,7 @@
             <div v-if="headlessError" class="version-error">{{ headlessError }}</div>
             <div v-if="headlessSuccess" class="version-success">{{ headlessSuccess }}</div>
             <button
-              :disabled="upgradingHeadless"
+              v-aria-disabled="upgradingHeadless"
               class="version-btn version-btn-secondary"
               @click="handleUpgradeHeadlessShell"
             >
@@ -195,6 +196,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { ref, computed, watch } from "vue";
 import { api, ApiError } from "../../services/api";
 import { prettyModelLabels } from "../../utils/modelNames";

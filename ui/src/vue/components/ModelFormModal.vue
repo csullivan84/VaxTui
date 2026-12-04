@@ -255,7 +255,8 @@
           type="button"
           severity="secondary"
           :label="testing ? t('testingButton') : t('testButton')"
-          :disabled="testing || !hasApiKey || !form.model_name"
+          v-aria-disabled="testing"
+          :disabled="!hasApiKey || !form.model_name"
           :title="
             !form.model_name
               ? 'Enter model name to test'
@@ -277,6 +278,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, reactive, ref, watch } from "vue";
 import Button from "primevue/button";
 import InputText from "primevue/inputtext";

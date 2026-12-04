@@ -226,12 +226,13 @@
               v-model="newDirName"
               placeholder="New folder name"
               class="directory-picker-create-input"
-              :disabled="createLoading"
+              v-aria-disabled="createLoading"
               @keydown="handleCreateKeyDown"
             />
             <button
               class="directory-picker-create-btn"
-              :disabled="createLoading || !newDirName.trim()"
+              v-aria-disabled="createLoading"
+              :disabled="!newDirName.trim()"
               v-tooltip.top="'Create'"
               aria-label="Create"
               @click="handleCreateDirectory"
@@ -372,6 +373,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, inject, nextTick, ref, useId, watch } from "vue";
 import { api } from "../../services/api";
 import Button from "primevue/button";

@@ -22,13 +22,13 @@
           id="slack-message"
           v-model="draft"
           maxlength="200"
-          :disabled="sending"
+          v-aria-disabled="sending"
           @input="emit('clear-result')"
         />
         <Button
           type="submit"
           :label="sending ? t('sending') : t('slackTestIntegration')"
-          :disabled="sending || !draft.trim()"
+          v-aria-disabled="sending || !draft.trim()"
         />
       </div>
     </form>
@@ -39,6 +39,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed } from "vue";
 import Button from "primevue/button";
 import type { AttachedIntegration } from "../../services/api";

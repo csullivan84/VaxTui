@@ -47,7 +47,7 @@
       >
         <button
           v-if="onDistillNewGeneration"
-          :disabled="distilling"
+          v-aria-disabled="distilling"
           class="chat-distill-button chat-distill-generation-button"
           @click="handleDistillNewGeneration"
         >
@@ -55,7 +55,7 @@
         </button>
         <button
           v-if="onCompactInPlace"
-          :disabled="distilling || compactInPlaceBusy"
+          v-aria-disabled="distilling || compactInPlaceBusy"
           class="chat-distill-button chat-distill-generation-button"
           data-testid="compact-in-place-button"
           :aria-describedby="compactInPlaceBusy ? compactInPlaceHintId : undefined"
@@ -72,7 +72,7 @@
         </span>
         <button
           v-if="onStartNewGeneration"
-          :disabled="distilling"
+          v-aria-disabled="distilling"
           class="chat-distill-button chat-distill-generation-button"
           @click="handleStartNewGeneration"
         >
@@ -100,6 +100,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, ref, useId, watch } from "vue";
 import Popover from "primevue/popover";
 import type { Message, Model } from "../../types";

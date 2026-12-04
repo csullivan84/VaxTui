@@ -344,7 +344,7 @@
           type="button"
           class="overflow-quick-control"
           data-testid="notification-toggle"
-          :disabled="notifBlocked && !notifEnabled"
+          v-aria-disabled="notifBlocked && !notifEnabled"
           :aria-label="notificationLabel"
           :aria-pressed="notifEnabled"
           :title="notificationLabel"
@@ -413,6 +413,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, nextTick, ref, toRef } from "vue";
 import Popover from "primevue/popover";
 import Button from "primevue/button";

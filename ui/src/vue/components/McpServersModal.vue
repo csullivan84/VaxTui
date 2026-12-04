@@ -14,7 +14,7 @@
           severity="secondary"
           v-tooltip.top="t('refresh')"
           :aria-label="t('refresh')"
-          :disabled="loading"
+          v-aria-disabled="loading"
           @click="refresh"
         >
           <i class="pi pi-refresh" aria-hidden="true" />
@@ -195,6 +195,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import DataTable from "primevue/datatable";
 import Column from "primevue/column";

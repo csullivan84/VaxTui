@@ -8,7 +8,7 @@
       ref="buttonRef"
       type="button"
       class="error-retry-button"
-      :disabled="pending"
+      v-aria-disabled="pending"
       data-testid="error-retry-button"
       @click="onClick"
     >
@@ -19,6 +19,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { nextTick, ref } from "vue";
 import { api } from "../../services/api";
 import { announceA11y } from "../../services/a11yAnnouncer";

@@ -111,7 +111,8 @@
         <Button
           type="submit"
           :label="editServer ? t('save') : t('addMcpServer')"
-          :disabled="saving || !form.name.trim() || !form.url.trim()"
+          v-aria-disabled="saving"
+          :disabled="!form.name.trim() || !form.url.trim()"
         />
       </div>
     </form>
@@ -119,6 +120,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { reactive, ref, watch } from "vue";
 import Button from "primevue/button";
 import InputText from "primevue/inputtext";

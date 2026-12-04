@@ -75,7 +75,7 @@
       />
       <button
         v-if="agentWorking"
-        :disabled="cancelling"
+        v-aria-disabled="cancelling"
         class="status-stop-button"
         v-tooltip.top="'Stop'"
         :aria-label="cancelling ? 'Cancelling...' : 'Stop'"
@@ -100,7 +100,7 @@
       <button
         type="button"
         class="status-button status-interrupted-button"
-        :disabled="resumingInterrupted"
+        v-aria-disabled="resumingInterrupted"
         data-testid="resume-interrupted-button"
         v-tooltip.top="'Retries the interrupted turn. An unfinished tool may run again.'"
         @click="onResumeInterrupted"
@@ -160,6 +160,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed } from "vue";
 import type { Conversation, Message, Model } from "../../types";
 import type { OtherUsageRow, UsageEntry } from "../../utils/tokenCostGraph";

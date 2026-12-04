@@ -39,7 +39,7 @@
       <Button
         label="Save"
         size="small"
-        :disabled="!activeDirty || saveStatus === 'saving'"
+        v-aria-disabled="!activeDirty || saveStatus === 'saving'"
         @click="saveActive"
       />
       <Button
@@ -81,6 +81,7 @@
 </template>
 
 <script setup lang="ts">
+import { vAriaDisabled } from "../utils/ariaDisabled";
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import type * as Monaco from "monaco-editor";
 import Button from "primevue/button";
