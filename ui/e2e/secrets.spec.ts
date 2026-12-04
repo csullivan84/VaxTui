@@ -152,6 +152,62 @@ test("Don't capture says when an edited key will be captured again, and only the
   expect((await heard(page)).filter((t) => t === "Will send as typed.").length).toBe(2);
 });
 
+function checked(page: Page, text: string) {
+  return page.waitForResponse(
+    (r) =>
+      r.url().endsWith("/api/secrets/detect") &&
+      JSON.parse(r.request().postData() ?? "{}").text === text,
+  );
+}
+
+test("a value typed into a mark is never saved, and the draft keeps the rest", async ({ page }) => {
+  const value = `Tr0${Math.random().toString(36).slice(2, 10)}`;
+  const sent: string[] = [];
+  page.on("request", (r) => {
+    if (!r.url().endsWith("/api/secrets/detect")) sent.push(r.postData() ?? "");
+  });
+  const stored = () => page.evaluate(() => Object.values(localStorage).join("\n"));
+  await page.goto("/new");
+  const input = page.getByTestId("message-input");
+  await input.click();
+
+  // Unclosed, the server finds nothing in it yet.
+  const open = `note {{secret:db=${value}`;
+  let answer = checked(page, open);
+  await input.pressSequentially(`note {{secret:db=${value}`);
+  await answer;
+  expect(await stored()).not.toContain(value);
+  expect(sent.join("\n")).not.toContain(value);
+
+  // Closed, and typed on: the draft saved is the text without the mark.
+  const full = `${open}}} later`;
+  answer = checked(page, full);
+  const saved = page.waitForRequest((r) => (r.postData() ?? "").includes("later"));
+  await input.pressSequentially("}} later");
+  await answer;
+  await saved;
+  await expect.poll(stored).toContain("note  later");
+  expect(await stored()).not.toContain(value);
+  expect(sent.join("\n")).not.toContain(value);
+  await page.waitForTimeout(500);
+  await expect(input).toHaveValue(full);
+});
+
+test("a key typed key by key is taken back out of the saved draft once found", async ({ page }) => {
+  const value = token("TYPED");
+  const stored = () => page.evaluate(() => Object.values(localStorage).join("\n"));
+  await page.goto("/new");
+  const input = page.getByTestId("message-input");
+  await input.click();
+  const text = `echo: typed ${value}`;
+  const answer = checked(page, text);
+  await input.pressSequentially(text);
+  await answer;
+  await expect.poll(stored).not.toContain(value.slice(0, 12));
+  expect(await stored()).toContain("echo: typed ");
+  await expect(input).toHaveValue(text);
+});
+
 async function conversationJSON(page: Page, request: APIRequestContext): Promise<string> {
   const slug = decodeURIComponent(new URL(page.url()).pathname.replace(/^\/c\//, ""));
   const conversation = await (await request.get(`/api/conversation-by-slug/${slug}`)).json();

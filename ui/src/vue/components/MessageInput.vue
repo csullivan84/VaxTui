@@ -921,13 +921,36 @@ function saveDraft() {
   emit("draft-change", value);
 }
 watch(secretPreview.preview, (p) => {
-  if (p.text === message.value) unchecked = false;
-  saveDraft();
+  if (p.text !== message.value) return saveDraft();
+  unchecked = false;
+  if (p.spans.length === 0) return saveDraft();
+  // Typed text was saved before the check found a secret in it: the saved
+  // copy loses what was found.
+  const scrubbed = cutSpans(p.text, p.spans);
+  if (scrubbed === savedDraft) return;
+  savedDraft = scrubbed;
+  emit("draft-change", scrubbed);
 });
+function cutSpans(text: string, spans: SecretSpan[]): string {
+  let out = "";
+  let at = 0;
+  for (const s of [...spans].sort((a, b) => a.start - b.start)) {
+    if (s.start < at) continue;
+    out += text.slice(at, s.start);
+    at = s.end;
+  }
+  return out + text.slice(at);
+}
+// A mark the user writes, {{secret=value}} or {{secret:name=value}}, from
+// the start of its value: typed key by key, and unclosed, the server's check
+// finds nothing in it yet.
+const MARK_VALUE = /\{\{secret(?::[^\s=}]*)?=/;
 /** The draft, or undefined while it may hold a secret: until the server
- *  has checked text that wasn't typed, and while its last check found any. */
+ *  has checked text that wasn't typed, while its last check found any, and
+ *  while it has a mark. */
 function savableDraft(): string | undefined {
-  const held = unchecked || secretPreview.preview.value.spans.length > 0;
+  const held =
+    unchecked || secretPreview.preview.value.spans.length > 0 || MARK_VALUE.test(message.value);
   return held && message.value.trim() ? undefined : message.value;
 }
 
