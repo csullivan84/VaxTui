@@ -20,8 +20,8 @@
     <section aria-labelledby="preference-heading">
       <h3 id="preference-heading">Screen reader preferences</h3>
       <p class="a11y-preference-hint">
-        Expand tools / text diffs: overflow menu (More options) → Screen reader, or command
-        palette (Control or Command+K) → “screen reader”.
+        Expand tools / text diffs: overflow menu (More options) → Screen reader, or command palette
+        (Control or Command+K) → “screen reader”.
       </p>
       <label class="a11y-preference-row">
         <input
@@ -156,6 +156,15 @@ const shortcuts = [
   { keys: "Control or Command+Shift+M", action: "Record audio" },
   { keys: "Control or Command+Alt+Shift+M", action: "Record screen and audio" },
   { keys: "Control or Command+Arrow Down", action: "Move to the end of the transcript" },
+  { keys: "Control+M, then N", action: "Next message of yours" },
+  { keys: "Control+M, then P", action: "Previous message of yours" },
+  { keys: "Control+M, then R", action: "Last reply" },
+  { keys: "Control+M, then E", action: "Last error" },
+  { keys: "Control+M, then T", action: "Last tool result" },
+  {
+    keys: "Control+` (Control+Shift+@ on Mac JIS)",
+    action: "Move between the composer and the selected terminal",
+  },
   { keys: "Escape", action: "Close the active dialog" },
   { keys: "Up or Down", action: "Move between commits in the Git graph" },
   {

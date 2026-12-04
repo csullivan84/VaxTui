@@ -804,6 +804,7 @@ import { closeMarkdownDoc, useMarkdownDoc } from "../composables/markdownDoc";
 import { llmData } from "../../utils/llmData";
 import { isImeComposing } from "../../utils/imeComposing";
 import { errorMessage } from "../../utils/errorMessage";
+import { findJumpTarget, jumpAnnouncement, type JumpKind } from "../../utils/jumpTargets";
 import { focusInPlace } from "../../utils/focusInPlace";
 import { chapterTitlesKey, useConversationChapters } from "../composables/conversationChapters";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
@@ -1104,6 +1105,8 @@ defineExpose({
   // "/goal " put in front of whatever is typed so the objective follows. The
   // sends are not the composer's text, so they leave it (and its saved copy).
   sendMessage: (message: string) => sendMessage(message, [], false, false),
+  // Ctrl+M then R, E or T: the last reply, error or tool result.
+  jumpToLast,
   // For the command palette: focus the running work strip, or say there is none.
   // Runs after the palette has closed and unmounted.
   focusRunningWork: () =>
@@ -6234,6 +6237,9 @@ watch(
     markUserScrolledUp();
     targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
     highlightMessage(targetEl);
+    // Move VoiceOver there too, and say where it is among those shown.
+    focusInPlace(targetEl);
+    announceA11y(`Your message ${targetIdx + 1} of ${userMessageEls.length} shown.`);
   },
 );
 
@@ -6254,6 +6260,61 @@ function highlightMessage(targetEl: HTMLElement) {
   };
   targetEl.addEventListener("animationend", removeHighlight, { once: true });
   highlightTimeout = window.setTimeout(removeHighlight, 2000);
+}
+
+// Ctrl+M then R, E or T. The target comes from the conversation's items, so a
+// card not mounted yet is found too; focus lands on something with a name (the
+// message, or the tool card's header button) and one sentence says what it is.
+async function jumpToLast(kind: JumpKind) {
+  const target = findJumpTarget(allCoalescedItems.value, kind, conversationViewMode.value);
+  const said = jumpAnnouncement(kind, target, isMac);
+  if (!target || target.hidden) {
+    announceA11y(said);
+    return;
+  }
+  const { item } = target;
+  const el =
+    item.type === "tool" && item.toolUseId
+      ? await revealToolCard(item.toolUseId)
+      : (await jumpToMessage(item.message!.message_id))
+        ? messagesContainerRef.value?.querySelector<HTMLElement>(
+            `[data-message-id="${CSS.escape(item.message!.message_id)}"]`,
+          )
+        : null;
+  if (!el) {
+    announceA11y(`${said} It could not be shown.`);
+    return;
+  }
+  focusInPlace(el);
+  announceA11y(said);
+}
+
+// Mount a tool card's chunk, bring it into view and wait for a placeholder
+// to become the real card. Returns its header button, or the card itself.
+async function revealToolCard(toolUseId: string): Promise<HTMLElement | null> {
+  if (revealChunkTarget({ toolUseId })) await nextTick();
+  const container = messagesContainerRef.value;
+  const selector = `[data-tool-use-id="${CSS.escape(toolUseId)}"]`;
+  const card = () => {
+    const anchor = container?.querySelector<HTMLElement>(selector);
+    return anchor?.nextElementSibling instanceof HTMLElement ? anchor.nextElementSibling : anchor;
+  };
+  const first = card();
+  if (!container || !first) return null;
+  markUserScrolledUp();
+  first.scrollIntoView({ block: "center" });
+  let el = first;
+  for (
+    let frame = 0;
+    el?.classList.contains("tool-card-mount-placeholder") && frame < 60;
+    frame++
+  ) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    el = card() ?? el;
+  }
+  if (!el) return null;
+  highlightMessage(el);
+  return el.querySelector<HTMLElement>('[role="button"][aria-expanded]') ?? el;
 }
 
 // Scroll to and highlight a message, mounting its chunk and expanding its

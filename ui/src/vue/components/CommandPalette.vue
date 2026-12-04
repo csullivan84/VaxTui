@@ -35,7 +35,8 @@
          (e: "next-user-message"): void                       // onNextUserMessage
          (e: "previous-user-message"): void                   // onPreviousUserMessage
          (e: "focus-running-work"): void                      // ChatInterface.focusRunningWork
-         (e: "move-machine"): void                            // ChatInterface.openMoveMachine -->
+         (e: "move-machine"): void                            // ChatInterface.openMoveMachine
+         (e: "jump-to-last", kind): void                      // ChatInterface.jumpToLast -->
 <template>
   <div v-if="isOpen" class="command-palette-overlay" @click="emit('close')">
     <div class="command-palette" @click.stop>
@@ -146,6 +147,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import type { JumpKind } from "../../utils/jumpTargets";
 import type { ConversationWithState } from "../../types";
 import type { Locale, TranslationKeys } from "../../i18n/types";
 import { api } from "../../services/api";
@@ -219,6 +221,7 @@ const emit = defineEmits<{
   (e: "previous-user-message"): void;
   (e: "focus-running-work"): void;
   (e: "move-machine"): void;
+  (e: "jump-to-last", kind: JumpKind): void;
 }>();
 
 const { markdownMode, setMarkdownMode } = useMarkdownMode();
@@ -380,9 +383,10 @@ const actionItems = computed<CommandItem[]>(() => {
         emit("record", mode);
         emit("close");
       },
-      keywords: mode === "screen"
-        ? ["record", "audio", "voice", "microphone", "screen", "window", "video", "capture"]
-        : ["record", "audio", "voice", "microphone", "dictation", "transcribe"],
+      keywords:
+        mode === "screen"
+          ? ["record", "audio", "voice", "microphone", "screen", "window", "video", "capture"]
+          : ["record", "audio", "voice", "microphone", "dictation", "transcribe"],
     });
   }
 
@@ -457,6 +461,28 @@ const actionItems = computed<CommandItem[]>(() => {
     },
     keywords: ["previous", "up", "back", "user", "message", "navigate", "jump"],
   });
+
+  if (props.currentConversation) {
+    for (const [kind, title, key, keywords] of [
+      ["reply", "Last reply", "R", ["reply", "answer", "agent", "response"]],
+      ["error", "Last error", "E", ["error", "failure", "failed"]],
+      ["tool", "Last tool result", "T", ["tool", "result", "command", "output"]],
+    ] as const) {
+      items.push({
+        id: `jump-last-${kind}`,
+        type: "action",
+        title,
+        subtitle: "Move there and hear what it is",
+        shortcut: `Ctrl+M, ${key}`,
+        icon: ICON_DOWN,
+        action: () => {
+          emit("close");
+          emit("jump-to-last", kind);
+        },
+        keywords: ["last", "jump", "go", ...keywords],
+      });
+    }
+  }
 
   if (props.currentConversation) {
     items.push({
@@ -812,22 +838,11 @@ const actionItems = computed<CommandItem[]>(() => {
       const next = !screenReaderMode.value;
       setScreenReaderMode(next);
       announceA11y(
-        next
-          ? "Screen reader mode on. Tool output stays expanded."
-          : "Screen reader mode off.",
+        next ? "Screen reader mode on. Tool output stays expanded." : "Screen reader mode off.",
       );
       emit("close");
     },
-    keywords: [
-      "screen",
-      "reader",
-      "voiceover",
-      "a11y",
-      "accessibility",
-      "expand",
-      "tools",
-      "sr",
-    ],
+    keywords: ["screen", "reader", "voiceover", "a11y", "accessibility", "expand", "tools", "sr"],
   });
 
   // Archive current conversation

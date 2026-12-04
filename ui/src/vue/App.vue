@@ -290,6 +290,7 @@
         @previous-conversation="navigateToPreviousConversation"
         @next-user-message="navigateToNextUserMessage"
         @previous-user-message="navigateToPreviousUserMessage"
+        @jump-to-last="(kind) => nextTick(() => chatInterfaceRef?.jumpToLast(kind))"
       />
 
       <ModelsModal
@@ -424,6 +425,7 @@ import WorkspaceWorkbench from "./components/WorkspaceWorkbench.vue";
 import Button from "primevue/button";
 import type { EphemeralTerminal } from "./components/terminalTypes";
 import { focusMessageInput, focusMessageInputIfUnfocused } from "../utils/focusMessageInput";
+import type { JumpKind } from "../utils/jumpTargets";
 import { resolveAbsPath } from "../utils/absPath";
 import {
   type Conversation,
@@ -1535,6 +1537,7 @@ function beginRecording(mode: RecordingMode) {
 }
 
 // ---- global keyboard shortcuts (incl. Ctrl+M chord) ----
+const CHORD_JUMPS: Record<string, JumpKind> = { r: "reply", e: "error", t: "tool" };
 let chordPending = false;
 let chordTimer: number | null = null;
 function clearChord() {
@@ -1575,6 +1578,12 @@ function handleKeyDown(e: KeyboardEvent) {
     if (e.key === "p" || e.key === "P") {
       e.preventDefault();
       navigateToPreviousUserMessage();
+      return;
+    }
+    const jump = CHORD_JUMPS[e.key.toLowerCase()];
+    if (jump) {
+      e.preventDefault();
+      void chatInterfaceRef.value?.jumpToLast(jump);
       return;
     }
     return;
