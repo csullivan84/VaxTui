@@ -135,6 +135,16 @@ type Model struct {
 	ReasoningReplay  string    `json:"reasoning_replay"`
 }
 
+type ModelProvider struct {
+	ProviderID   string `json:"provider_id"`
+	ProviderType string `json:"provider_type"`
+	Endpoint     string `json:"endpoint"`
+	ApiKey       string `json:"api_key"`
+	DisplayName  string `json:"display_name"`
+	Models       string `json:"models"`
+	Version      int64  `json:"version"`
+}
+
 type NotificationChannel struct {
 	ChannelID   string    `json:"channel_id"`
 	ChannelType string    `json:"channel_type"`

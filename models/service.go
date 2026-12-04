@@ -36,9 +36,10 @@ type ServiceConfig struct {
 	// already enables it for api.anthropic.com.
 	ThinkingBinding bool
 
-	MaxTokens       int // 0 uses the models.dev limit or the service default
-	ReasoningEffort string
-	ReasoningReplay oai.ReasoningReplay
+	MaxTokens        int // 0 uses the models.dev limit or the service default
+	ReasoningEffort  string
+	ReasoningReplay  oai.ReasoningReplay
+	DisableReasoning bool
 }
 
 // APIEndpoint appends apiType's protocol path to a bare base URL (origin plus
@@ -69,20 +70,21 @@ func NewService(cfg ServiceConfig) llm.Service {
 			URL: cfg.URL, APIKey: cfg.APIKey, HTTPC: cfg.HTTPC,
 			Model: cfg.Model, SupportsImages_: cfg.SupportsImages, MaxTokens: cfg.MaxTokens,
 			ThinkingLevel: llm.ThinkingLevelMedium, EnableThinkingBinding: cfg.ThinkingBinding,
+			DisableReasoning: cfg.DisableReasoning,
 		}
 	case APITypeOpenAIResponses:
 		return &oai.ResponsesService{
 			ModelURL: cfg.URL, APIKey: cfg.APIKey, HTTPC: cfg.HTTPC,
 			Model: oaiModel, MaxTokens: cfg.MaxTokens, ProviderName: cfg.ProviderName,
 			ThinkingLevel: llm.ThinkingLevelMedium, ReasoningEffort: cfg.ReasoningEffort,
-			ReasoningReplay: cfg.ReasoningReplay,
+			ReasoningReplay: cfg.ReasoningReplay, DisableReasoning: cfg.DisableReasoning,
 		}
 	case APITypeOpenAIChat:
 		return &oai.Service{
 			ModelURL: cfg.URL, APIKey: cfg.APIKey, HTTPC: cfg.HTTPC,
 			Model: oaiModel, MaxTokens: cfg.MaxTokens, ProviderName: cfg.ProviderName,
 			ReasoningEffort: cfg.ReasoningEffort,
-			ReasoningReplay: cfg.ReasoningReplay,
+			ReasoningReplay: cfg.ReasoningReplay, DisableReasoning: cfg.DisableReasoning,
 		}
 	case APITypeGemini:
 		return &gem.Service{

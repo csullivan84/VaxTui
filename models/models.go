@@ -1,11 +1,13 @@
 package models
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -125,6 +127,8 @@ type Built struct {
 	Tags        string
 	ReleaseDate string // ISO date from models.dev; empty when unknown
 	Service     llm.Service
+	// ServiceRevision identifies the connection, not its label or catalog position.
+	ServiceRevision uint64
 
 	// APIModelName is the model name sent on the wire, used for models.dev
 	// lookups (see Model.APIModelName).
@@ -480,25 +484,28 @@ type Manager struct {
 	logger              *slog.Logger
 	db                  *db.DB
 	httpc               *http.Client
+	providersEnabled    bool
 }
 
-// GetWorkhorseService returns a service that uses a cheap model from the
-// conversation model's provider, falling back to the conversation model once.
+// GetWorkhorseService prefers a same-source workhorse, then configured built-in
+// workhorses, then other cheap routes. It falls back to the conversation model once.
 func (m *Manager) GetWorkhorseService(conversationModelID string) (llm.Service, error) {
 	return m.getWorkhorseService(conversationModelID)
 }
 
 type serviceEntry struct {
-	service     llm.Service
-	provider    Provider
-	modelID     string
-	mode        string
-	source      string
-	displayName string
-	tags        string
-	releaseDate string
-	baseURL     string
-	apiType     APIType
+	sourceID        string
+	serviceRevision uint64
+	service         llm.Service
+	provider        Provider
+	modelID         string
+	mode            string
+	source          string
+	displayName     string
+	tags            string
+	releaseDate     string
+	baseURL         string
+	apiType         APIType
 	// apiModelName is the wire model name used for models.dev lookups.
 	apiModelName string
 }
@@ -644,17 +651,18 @@ func (m *Manager) registerBuiltModelsLocked(built []Built) {
 			dn = b.ID
 		}
 		m.services[b.ID] = serviceEntry{
-			service:      b.Service,
-			provider:     b.Provider,
-			modelID:      b.ID,
-			mode:         b.Mode,
-			source:       b.Source,
-			displayName:  dn,
-			tags:         b.Tags,
-			releaseDate:  b.ReleaseDate,
-			baseURL:      b.BaseURL,
-			apiType:      b.APIType,
-			apiModelName: b.APIModelName,
+			service:         b.Service,
+			serviceRevision: b.ServiceRevision,
+			provider:        b.Provider,
+			modelID:         b.ID,
+			mode:            b.Mode,
+			source:          b.Source,
+			displayName:     dn,
+			tags:            b.Tags,
+			releaseDate:     b.ReleaseDate,
+			baseURL:         b.BaseURL,
+			apiType:         b.APIType,
+			apiModelName:    b.APIModelName,
 		}
 		m.modelOrder = append(m.modelOrder, b.ID)
 		m.logger.Info("Registered model", "id", b.ID, "source", b.Source)
@@ -682,21 +690,26 @@ func (m *Manager) loadCustomModelsLocked(dbModels []generated.Model) {
 		if _, exists := m.services[model.ModelID]; exists {
 			continue
 		}
-		svc := m.createServiceFromModel(&model)
-		if svc == nil {
+		entry := m.customModelEntry(model)
+		if entry.service == nil {
 			continue
 		}
-		m.services[model.ModelID] = serviceEntry{
-			service:      svc,
-			provider:     Provider(model.ProviderType),
-			modelID:      model.ModelID,
-			source:       SourceCustomLabel,
-			displayName:  model.DisplayName,
-			tags:         model.Tags,
-			baseURL:      model.Endpoint,
-			apiModelName: model.ModelName,
-		}
+		m.services[model.ModelID] = entry
 		m.modelOrder = append(m.modelOrder, model.ModelID)
+	}
+}
+
+func (m *Manager) customModelEntry(model generated.Model) serviceEntry {
+	return serviceEntry{
+		service:         m.createServiceFromModel(&model),
+		serviceRevision: ConnectionRevision(model.ProviderType, model.Endpoint, model.ApiKey, model.ModelName),
+		provider:        Provider(model.ProviderType),
+		modelID:         model.ModelID,
+		source:          SourceCustomLabel,
+		displayName:     model.DisplayName,
+		tags:            model.Tags,
+		baseURL:         model.Endpoint,
+		apiModelName:    model.ModelName,
 	}
 }
 
@@ -709,10 +722,11 @@ func (m *Manager) RefreshCustomModels() error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	previous := append([]string(nil), m.modelOrder...)
 	newOrder := make([]string, 0, len(m.modelOrder))
 	for _, id := range m.modelOrder {
 		entry, ok := m.services[id]
-		if ok && entry.source != SourceCustomLabel {
+		if ok && (entry.sourceID != "" || entry.source != SourceCustomLabel) {
 			newOrder = append(newOrder, id)
 		} else {
 			delete(m.services, id)
@@ -720,6 +734,9 @@ func (m *Manager) RefreshCustomModels() error {
 	}
 	m.modelOrder = newOrder
 	m.loadCustomModelsLocked(dbModels)
+	if m.providersEnabled {
+		m.preserveProviderOrder(previous)
+	}
 	return nil
 }
 
@@ -732,27 +749,42 @@ func (m *Manager) RefreshBuiltModels(built []Built) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	previous := append([]string(nil), m.modelOrder...)
+	saved := make(map[string]serviceEntry)
+	for id, entry := range m.services {
+		if entry.sourceID != "" {
+			saved[id] = entry
+		}
+	}
 	m.services = map[string]serviceEntry{}
 	m.modelOrder = nil
 	m.registerBuiltModelsLocked(built)
 	m.loadCustomModelsLocked(dbModels)
+	for _, id := range previous {
+		if entry, ok := saved[id]; ok {
+			m.services[id] = entry
+			m.modelOrder = append(m.modelOrder, id)
+		}
+	}
 	return nil
 }
 
 // GetService returns the LLM service for modelID, wrapped with logging.
 func (m *Manager) GetService(modelID string) (llm.Service, error) {
-	m.mu.RLock()
-	entry, ok := m.services[modelID]
-	m.mu.RUnlock()
-	if !ok {
-		return nil, fmt.Errorf("unsupported model: %s", modelID)
+	entry, err := m.lookupService(modelID)
+	if err != nil {
+		return nil, err
 	}
+	return m.loggedService(entry), nil
+}
+
+func (m *Manager) loggedService(entry serviceEntry) llm.Service {
 	return &loggingService{
 		service:  entry.service,
 		logger:   m.logger,
 		modelID:  entry.modelID,
 		provider: entry.provider,
-	}, nil
+	}
 }
 
 func (m *Manager) GetAvailableModels() []string {
@@ -760,6 +792,23 @@ func (m *Manager) GetAvailableModels() []string {
 	defer m.mu.RUnlock()
 	result := make([]string, len(m.modelOrder))
 	copy(result, m.modelOrder)
+	byProvider := make(map[string][]string)
+	for _, id := range result {
+		if source := m.services[id].sourceID; source != "" {
+			byProvider[source] = append(byProvider[source], id)
+		}
+	}
+	for _, ids := range byProvider {
+		slices.SortStableFunc(ids, func(a, b string) int {
+			return cmp.Compare(m.services[b].releaseDate, m.services[a].releaseDate)
+		})
+	}
+	for i, id := range result {
+		if source := m.services[id].sourceID; source != "" {
+			result[i] = byProvider[source][0]
+			byProvider[source] = byProvider[source][1:]
+		}
+	}
 	return result
 }
 
@@ -793,14 +842,13 @@ func (m *Manager) GetTranscriptionModels(modelName string) ([]TranscriptionModel
 }
 
 func (m *Manager) HasModel(modelID string) bool {
-	m.mu.RLock()
-	_, ok := m.services[modelID]
-	m.mu.RUnlock()
-	return ok
+	_, err := m.lookupService(modelID)
+	return err == nil
 }
 
 // ModelInfo contains display name, provider metadata, and release date for a model.
 type ModelInfo struct {
+	SourceID    string
 	DisplayName string
 	Provider    Provider
 	Mode        string
@@ -815,13 +863,11 @@ type ModelInfo struct {
 }
 
 func (m *Manager) GetModelInfo(modelID string) *ModelInfo {
-	m.mu.RLock()
-	entry, ok := m.services[modelID]
-	m.mu.RUnlock()
-	if !ok {
+	entry, err := m.lookupService(modelID)
+	if err != nil {
 		return nil
 	}
-	return &ModelInfo{DisplayName: entry.displayName, Provider: entry.provider, Mode: entry.mode, Tags: entry.tags, Source: entry.source, ReleaseDate: entry.releaseDate, BaseURL: entry.baseURL, APIType: string(entry.apiType), APIModelName: entry.apiModelName}
+	return &ModelInfo{SourceID: entry.sourceID, DisplayName: entry.displayName, Provider: entry.provider, Mode: entry.mode, Tags: entry.tags, Source: entry.source, ReleaseDate: entry.releaseDate, BaseURL: entry.baseURL, APIType: string(entry.apiType), APIModelName: entry.apiModelName}
 }
 
 type reasoningMapping struct {
@@ -830,6 +876,7 @@ type reasoningMapping struct {
 }
 
 type reasoningService struct {
+	disableWebSearch bool
 	llm.Service
 	supported     bool
 	forceOff      bool
@@ -841,6 +888,9 @@ type reasoningService struct {
 func (s *reasoningService) SupportsReasoning() bool { return s.supported }
 func (s *reasoningService) PatchProfile() string    { return llm.PatchProfile(s.Service) }
 func (s *reasoningService) SupportsServerSideWebSearch() bool {
+	if s.disableWebSearch {
+		return false
+	}
 	type capable interface{ SupportsServerSideWebSearch() bool }
 	c, ok := s.Service.(capable)
 	return ok && c.SupportsServerSideWebSearch()
