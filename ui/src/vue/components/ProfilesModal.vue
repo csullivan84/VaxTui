@@ -26,12 +26,12 @@
             @select-combination="setModel"
             @thinking-change="setThinking"
           />
-          <span v-if="!draft.settings.model" class="profiles-hint">The server's default</span>
+          <span v-if="!draft.settings.model" class="profiles-hint">Server default</span>
           <Button
             v-else-if="defaultModel"
             size="small"
             text
-            label="Use the server's default"
+            label="Use server default"
             @click="setModel('')"
           />
         </div>
@@ -127,7 +127,7 @@
           </div>
         </li>
       </ul>
-      <p v-if="locked" class="profiles-hint">Switching waits for the agent to finish.</p>
+      <p v-if="locked" class="profiles-hint">Switch once the agent finishes.</p>
       <Button size="small" severity="secondary" label="New profile" @click="edit(null)" />
     </template>
 
