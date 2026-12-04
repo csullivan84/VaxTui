@@ -341,6 +341,7 @@
     <template #footer>
       <button
         v-if="!isCreating && !loading && !error && !recentMode"
+        ref="newFolderBtnRef"
         class="btn directory-picker-new-btn"
         v-tooltip.top="'Create new folder'"
         @click="handleStartCreate"
@@ -430,6 +431,7 @@ const inputPath = ref(
 const loading = ref(false);
 const error = ref<string | null>(null);
 const inputRef = ref<HTMLInputElement | null>(null);
+const newFolderBtnRef = ref<HTMLButtonElement | null>(null);
 
 const isCreating = ref(false);
 const newDirName = ref("");
@@ -648,9 +650,13 @@ function handleStartCreate() {
 }
 
 function handleCancelCreate() {
+  if (createLoading.value) return;
   isCreating.value = false;
   newDirName.value = "";
   createError.value = null;
+  // The create field unmounts with focus in it; hand focus back to the
+  // control that opened it so it stays inside the dialog.
+  void nextTick(() => (newFolderBtnRef.value ?? inputRef.value)?.focus());
 }
 
 async function handleCreateDirectory() {
@@ -677,6 +683,9 @@ async function handleCreateDirectory() {
     isCreating.value = false;
     newDirName.value = "";
     inputPath.value = newPath + "/";
+    // The picker moves into the new folder; focus its path so VoiceOver reads
+    // where it is instead of falling to the page body with the create field.
+    void nextTick(() => inputRef.value?.focus());
   } catch (err) {
     createError.value = err instanceof Error ? err.message : "Failed to create directory";
   } finally {

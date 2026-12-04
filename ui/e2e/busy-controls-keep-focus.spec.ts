@@ -65,10 +65,46 @@ test("a text field that submits stays focused and read-only while busy", async (
     await name.press("Enter");
     await panel.getByRole("button", { name: "Create", exact: true }).click({ force: true });
     expect(create.calls()).toBe(1);
+    // Escape does not drop create mode while the folder is being made.
+    await name.press("Escape");
+    await expect(name).toBeVisible();
+    await expect(name).toBeFocused();
 
     create.release();
     await expect(name).toHaveCount(0);
     expect(create.calls()).toBe(1);
+    // The picker moves into the new folder and focus lands on its path.
+    const pathField = panel.getByRole("textbox", { name: "Directory path" });
+    await expect(pathField).toBeFocused();
+    await expect(pathField).toHaveValue(`${dir}/made/`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("cancelling a new folder returns focus to New Folder", async ({ page }) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "busy-focus-"));
+  try {
+    await page.goto("/new");
+    await page.locator(".status-field-cwd .status-chip").click();
+    const panel = page.locator(".modal.directory-picker-modal");
+    await panel.locator(".directory-picker-input").fill(`${dir}/`);
+    await expect(panel.locator(".directory-picker-current-path")).toContainText(path.basename(dir));
+    const newFolder = panel.locator(".modal-footer").getByRole("button", { name: "New Folder" });
+
+    await newFolder.click();
+    const name = panel.locator(".directory-picker-create-input");
+    await expect(name).toBeFocused();
+    await name.press("Escape");
+    await expect(name).toHaveCount(0);
+    await expect(panel).toBeVisible();
+    await expect(newFolder).toBeFocused();
+
+    await newFolder.click();
+    await expect(name).toBeFocused();
+    await panel.getByRole("button", { name: "Cancel", exact: true }).first().click();
+    await expect(name).toHaveCount(0);
+    await expect(newFolder).toBeFocused();
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
