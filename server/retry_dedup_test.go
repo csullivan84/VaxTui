@@ -182,7 +182,7 @@ func TestRetryWaitsForTurnEnd(t *testing.T) {
 // A turn that starts while Continue waits for the loop lifecycle lock, past
 // its first check that the agent is idle, isn't joined by a second request.
 func TestContinueAfterRefusalRacingDrain(t *testing.T) {
-	server, _, held, conv := newBtwTest(t)
+	server, database, held, conv := newBtwTest(t)
 	ctx := t.Context()
 	manager, err := server.getOrCreateConversationManager(ctx, conv.ConversationID, "")
 	if err != nil {
@@ -223,6 +223,8 @@ func TestContinueAfterRefusalRacingDrain(t *testing.T) {
 	if again != 0 {
 		t.Errorf("%d more requests for the drained turn", again)
 	}
+	// The refusal's turn and the drained turn each end exactly once.
+	requireTurnsEndOnce(t, database, conv.ConversationID, 1)
 }
 
 // waitLockingIn waits for a goroutine to park acquiring a mutex directly in
