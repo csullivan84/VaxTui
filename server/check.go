@@ -70,19 +70,28 @@ func (s *Server) handleCheckCommand(ctx context.Context, w http.ResponseWriter, 
 		http.Error(w, "There is no answer to check yet.", http.StatusConflict)
 		return true
 	}
+	if !manager.checkRunning.CompareAndSwap(false, true) {
+		http.Error(w, "A check is already running.", http.StatusConflict)
+		return true
+	}
 	id := uuid.New().String()
-	go s.runCheck(context.WithoutCancel(ctx), manager, service, id, checkPrompt(answer, toolOutput))
+	go func() {
+		defer manager.checkRunning.Store(false)
+		s.runCheck(context.WithoutCancel(ctx), manager, service, id, checkPrompt(answer, toolOutput))
+	}()
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "check-command", "message_id": id})
 	return true
 }
 
 // runCheck makes the check request and records its reply, or its failure,
-// as row id.
+// as row id. Only the request is timed: a request that ran out of time is
+// still recorded.
 func (s *Server) runCheck(ctx context.Context, cm *ConversationManager, service llm.Service, id, prompt string) {
-	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
+	requestCtx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
-	ctx = llmhttp.WithConversationID(llm.WithPurpose(ctx, "check"), cm.conversationID)
-	response, err := service.Do(ctx, &llm.Request{Messages: []llm.Message{llm.UserStringMessage(prompt)}})
+	requestCtx = llmhttp.WithConversationID(llm.WithPurpose(requestCtx, "check"), cm.conversationID)
+	response, err := service.Do(requestCtx, &llm.Request{Messages: []llm.Message{llm.UserStringMessage(prompt)}})
+	ctx = context.WithoutCancel(ctx)
 	text, data := "", checkUserData{}
 	var usage []llm.PurposedUsage
 	if err != nil {

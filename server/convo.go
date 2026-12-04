@@ -58,7 +58,9 @@ func conversationRoleOf(conv generated.Conversation) conversationRole {
 
 // ConversationManager manages a single active conversation
 type ConversationManager struct {
-	conversationID      string
+	conversationID string
+	// checkRunning is set while a /check request runs (server/check.go).
+	checkRunning        atomic.Bool
 	conversationOptions db.ConversationOptions
 	role                conversationRole
 	decorateService     func(llm.Service) (llm.Service, error)
