@@ -2345,7 +2345,6 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Vary", "Accept-Encoding")
 
 	// Compress SSE stream when the client accepts gzip or zstd. We keep a
