@@ -243,6 +243,7 @@
           </div>
           <div
             v-if="knob.changes.length > 0 || !profileSaved"
+            ref="profileChangedRow"
             class="model-picker-profile-changed"
             data-testid="model-picker-profile-changed"
           >
@@ -759,6 +760,19 @@ const newProfileName = ref<string | null>(null);
 const newProfileInput = ref<HTMLInputElement | null>(null);
 const saveAsNewButton = ref<HTMLButtonElement | null>(null);
 const profilePills = ref<HTMLElement | null>(null);
+const profileChangedRow = ref<HTMLElement | null>(null);
+// Revert and Update take the whole "differs" row away, sometimes only when the
+// conversation's new settings arrive after the action returned. Focus inside
+// the row would drop to <body>; it goes to the profile in use.
+watch(
+  () => !!props.knob && (props.knob.changes.length > 0 || !profileSaved.value),
+  async (shown, was) => {
+    if (shown || !was || !profileChangedRow.value?.contains(document.activeElement)) return;
+    await nextTick();
+    focusProfilePill();
+  },
+  { flush: "pre" },
+);
 let profileBusy = false;
 const profileError = ref("");
 
