@@ -271,7 +271,7 @@
                   role="option"
                   :aria-selected="index === skillSelected"
                   :aria-disabled="item.unavailable || undefined"
-                  :aria-label="`${item.name}: ${item.description}`"
+                  :aria-label="skillOptionLabel(item, t('skillUnavailableHint'))"
                   @mousedown.prevent
                   @mouseenter="skillSelected = index"
                   @click="chooseSkill(index)"
@@ -741,6 +741,7 @@ import type { SecretSpan, SkillDescriptor } from "../../services/api";
 import { useFeatureFlag } from "../composables/featureFlags";
 import { useSecretPreview } from "../composables/secretPreview";
 import { useI18n } from "../composables/i18n";
+import { skillAttachedText, skillOptionLabel, skillRemovedText } from "../../utils/skillSpeech";
 import { pickPlaceholderHint } from "../../utils/placeholderHints";
 import HighlightedText from "./HighlightedText.vue";
 import type { ContextUsageLevel } from "../../utils/contextUsage";
@@ -1638,18 +1639,24 @@ watch([completionSession, () => props.cwd], () => {
   selectedSkills.value = [];
 });
 function removeSelectedSkill(name: string) {
+  const removed = selectedSkills.value.find((s) => s.name === name);
   selectedSkills.value = selectedSkills.value.filter((s) => s.name !== name);
   textareaRef.value?.focus();
-  announceA11y(`Skill ${name} removed.`);
+  if (removed) announceA11y(skillRemovedText(removed));
 }
 
 async function chooseSkill(index: number) {
   const replacement = completeSkill(index);
-  if (!replacement) return;
+  if (!replacement) {
+    // The picker refuses an entry several sources claim; say why.
+    const refused = skillMatches.value[index];
+    if (refused?.unavailable) announceA11y(`${refused.name}: ${t("skillUnavailableHint")}`);
+    return;
+  }
   if (!selectedSkills.value.some((s) => s.name === replacement.skill.name)) {
     selectedSkills.value = [...selectedSkills.value, replacement.skill];
   }
-  announceA11y(`Skill ${replacement.skill.name} attached.`);
+  announceA11y(skillAttachedText(replacement.skill));
   setMessage(replacement.text);
   await nextTick();
   textareaRef.value?.focus();

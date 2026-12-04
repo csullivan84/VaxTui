@@ -53,6 +53,41 @@ async function mockMcpTools(page: Page) {
   });
 }
 
+// Records what the app hands its screen reader announcer, from page load on.
+async function captureSpeech(page: Page) {
+  await page.addInitScript(() => {
+    const spoken: string[] = [];
+    (window as Window & { spoken?: string[] }).spoken = spoken;
+    window.addEventListener("shelley:a11y-announce", (event) => {
+      spoken.push((event as CustomEvent<{ text: string }>).detail.text);
+    });
+  });
+  return () => page.evaluate(() => (window as Window & { spoken?: string[] }).spoken ?? []);
+}
+
+// A catalog where two sources claim "dup", so it can't be chosen.
+async function mockCollidingSkills(page: Page) {
+  await page.route("**/api/mcp/servers", (route) => route.fulfill({ json: [] }));
+  await page.route(
+    (url) => url.pathname === "/api/skills",
+    (route) =>
+      route.fulfill({
+        json: {
+          skills: [
+            {
+              name: "dup",
+              description: "A skill two sources define",
+              activate: "",
+              source_path: "/one/dup/SKILL.md",
+              shadowed_sources: ["/two/dup/SKILL.md"],
+              unavailable: true,
+            },
+          ],
+        },
+      }),
+  );
+}
+
 test.describe("desktop", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -142,15 +177,87 @@ test.describe("desktop", () => {
       await expect(page.locator(".message-user").last()).toContainText('Use the MCP tool "web.search"');
     });
   });
+
+  test("MCP tool options name their server and required input, and attaching says so", async ({
+    page,
+    request,
+  }) => {
+    await withTempDir("shelley-mcp-skills-", async (cwd) => {
+      const spoken = await captureSpeech(page);
+      await mockMcpTools(page);
+      await openConversation(page, request, cwd);
+      await page.getByTestId("message-input").fill("/skills search");
+      const picker = page.getByTestId("skill-picker");
+      await expect(
+        picker.getByRole("option", {
+          name: "search, tool from web: Search web sources. Required: query.",
+          exact: true,
+        }),
+      ).toBeVisible();
+      await page.keyboard.press("Enter");
+      await expect(page.getByTestId("skill-chip")).toHaveCount(1);
+      await expect.poll(spoken).toContain("Tool search from web attached.");
+      await page.getByRole("button", { name: "Remove tool search from web", exact: true }).click();
+      await expect.poll(spoken).toContain("Tool search from web removed.");
+    });
+  });
+
+  test("an unavailable skill says why and is not attached", async ({ page, request }) => {
+    await withTempDir("shelley-skills-", async (cwd) => {
+      const spoken = await captureSpeech(page);
+      await mockCollidingSkills(page);
+      await openConversation(page, request, cwd);
+      await page.getByTestId("message-input").fill("/skills dup");
+      const option = page.getByTestId("skill-picker").getByRole("option", {
+        name: "dup, Unavailable: multiple sources have this name. A skill two sources define",
+        exact: true,
+      });
+      await expect(option).toBeVisible();
+      await page.keyboard.press("Enter");
+      await expect.poll(spoken).toContain("dup: Unavailable: multiple sources have this name.");
+      await expect(page.getByTestId("skill-chip")).toHaveCount(0);
+    });
+  });
+
+  // Touch devices keep focus off the composer, so its soft keyboard stays down.
+  test.describe("without touch", () => {
+    test.use({ isMobile: false, hasTouch: false });
+
+    test("the skill source notice's details take focus and give it back", async ({
+      page,
+      request,
+    }) => {
+      await withTempDir("shelley-skills-", async (cwd) => {
+        await mockCollidingSkills(page);
+        await openConversation(page, request, cwd);
+        const details = page.getByRole("button", { name: "Skill source details" });
+        await expect(details).toHaveAttribute("aria-expanded", "false");
+        await details.focus();
+        await page.keyboard.press("Enter");
+        const panel = page.getByRole("dialog", { name: "Skill sources" });
+        await expect(panel).toContainText("/two/dup/SKILL.md");
+        await expect(details).toHaveAttribute("aria-expanded", "true");
+        await expect(panel.locator(":focus")).toHaveCount(1);
+        await page.keyboard.press("Escape");
+        await expect(panel).toBeHidden();
+        await expect(details).toBeFocused();
+
+        await page.getByRole("button", { name: "Dismiss skill notice" }).click();
+        await expect(details).toHaveCount(0);
+        await expect(page.getByTestId("message-input")).toBeFocused();
+      });
+    });
+  });
 });
 
-test("mobile skill sheet opens without focusing its search field", async ({ page, request }) => {
+// The fork's mobile sheet is a dialog, so focus moves into it, onto its search.
+test("mobile skill sheet takes focus on its search field", async ({ page, request }) => {
   await withTempDir("shelley-skills-", async (cwd) => {
     await openConversation(page, request, cwd);
     await page.getByTestId("message-input").fill("/skills draft-review");
     const picker = page.getByTestId("skill-picker");
     await expect(picker.getByRole("option")).toHaveCount(1);
-    await expect(picker.getByRole("searchbox", { name: "Find a skill" })).not.toBeFocused();
+    await expect(picker.getByRole("searchbox", { name: "Find a skill" })).toBeFocused();
     await picker.getByRole("button", { name: "Close skills" }).click();
     await expect(picker).toBeHidden();
   });

@@ -3,13 +3,29 @@
     <div class="resource-notice hook-health-notice">
       <span class="resource-notice-icon" aria-hidden="true">i</span>
       <strong class="resource-notice-text">{{ rows.length === 1 ? t("skillSourceSingle") : t("skillSourcesCount").replace("{count}", String(rows.length)) }}</strong>
-      <button type="button" class="resource-notice-link" :aria-label="t('skillSourcesDetails')" aria-haspopup="dialog" @click="panel?.toggle($event)">{{ t("noticeDetails") }}</button>
+      <button
+        ref="detailsButton"
+        type="button"
+        class="resource-notice-link"
+        :aria-label="t('skillSourcesDetails')"
+        aria-haspopup="dialog"
+        :aria-expanded="open"
+        :aria-controls="open ? panelId : undefined"
+        @click="panel?.toggle($event)"
+      >
+        {{ t("noticeDetails") }}
+      </button>
       <button type="button" class="btn-icon resource-notice-dismiss" :aria-label="t('skillSourcesDismiss')" @click="dismiss">×</button>
     </div>
 
-    <Popover ref="panel" :aria-label="t('skillSourcesTitle')">
+    <Popover
+      ref="panel"
+      :pt="{ root: { id: panelId, 'aria-label': t('skillSourcesTitle') } }"
+      @show="open = true"
+      @hide="open = false"
+    >
       <div class="source-panel notice-popout">
-        <header><strong>{{ t("skillSourcesTitle") }}</strong><button type="button" class="btn-icon" :aria-label="t('skillSourcesClose')" @click="panel?.hide()">×</button></header>
+        <header><strong>{{ t("skillSourcesTitle") }}</strong><button type="button" class="btn-icon" :aria-label="t('skillSourcesClose')" autofocus @click="closePanel">×</button></header>
         <div class="source-list">
           <section v-for="s in rows" :key="s.name">
             <strong><code>{{ s.name }}</code></strong>
@@ -27,7 +43,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { nextTick, ref, useId, watch } from "vue";
+import { announceNotice } from "../../services/noticeAnnouncer";
+import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
 import Popover from "primevue/popover";
 import { navigateToConversationSlug } from "../composables/subagentLive";
 import { api, type SkillDescriptor } from "../../services/api";
@@ -37,6 +55,15 @@ const props = defineProps<{ cwd?: string | null; conversationId?: string | null 
 const rows = ref<SkillDescriptor[]>([]);
 const dismissed = ref(false);
 const panel = ref<InstanceType<typeof Popover>>();
+const panelId = useId();
+const open = ref(false);
+const detailsButton = ref<HTMLButtonElement>();
+// The panel takes focus when it opens (autofocus on its close button); Escape
+// returns it to Details through Popover, and so does the close button.
+function closePanel() {
+  panel.value?.hide();
+  detailsButton.value?.focus();
+}
 
 const busy = ref(false), failure = ref("");
 async function review() {
@@ -51,9 +78,12 @@ async function review() {
   finally { busy.value = false; }
 }
 let key = "";
-function dismiss() {
+async function dismiss() {
   localStorage.setItem(key, "1");
   dismissed.value = true;
+  // The focused dismiss button went with the notice.
+  await nextTick();
+  focusMessageInputIfUnfocused();
 }
 watch(() => [props.cwd, props.conversationId], async ([cwd, id], _, cleanup) => {
   rows.value = [];
@@ -69,6 +99,17 @@ watch(() => [props.cwd, props.conversationId], async ([cwd, id], _, cleanup) => 
     key = "skill-source-notice:" + JSON.stringify(conflicts.map(s => [s.name, s.source_path, s.shadowed_sources, s.unavailable]));
     dismissed.value = localStorage.getItem(key) === "1";
     rows.value = conflicts;
+    // Spoken once per set of colliding names, like the other notices.
+    if (conflicts.length && !dismissed.value) {
+      announceNotice(
+        "skill-sources",
+        key,
+        false,
+        conflicts.length === 1
+          ? t("skillSourceSingle")
+          : t("skillSourcesCount").replace("{count}", String(conflicts.length)),
+      );
+    }
   } catch (error) {
     if (!controller.signal.aborted) console.warn("Could not check skill sources", error);
   }
