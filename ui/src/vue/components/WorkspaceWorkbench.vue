@@ -20,6 +20,8 @@
         :can-insert-into-input="true"
         @attached="(id, termId, closeOnExit) => emit('attached', id, termId, closeOnExit)"
         @close="emit('close', $event)"
+        @scope-change="(id, cid) => emit('scope-change', id, cid)"
+        @scope-error="emit('scope-error', $event)"
         @insert-into-input="emit('insert-into-input', $event)"
         @auto-focus-consumed="emit('auto-focus-consumed')"
         @active-terminal-exited="emit('active-terminal-exited')"
@@ -48,6 +50,8 @@ const emit = defineEmits<{
   saved: [path: string];
   attached: [id: string, termId: string | null, closeOnExit: boolean];
   close: [id: string];
+  "scope-change": [id: string, conversationId: string | null];
+  "scope-error": [message: string];
   "insert-into-input": [text: string];
   "auto-focus-consumed": [];
   "active-terminal-exited": [];

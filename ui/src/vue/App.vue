@@ -167,6 +167,8 @@
               @saved="onSaved"
               @attached="handleTerminalAttached"
               @close="handleTerminalClose"
+              @scope-change="handleTerminalScopeChange"
+              @scope-error="(message) => announceA11y(message, 'assertive')"
               @insert-into-input="handleTerminalInsert"
               @auto-focus-consumed="handleTerminalAutoFocusConsumed"
               @active-terminal-exited="focusMessageInputIfUnfocused"
