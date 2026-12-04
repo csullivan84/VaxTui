@@ -60,6 +60,7 @@ test("with suggestions off, the editors offer none and Save persists", async ({
   await name.fill(renamed);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("message-input")).toBeFocused();
   await expect
     .poll(
       async () =>
@@ -82,6 +83,7 @@ test("with suggestions off, the editors offer none and Save persists", async ({
   await expect(tags.getByRole("button", { name: "Remove tag: herbs" })).toBeFocused();
   await tags.getByRole("button", { name: "Save", exact: true }).click();
   await expect(tags).toBeHidden();
+  await expect(page.getByTestId("message-input")).toBeFocused();
   await expect
     .poll(
       async () =>
@@ -124,6 +126,7 @@ test("with suggestions on, opening asks nothing and a suggestion only changes th
   expect(await spoken()).toContain(`Suggested ${suggested}. Save to keep it.`);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("message-input")).toBeFocused();
   const stored = await (await request.get(`/api/conversation/${conversationId}`)).json();
   expect(stored.conversation.slug).toBe(slug);
 
@@ -135,6 +138,7 @@ test("with suggestions on, opening asks nothing and a suggestion only changes th
   await expect.poll(spoken).toContain("Suggested basil. Save to keep.");
   await tags.getByRole("button", { name: "Save", exact: true }).click();
   await expect(tags).toBeHidden();
+  await expect(page.getByTestId("message-input")).toBeFocused();
   await expect
     .poll(
       async () =>

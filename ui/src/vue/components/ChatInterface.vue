@@ -1167,6 +1167,19 @@ watch(
   },
 );
 
+// Closing either editor hands focus back to the composer. The dialog still
+// holds focus while it fades out, so this does not wait for focus to fall to
+// the page.
+watch(
+  () => renameDraft.value === null && tagDraft.value === null,
+  (closed) => {
+    if (!closed || "ontouchstart" in window) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && !active.closest('[role="dialog"]')) return;
+    document.getElementById("shelley-message-input")?.focus();
+  },
+);
+
 function closeRename() {
   if (!renameSaving.value) renameDraft.value = null;
 }
