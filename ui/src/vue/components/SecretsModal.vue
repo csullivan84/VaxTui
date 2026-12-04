@@ -6,7 +6,6 @@
       Shelley tries to capture secrets from chat input to avoid sending them to the LLM provider.
     </p>
     <div v-if="error" class="secrets-status" role="alert">{{ error }}</div>
-    <span class="sr-only" aria-live="polite">{{ copied ? "Copied" : "" }}</span>
     <div v-if="targetGone" class="secrets-status">
       <code>{{ target }}</code> expired or was deleted.
     </div>
@@ -28,7 +27,7 @@
             :data-row="s.id"
             data-testid="secret-row"
           >
-            <th scope="row">
+            <th scope="row" tabindex="-1" class="secrets-row-header">
               <code>{{ s.id }}</code>
               <div class="secrets-narrow hide-on-desktop">
                 <template v-if="s.conversation_id">
@@ -111,6 +110,7 @@ import Modal from "./Modal.vue";
 import { secretsApi, type Secret } from "../../services/api";
 import { copyPendingText } from "../../utils/clipboard";
 import { navigateToConversationSlug } from "../composables/subagentLive";
+import { announceA11y } from "../../services/a11yAnnouncer";
 
 const props = defineProps<{
   isOpen: boolean;
@@ -158,10 +158,12 @@ async function run(f: () => Promise<void>) {
 async function toggleShown(s: Secret) {
   if (revealed[s.id] !== undefined) {
     delete revealed[s.id];
+    announceA11y(`Secret ${s.id} hidden.`);
     return;
   }
   await run(async () => {
     revealed[s.id] = await secretsApi.reveal(s.id);
+    announceA11y(`Secret ${s.id} shown in the row below.`);
   });
 }
 
@@ -169,6 +171,7 @@ async function copyValue(s: Secret) {
   await run(async () => {
     if (!(await copyPendingText(secretsApi.reveal(s.id)))) throw new Error("Could not copy");
     copied.value = s.id;
+    announceA11y(`Secret ${s.id} copied.`);
     clearTimeout(copiedTimer);
     copiedTimer = setTimeout(() => (copied.value = ""), 1500);
   });
@@ -206,6 +209,7 @@ async function remove(s: Secret) {
     const i = secrets.value?.indexOf(s) ?? 0;
     const rest = secrets.value?.filter((x) => x.id !== s.id) ?? [];
     secrets.value = rest;
+    announceA11y(`Secret ${s.id} deleted.`);
     const next = rest[Math.min(i, rest.length - 1)];
     if (next) await focusIn(next, ".secrets-delete");
     else dialog?.querySelector<HTMLElement>('[aria-label="Close modal"]')?.focus();
@@ -234,7 +238,11 @@ watch(
       secrets.value = await secretsApi.list();
     });
     await nextTick();
-    document.querySelector(".secrets-target")?.scrollIntoView({ block: "center" });
+    // Opened from a pill: focus lands on its secret's row, which VoiceOver
+    // reads; Tab goes on to its actions.
+    const row = document.querySelector<HTMLElement>(".secrets-target .secrets-row-header");
+    row?.scrollIntoView({ block: "center" });
+    row?.focus();
   },
   { immediate: true },
 );
