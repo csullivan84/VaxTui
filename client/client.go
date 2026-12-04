@@ -135,7 +135,11 @@ func (cc *clientConfig) doJSON(client *http.Client, method, url string, body, ou
 // streamConversation calls handle with each event of the conversation's
 // stream until handle returns true or the stream ends.
 func streamConversation(cc *clientConfig, client *http.Client, baseURL, conversationID string, handle func(streamResponseWire) bool) error {
-	req, err := cc.newRequest(http.MethodGet, baseURL+"/api/conversation/"+conversationID+"/stream", nil)
+	return streamConversationURL(cc, client, baseURL+"/api/conversation/"+conversationID+"/stream", handle)
+}
+
+func streamConversationURL(cc *clientConfig, client *http.Client, url string, handle func(streamResponseWire) bool) error {
+	req, err := cc.newRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
@@ -396,7 +400,14 @@ func cmdChat(cc *clientConfig, args []string) {
 		}
 		return
 	}
-	end, err := waitForEndOfTurn(cc, client, baseURL, cidStr, sentAfter)
+	// The chat API names the row that records our message; a new
+	// conversation has no earlier turn to mistake for ours.
+	var end messageWire
+	if messageID, _ := respBody["message_id"].(string); messageID != "" {
+		end, err = waitForTurnOf(cc, client, baseURL, cidStr, sentAfter, messageID)
+	} else {
+		end, err = waitForEndOfTurn(cc, client, baseURL, cidStr, sentAfter)
+	}
 	if err != nil {
 		fatalf("Error: %v", err)
 	}
@@ -488,6 +499,95 @@ func waitForEndOfTurn(cc *clientConfig, client *http.Client, baseURL, conversati
 		return false
 	})
 	return end, err
+}
+
+// waitForTurnOf streams the conversation from row sentAfter on until the turn
+// that answers message messageID ends, and returns the message that ended it.
+// The message may wait in the queue behind a running turn, whose end comes
+// first and is skipped. If it leaves the queue without being recorded (the
+// user removed it), waitForTurnOf fails instead of waiting forever.
+func waitForTurnOf(cc *clientConfig, client *http.Client, baseURL, conversationID string, sentAfter int64, messageID string) (messageWire, error) {
+	own := int64(-1)
+	var ends []messageWire
+	var end messageWire
+	var waitErr error
+	found := func() bool {
+		for _, e := range ends {
+			if e.SequenceID > own {
+				end = e
+				return true
+			}
+		}
+		return false
+	}
+	see := func(messages []messageWire) {
+		for _, msg := range messages {
+			if msg.MessageID == messageID {
+				own = msg.SequenceID
+			}
+			if endsTurn(msg) {
+				ends = append(ends, msg)
+			}
+		}
+	}
+	url := fmt.Sprintf("%s/api/conversation/%s/stream?last_sequence_id=%d", baseURL, conversationID, sentAfter)
+	err := streamConversationURL(cc, client, url, func(sr streamResponseWire) bool {
+		see(sr.Messages)
+		if own >= 0 {
+			return found()
+		}
+		if len(sr.Conversation) == 0 {
+			return false
+		}
+		queued, err := queuedMessageIDs(sr.Conversation)
+		if err != nil {
+			waitErr = err
+			return true
+		}
+		if queued[messageID] {
+			return false
+		}
+		// Not queued and not seen: the drain's row may be on its way in a
+		// later frame, so look for it before giving up.
+		var rows streamResponseWire
+		if err := cc.doJSON(client, http.MethodGet, fmt.Sprintf("%s/api/conversation/%s?last_sequence_id=%d", baseURL, conversationID, sentAfter), nil, &rows); err != nil {
+			waitErr = err
+			return true
+		}
+		see(rows.Messages)
+		if own < 0 {
+			waitErr = fmt.Errorf("message %s left the queue without being sent", messageID)
+			return true
+		}
+		return found()
+	})
+	if waitErr != nil {
+		return messageWire{}, waitErr
+	}
+	return end, err
+}
+
+// queuedMessageIDs returns the ids in a conversation row's queued_messages.
+func queuedMessageIDs(conversation json.RawMessage) (map[string]bool, error) {
+	var row struct {
+		QueuedMessages string `json:"queued_messages"`
+	}
+	if err := json.Unmarshal(conversation, &row); err != nil {
+		return nil, fmt.Errorf("conversation: %w", err)
+	}
+	var queued []struct {
+		ID string `json:"id"`
+	}
+	if row.QueuedMessages != "" {
+		if err := json.Unmarshal([]byte(row.QueuedMessages), &queued); err != nil {
+			return nil, fmt.Errorf("queued_messages: %w", err)
+		}
+	}
+	ids := make(map[string]bool, len(queued))
+	for _, q := range queued {
+		ids[q.ID] = true
+	}
+	return ids, nil
 }
 
 // endsTurn reports whether msg ended the agent's turn. The API sets

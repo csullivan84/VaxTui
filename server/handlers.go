@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/klauspost/compress/zstd"
 
 	"shelley.exe.dev/claudetool"
@@ -1548,6 +1549,10 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 		},
 	}
 	userMessage.Content = withSkillMentions(userMessage.Content, skillNames)
+	// The row that records the message, now or when a queue drains it, takes
+	// this id; the answer carries it so a client can wait for its own turn.
+	userMessageID := uuid.NewString()
+	ctx = contextWithUserMessageID(ctx, userMessageID)
 
 	// Queue mode: record the message to DB but don't interrupt the agent.
 	// The message will be sent when the agent finishes its current turn or
@@ -1566,7 +1571,7 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 			s.internalError(w, "Failed to queue user message", err, "conversationID", conversationID)
 			return
 		}
-		writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued"})
+		writeJSON(w, http.StatusAccepted, map[string]string{"status": "queued", "message_id": userMessageID})
 		return
 	}
 
@@ -1584,7 +1589,7 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 		s.generateSlugAsync(conversationID, req.Message, modelID)
 	}
 
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted"})
+	writeJSON(w, http.StatusAccepted, map[string]string{"status": "accepted", "message_id": userMessageID})
 }
 
 func (s *Server) runChatMessageHook(r *http.Request, conversationID, modelID, reasoningLevel string, queued bool, message string) (string, error) {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -1348,7 +1349,7 @@ func (cm *ConversationManager) queueMessageLocked(ctx context.Context, modelID s
 		return fmt.Errorf("failed to marshal queued user data: %w", err)
 	}
 	qm := db.QueuedMessage{
-		ID:                uuid.New().String(),
+		ID:                cmp.Or(userMessageIDFromContext(ctx), uuid.New().String()),
 		Llm:               llmJSON,
 		CreatedAt:         time.Now().UTC(),
 		Model:             modelID,

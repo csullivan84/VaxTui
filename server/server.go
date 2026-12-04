@@ -1369,7 +1369,8 @@ func (s *Server) insertMessages(ctx context.Context, conversationID string, para
 // so the conversation never reads as idle with nothing queued while the item
 // waits for its answer. The first row removes the queued entry; the last row
 // carries the user provenance captured at queue time (drain runs on a
-// background context). Synthetic transcription audit rows stay unattributed. Returns
+// background context) and the queue entry's id as its message_id. Synthetic
+// transcription audit rows stay unattributed. Returns
 // the user row's sequence ID for rendering its external wrapper to the LLM.
 func (s *Server) recordDrainedQueuedMessages(ctx context.Context, conversationID string, qm db.QueuedMessage, messages []llm.Message) (int64, error) {
 	paramsList := make([]db.CreateMessageParams, 0, len(messages))
@@ -1389,6 +1390,9 @@ func (s *Server) recordDrainedQueuedMessages(ctx context.Context, conversationID
 		if i == len(messages)-1 {
 			params.UserEmail = qm.UserEmail
 			params.ExternalMessageID = qm.ExternalMessageID
+			// The user row keeps the queue entry's id, which the chat API
+			// answered with when the message queued.
+			params.MessageID = qm.ID
 		}
 		paramsList = append(paramsList, params)
 	}
@@ -1407,6 +1411,7 @@ func (s *Server) recordDrainedQueuedMessages(ctx context.Context, conversationID
 type (
 	userEmailContextKey         struct{}
 	externalMessageIDContextKey struct{}
+	userMessageIDContextKey     struct{}
 	turnUserDataContextKey      struct{}
 	localCLIRequestContextKey   struct{}
 )
@@ -1432,6 +1437,19 @@ func contextWithExternalMessageID(ctx context.Context, id string) context.Contex
 
 func externalMessageIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(externalMessageIDContextKey{}).(string)
+	return id
+}
+
+// contextWithUserMessageID carries the message_id the chat API chose for the
+// user's message, and answered with, to the row that records it: the turn
+// start, or the queue entry whose id the drained row takes. A client waits for
+// that row, not for whatever turn ends next.
+func contextWithUserMessageID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, userMessageIDContextKey{}, id)
+}
+
+func userMessageIDFromContext(ctx context.Context) string {
+	id, _ := ctx.Value(userMessageIDContextKey{}).(string)
 	return id
 }
 
@@ -1490,6 +1508,7 @@ func (s *Server) recordTurnStartMessage(ctx context.Context, conversationID stri
 	// the email here unconditionally.
 	params.UserEmail = userEmailFromContext(ctx)
 	params.ExternalMessageID = externalMessageIDFromContext(ctx)
+	params.MessageID = userMessageIDFromContext(ctx)
 	created, err := s.insertMessages(ctx, conversationID, []db.CreateMessageParams{params})
 	if err != nil {
 		return nil, err

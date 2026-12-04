@@ -142,3 +142,78 @@ func TestLastSequenceIDIsTheLastRow(t *testing.T) {
 		t.Fatalf("last = %d, want the trailing slug row's %d", last, slug.SequenceID)
 	}
 }
+
+// chat -c ID -wait sent while a turn runs waits for the turn its own message
+// starts, not the running turn, whose end comes first.
+func TestWaitOnBusyConversationReportsItsOwnTurn(t *testing.T) {
+	_, cc, httpClient, baseURL := newRealServer(t)
+	var resp map[string]any
+	body := buildChatRequestBody("echo: first", "predictable", t.TempDir(), true, "")
+	if err := cc.doJSON(httpClient, http.MethodPost, baseURL+"/api/conversations/new", body, &resp); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := resp["conversation_id"].(string)
+	if _, err := waitForEndOfTurn(cc, httpClient, baseURL, id, 0); err != nil {
+		t.Fatal(err)
+	}
+	// A turn whose only model request is still in flight when the next
+	// message arrives: no later round takes the message, so it runs after.
+	body = buildChatRequestBody("delay: 2", "predictable", "", true, id)
+	if err := cc.doJSON(httpClient, http.MethodPost, baseURL+"/api/conversation/"+id+"/chat", body, &resp); err != nil {
+		t.Fatal(err)
+	}
+	sentAfter, err := lastSequenceID(cc, httpClient, baseURL, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = buildChatRequestBody("echo: second", "predictable", "", true, id)
+	if err := cc.doJSON(httpClient, http.MethodPost, baseURL+"/api/conversation/"+id+"/chat", body, &resp); err != nil {
+		t.Fatal(err)
+	}
+	messageID, _ := resp["message_id"].(string)
+	if messageID == "" {
+		t.Fatalf("chat answer %v names no message", resp)
+	}
+	end, err := waitForTurnOf(cc, httpClient, baseURL, id, sentAfter, messageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := turnResult(cc, httpClient, baseURL, id, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(result.Reply) != "second" {
+		t.Fatalf("waited turn reply = %q, want the second turn's", result.Reply)
+	}
+}
+
+// A message removed from the queue before it was sent ends the wait with an
+// error instead of waiting for a turn that never comes.
+func TestWaitForRemovedQueuedMessageFails(t *testing.T) {
+	_, cc, httpClient, baseURL := newRealServer(t)
+	var resp map[string]any
+	body := buildChatRequestBody("delay: 2", "predictable", t.TempDir(), true, "")
+	if err := cc.doJSON(httpClient, http.MethodPost, baseURL+"/api/conversations/new", body, &resp); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := resp["conversation_id"].(string)
+	sentAfter, err := lastSequenceID(cc, httpClient, baseURL, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = buildChatRequestBody("echo: second", "predictable", "", true, id)
+	body["queue"] = true
+	if err := cc.doJSON(httpClient, http.MethodPost, baseURL+"/api/conversation/"+id+"/chat", body, &resp); err != nil {
+		t.Fatal(err)
+	}
+	messageID, _ := resp["message_id"].(string)
+	if resp["status"] != "queued" || messageID == "" {
+		t.Fatalf("chat answer = %v, want queued with a message id", resp)
+	}
+	if err := cc.doJSON(httpClient, http.MethodPost, baseURL+"/api/conversation/"+id+"/cancel-queued?queued_id="+messageID, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := waitForTurnOf(cc, httpClient, baseURL, id, sentAfter, messageID); err == nil || !strings.Contains(err.Error(), "left the queue") {
+		t.Fatalf("wait = %v, want an error that the message left the queue", err)
+	}
+}
