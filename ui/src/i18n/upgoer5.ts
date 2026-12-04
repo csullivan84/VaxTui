@@ -11,6 +11,8 @@ export const upgoer5: TranslationKeys = {
   memoryAvailable: "{size} free",
   memoryStalled: "{percent}% waiting",
   memoryStalledTitle: "How much of the last minute programs spent waiting for working space",
+  dismissDiskNotice: "Close the room-left note",
+  dismissMemoryNotice: "Close the working-space note",
   resizeVM: "Make this computer bigger",
   dismiss: "Go away",
   retry: "Try again",

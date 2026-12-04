@@ -11,6 +11,8 @@ export const en: TranslationKeys = {
   memoryAvailable: "{size} available",
   memoryStalled: "{percent}% stalled",
   memoryStalledTitle: "Share of the last minute that processes spent waiting for memory",
+  dismissDiskNotice: "Dismiss disk space notice",
+  dismissMemoryNotice: "Dismiss memory notice",
   resizeVM: "Resize this VM",
   dismiss: "Dismiss",
   retry: "Retry",

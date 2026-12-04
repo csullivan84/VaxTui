@@ -11,6 +11,8 @@ export const vi: TranslationKeys = {
   memoryAvailable: "khả dụng {size}",
   memoryStalled: "đình trệ {percent}%",
   memoryStalledTitle: "Tỷ lệ thời gian trong phút vừa qua mà các tiến trình phải chờ bộ nhớ",
+  dismissDiskNotice: "Bỏ qua thông báo dung lượng đĩa",
+  dismissMemoryNotice: "Bỏ qua thông báo bộ nhớ",
   resizeVM: "Thay đổi kích cỡ VM này",
   dismiss: "Bỏ qua",
   retry: "Thử lại",

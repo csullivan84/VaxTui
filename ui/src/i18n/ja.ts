@@ -11,6 +11,8 @@ export const ja: TranslationKeys = {
   memoryAvailable: "空き {size}",
   memoryStalled: "待機 {percent}%",
   memoryStalledTitle: "直近 1 分間にプロセスがメモリ待ちで停止していた割合",
+  dismissDiskNotice: "ディスク容量の通知を閉じる",
+  dismissMemoryNotice: "メモリの通知を閉じる",
   resizeVM: "この VM をリサイズ",
   dismiss: "閉じる",
   retry: "再試行",

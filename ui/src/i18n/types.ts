@@ -11,6 +11,8 @@ export interface TranslationKeys {
   memoryAvailable: string;
   memoryStalled: string;
   memoryStalledTitle: string;
+  dismissDiskNotice: string;
+  dismissMemoryNotice: string;
   resizeVM: string;
   dismiss: string;
   retry: string;

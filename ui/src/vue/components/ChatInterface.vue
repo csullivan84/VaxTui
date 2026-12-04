@@ -721,6 +721,8 @@ import MarkdownContent from "./MarkdownContent.vue";
 import InlineText from "./InlineText.vue";
 import ThinkingContent from "./tools/ThinkingContent.vue";
 import ResourceNotice from "./ResourceNotice.vue";
+import { resourceNoticeTitle } from "./resourceNoticeCopy";
+import { announceNotice } from "../../services/noticeAnnouncer";
 
 // Props mirror ChatInterfaceProps in the React source. Callbacks that
 // ChatInterface awaits or simply invokes are passed as function props
@@ -956,6 +958,22 @@ const error = ref<string | null>(null);
 
 const visibleResourceNotices = computed(() =>
   (props.resourceStatuses ?? []).filter((status) => status.active && !status.dismissed),
+);
+// The title's live region alone is often silent in Safari when the notice is
+// inserted already filled; speak it once per episode, and again if critical.
+watch(
+  visibleResourceNotices,
+  (statuses) => {
+    for (const status of statuses) {
+      announceNotice(
+        `resource:${status.kind}`,
+        status.episode_id,
+        status.critical,
+        t(resourceNoticeTitle(status)),
+      );
+    }
+  },
+  { immediate: true },
 );
 
 async function dismissResourceNotice(status: ResourceStatus) {

@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="root"
     class="resource-notice"
     :class="{ 'resource-notice-critical': status.critical }"
     :data-testid="`${status.kind}-notice`"
@@ -12,7 +13,7 @@
         :key="String(status.critical)"
         :role="status.critical ? 'alert' : 'status'"
         :data-testid="`${status.kind}-notice-title`"
-        >{{ t(copy.title[status.critical ? 1 : 0]) }}</strong
+        >{{ t(resourceNoticeTitle(status)) }}</strong
       >
       <span class="resource-notice-detail">{{
         t(copy.available).replace("{size}", formatBytes(status.available_bytes))
@@ -34,7 +35,7 @@
     <button
       type="button"
       class="btn-icon resource-notice-dismiss"
-      :aria-label="t('dismiss')"
+      :aria-label="t(copy.dismiss)"
       :data-testid="`${status.kind}-notice-dismiss`"
       @click="emit('dismiss', status)"
     >
@@ -46,24 +47,24 @@
 <script setup lang="ts">
 // A server-wide low disk space or memory pressure notice, shown once per
 // episode until dismissed. Pairs with resource_status on the stream.
-import { computed } from "vue";
-import type { ResourceKind, ResourceStatus } from "../../types";
-import type { TranslationKeys } from "../../i18n/types";
+import { computed, onBeforeUnmount, ref } from "vue";
+import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
+import type { ResourceStatus } from "../../types";
 import { useI18n } from "../composables/i18n";
+import { RESOURCE_NOTICE_COPY, resourceNoticeTitle } from "./resourceNoticeCopy";
 
 const props = defineProps<{ status: ResourceStatus }>();
 const emit = defineEmits<{ dismiss: [status: ResourceStatus] }>();
 const { t } = useI18n();
 
-type Key = keyof TranslationKeys;
-const COPY: Record<ResourceKind, { title: [Key, Key]; available: Key }> = {
-  disk: { title: ["diskSpaceLow", "diskSpaceCritical"], available: "diskSpaceRemaining" },
-  memory: {
-    title: ["memoryPressureHigh", "memoryPressureCritical"],
-    available: "memoryAvailable",
-  },
-};
-const copy = computed(() => COPY[props.status.kind]);
+// Focus inside a notice that goes away (dismissed, or the episode ended) would
+// fall to the page; hand it to the composer instead.
+const root = ref<HTMLElement>();
+onBeforeUnmount(() => {
+  if (root.value?.contains(document.activeElement)) focusMessageInputIfUnfocused();
+});
+
+const copy = computed(() => RESOURCE_NOTICE_COPY[props.status.kind]);
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;

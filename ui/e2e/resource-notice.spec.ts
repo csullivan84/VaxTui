@@ -29,9 +29,11 @@ const highMemory = {
 // gains a query string; both must hit the mock, or the real server's statuses
 // replace the ones under test.
 async function mockStream(page: Page, statuses: () => object[]) {
+  const connections = { count: 0 };
   await page.route(
     (url) => url.pathname === "/api/stream2",
     async (route) => {
+      connections.count++;
       await route.fulfill({
         status: 200,
         contentType: "text/event-stream",
@@ -43,6 +45,24 @@ async function mockStream(page: Page, statuses: () => object[]) {
       });
     },
   );
+  return connections;
+}
+
+// Records what the app hands its screen reader announcer, from page load on.
+async function captureAnnouncements(page: Page) {
+  await page.addInitScript(() => {
+    const spoken: { text: string; politeness: string }[] = [];
+    (window as Window & { spoken?: typeof spoken }).spoken = spoken;
+    window.addEventListener("shelley:a11y-announce", (event) => {
+      const { text, politeness } = (event as CustomEvent<{ text: string; politeness: string }>)
+        .detail;
+      spoken.push({ text, politeness });
+    });
+  });
+  return () =>
+    page.evaluate(
+      () => (window as Window & { spoken?: { text: string; politeness: string }[] }).spoken ?? [],
+    );
 }
 
 async function forceExeDev(page: Page) {
@@ -179,5 +199,85 @@ test.describe("Resource notices", () => {
     const notice = page.getByTestId("memory-notice");
     await expect(notice).toContainText("1.2 GB available", { timeout: 30000 });
     await expect(notice).not.toContainText("stalled");
+  });
+
+  test("speaks each episode once, and again when it turns critical", async ({ page }) => {
+    const spoken = await captureAnnouncements(page);
+    let disk = lowDisk;
+    const connections = await mockStream(page, () => [disk]);
+
+    await page.goto("/");
+
+    await expect(page.getByTestId("disk-notice")).toBeVisible({ timeout: 30000 });
+    // Each mocked connection ends at once, so the client keeps reconnecting and
+    // re-receiving the same snapshot; refreshed numbers must not be re-spoken.
+    disk = { ...lowDisk, revision: 4, available_bytes: 1_500_000_000 };
+    await expect(page.getByTestId("disk-notice")).toContainText("1.5 GB remaining", {
+      timeout: 30000,
+    });
+    const refreshed = connections.count;
+    await expect.poll(() => connections.count, { timeout: 30000 }).toBeGreaterThan(refreshed);
+    expect((await spoken()).filter((a) => a.text.startsWith("Disk space"))).toEqual([
+      { text: "Disk space is low", politeness: "polite" },
+    ]);
+
+    disk = { ...lowDisk, revision: 5, critical: true, available_bytes: 400_000_000 };
+    await expect(page.getByTestId("disk-notice")).toContainText("Disk space is critically low", {
+      timeout: 30000,
+    });
+    const escalated = connections.count;
+    await expect.poll(() => connections.count, { timeout: 30000 }).toBeGreaterThan(escalated);
+    expect((await spoken()).filter((a) => a.text.startsWith("Disk space"))).toEqual([
+      { text: "Disk space is low", politeness: "polite" },
+      { text: "Disk space is critically low", politeness: "assertive" },
+    ]);
+  });
+
+  // Touch devices keep focus off the composer, so its soft keyboard stays down.
+  test.describe("on a desktop", () => {
+    test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
+
+    test("names each dismiss button and returns focus to the composer", async ({ page }) => {
+      let memory = highMemory;
+      await mockStream(page, () => [lowDisk, memory]);
+      await page.route("**/api/resources/memory/dismiss", async (route) => {
+        memory = { ...highMemory, revision: 6, dismissed: true };
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(memory),
+        });
+      });
+
+      await page.goto("/");
+
+      const diskDismiss = page.getByRole("button", { name: "Dismiss disk space notice" });
+      const memoryDismiss = page.getByRole("button", { name: "Dismiss memory notice" });
+      await expect(diskDismiss).toBeVisible({ timeout: 30000 });
+      await expect(memoryDismiss).toBeVisible();
+
+      await memoryDismiss.focus();
+      await page.keyboard.press("Enter");
+
+      await expect(page.getByTestId("memory-notice")).toHaveCount(0);
+      await expect(page.getByTestId("message-input")).toBeFocused();
+    });
+
+    test("keeps focus on the dismiss button when dismissing fails", async ({ page }) => {
+      await mockStream(page, () => [lowDisk]);
+      await page.route("**/api/resources/disk/dismiss", (route) =>
+        route.fulfill({ status: 500, contentType: "text/plain", body: "disk full" }),
+      );
+
+      await page.goto("/");
+
+      const dismiss = page.getByRole("button", { name: "Dismiss disk space notice" });
+      await expect(dismiss).toBeVisible({ timeout: 30000 });
+      await dismiss.focus();
+      await page.keyboard.press("Enter");
+
+      await expect(page.getByTestId("disk-notice")).toBeVisible();
+      await expect(dismiss).toBeFocused();
+    });
   });
 });
