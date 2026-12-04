@@ -8,17 +8,30 @@
   <div
     :class="`conversation-item ${isActive ? 'active' : ''}${isNew ? ' conversation-item-enter' : ''}${unread ? ' conversation-item-unread' : ''}${ctx.contextMenuId.value === conversation.conversation_id ? ' context-menu-target' : ''}`"
     :data-conversation-id="conversation.conversation_id"
-    role="link"
+    :role="ctx.selectionMode.value ? 'checkbox' : 'link'"
     tabindex="0"
     :aria-current="isActive ? 'page' : undefined"
     :aria-label="conversationAriaLabel"
+    :aria-checked="ctx.selectionMode.value ? selected : undefined"
+    :aria-disabled="ctx.selectionMode.value && !selectable ? 'true' : undefined"
     style="cursor: pointer"
     @click="onRowClick"
     @auxclick="ctx.handleAuxClick($event, conversation)"
-    @keydown.enter.self.prevent="ctx.selectConversation(conversation)"
-    @keydown.space.self.prevent="ctx.selectConversation(conversation)"
+    @keydown.enter.self.prevent="onRowKey"
+    @keydown.space.self.prevent="onRowKey"
     @contextmenu="onRowContextMenu"
   >
+    <!-- Visual only: the row itself is the checkbox a screen reader hears. -->
+    <input
+      v-if="ctx.selectionMode.value"
+      type="checkbox"
+      class="drawer-selection-check"
+      tabindex="-1"
+      aria-hidden="true"
+      :checked="selected"
+      :disabled="ctx.bulkBusy.value || !selectable"
+      @click.stop="ctx.toggleSelection($event, conversation)"
+    />
     <div class="drawer-conversation-item-flex-container">
       <div class="drawer-conversation-header-row">
         <div class="drawer-conversation-item-flex-container">
@@ -40,7 +53,7 @@
             v-else
             class="conversation-title"
             :title="conversation.slug || undefined"
-            @dblclick="ctx.handleStartRename($event, conversation)"
+            @dblclick="!ctx.selectionMode.value && ctx.handleStartRename($event, conversation)"
           >
             <em v-if="!conversation.slug">untitled</em>
             <template v-else>
@@ -623,7 +636,11 @@ const isExpanded = computed(() =>
   ctx.expandedSubagents.value.has(props.conversation.conversation_id),
 );
 const itemArchived = computed(() => props.conversation.archived);
-const hasActions = computed(() => !isDraft.value && !itemArchived.value);
+const hasActions = computed(
+  () => !ctx.selectionMode.value && !isDraft.value && !itemArchived.value,
+);
+const selected = computed(() => ctx.selectionIds.value.has(props.conversation.conversation_id));
+const selectable = computed(() => ctx.selectableIds.value.has(props.conversation.conversation_id));
 const isNew = computed(
   () =>
     !isDraft.value &&
@@ -663,8 +680,17 @@ function onTagChipClick(e: MouseEvent, tag: string) {
 }
 
 function onRowClick(e: MouseEvent) {
+  if (ctx.selectionMode.value) {
+    ctx.toggleSelection(e, props.conversation);
+    return;
+  }
   if (ctx.handleModifiedClick(e, props.conversation)) return;
   ctx.selectConversation(props.conversation);
+}
+// In selection mode Space and Enter toggle the row; otherwise they open it.
+function onRowKey(e: KeyboardEvent) {
+  if (ctx.selectionMode.value) ctx.toggleSelection(e, props.conversation);
+  else ctx.selectConversation(props.conversation);
 }
 function onSubClick(e: MouseEvent, sub: Conversation) {
   if (ctx.handleModifiedClick(e, sub)) return;

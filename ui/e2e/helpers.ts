@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -254,6 +254,13 @@ export async function clearConversationQuery(search: Locator): Promise<void> {
   await search.press("ControlOrMeta+A");
   await search.press("Backspace");
   await expect(search).toHaveAttribute("data-query-value", "");
+}
+
+export async function fillConversationQuery(search: Locator, text: string): Promise<void> {
+  await search.focus();
+  await search.press("ControlOrMeta+A");
+  await search.page().keyboard.insertText(text);
+  await expect(search).toHaveAttribute("data-query-value", text);
 }
 
 /** A minimal valid RGB PNG of the given size, filled with a gradient. */

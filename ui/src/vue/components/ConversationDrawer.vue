@@ -33,7 +33,7 @@
 <template>
   <div
     ref="drawerRef"
-    :class="`drawer ${isOpen ? 'open' : ''} ${isCollapsed ? 'collapsed' : ''}`"
+    :class="`drawer ${isOpen ? 'open' : ''} ${isCollapsed ? 'collapsed' : ''}${selectionMode ? ' selection-mode' : ''}`"
     :role="isOpen && isMobileDrawer() ? 'dialog' : undefined"
     :aria-modal="isOpen && isMobileDrawer() ? 'true' : undefined"
     :aria-label="isOpen && isMobileDrawer() ? 'Conversations' : undefined"
@@ -337,14 +337,28 @@
               d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
             />
           </svg>
-          <ConversationQueryEditor
-            ref="queryEditorRef"
-            v-model="searchQuery"
-            :placeholder="t('searchOrTagPlaceholder')"
-            :ariaLabelText="t('searchConversations')"
-            @keydown="onSearchKeyDown"
-            @structured-edit-change="activeStructuredEdit = $event"
-          />
+          <div class="drawer-query-with-activity">
+            <span v-if="activityFilter" class="conversation-query-editor drawer-activity-token">
+              <span class="conversation-query-token" data-conversation-query-token="activity">
+                <span class="conversation-query-token-prefix">{{ activityFilter.mode }}:</span>
+                <span class="conversation-query-token-value">{{ activityFilter.label }}</span>
+                <button
+                  type="button"
+                  class="conversation-query-token-delete"
+                  :aria-label="`Remove activity filter, ${activityFilter.spoken}`"
+                  @click="removeActivityToken"
+                />
+              </span>
+            </span>
+            <ConversationQueryEditor
+              ref="queryEditorRef"
+              v-model="searchQuery"
+              :placeholder="t('searchOrTagPlaceholder')"
+              :ariaLabelText="t('searchConversations')"
+              @keydown="onSearchKeyDown"
+              @structured-edit-change="activeStructuredEdit = $event"
+            />
+          </div>
           <button
             v-if="searchQuery.trim()"
             type="button"
@@ -357,7 +371,32 @@
           </button>
         </div>
       </div>
-      <div class="drawer-filter-actions">
+      <ConversationBulkActions
+        v-if="selectionMode"
+        :selected="selectedConversations"
+        :all="selectableConversations"
+        :all-selected="allSelected"
+        :archived-only="showArchived"
+        :busy="bulkBusy"
+        :apply-tags="applyBulkTags"
+        @toggle-all="toggleSelectAll"
+        @cancel="cancelSelectionAndSay"
+        @archive="archiveSelection"
+      />
+      <div v-else class="drawer-filter-actions">
+        <button
+          ref="activityTriggerRef"
+          type="button"
+          class="drawer-filter-action drawer-activity-trigger"
+          :class="{ 'drawer-filter-action-on': parsedQuery.unreadOnly || activityFilter }"
+          aria-haspopup="dialog"
+          :aria-expanded="activityOpen"
+          :aria-label="activityTriggerLabel"
+          data-testid="activity-filter"
+          @click="activityPopover?.toggle($event)"
+        >
+          Activity <i class="pi pi-angle-down" aria-hidden="true" />
+        </button>
         <span
           v-if="multipleParticipantsAvailable"
           class="drawer-filter-action-wrap"
@@ -387,6 +426,79 @@
         >
           {{ displayedConversations.length }}
         </span>
+        <Button
+          ref="selectButtonRef"
+          class="btn-icon"
+          icon="pi pi-list-check"
+          text
+          severity="secondary"
+          aria-label="Select conversations"
+          v-tooltip.top="'Select conversations'"
+          data-testid="start-selection"
+          @click="startSelection"
+        />
+      </div>
+      <Popover
+        ref="activityPopover"
+        :pt="{
+          root: { class: 'drawer-bulk-popover', role: 'dialog', 'aria-label': 'Activity filters' },
+        }"
+        @show="onActivityShow"
+        @hide="onActivityHide"
+      >
+        <div ref="activityPanelRef">
+          <label class="drawer-activity-unread">
+            <input
+              type="checkbox"
+              data-testid="unread-toggle"
+              :checked="parsedQuery.unreadOnly"
+              @change="toggleUnreadFilter"
+            />
+            Unread or working
+          </label>
+          <button
+            type="button"
+            class="tag-filter-option"
+            :aria-pressed="activityFilter === null"
+            @click="chooseActivity(null)"
+          >
+            Any time
+          </button>
+          <div
+            v-for="mode in ['active', 'inactive'] as const"
+            :key="mode"
+            role="group"
+            :aria-label="mode === 'active' ? 'Active within' : 'Inactive for'"
+          >
+            <div class="text-secondary drawer-activity-heading" aria-hidden="true">
+              {{ mode === "active" ? "Active" : "Inactive" }}
+            </div>
+            <button
+              v-for="period in activityPeriods"
+              :key="period.days"
+              type="button"
+              class="tag-filter-option"
+              :aria-pressed="activityFilter?.mode === mode && activityFilter.days === period.days"
+              :aria-label="activitySpoken(mode, period)"
+              @click="chooseActivity(activityChoice(mode, period))"
+            >
+              {{ mode === "active" ? period.recent : `${period.short}+` }}
+            </button>
+          </div>
+        </div>
+      </Popover>
+      <div v-if="bulkStatus" class="drawer-bulk-status" data-testid="bulk-status">
+        <span>{{ bulkStatus }}</span>
+        <Button
+          v-if="bulkUndo"
+          ref="undoButtonRef"
+          label="Undo"
+          text
+          size="small"
+          severity="secondary"
+          :disabled="bulkBusy"
+          @click="undoBulk"
+        />
       </div>
       <!-- Tag dropdown. Opens on a `tag:` term, listing only tags carried by
            conversations still on screen, each with the count it would leave —
@@ -498,6 +610,21 @@
           @click="clearParticipantFilter"
         >
           Show all conversations
+        </Button>
+      </div>
+      <div
+        v-else-if="parsedQuery.unreadOnly && displayedConversations.length === 0"
+        class="text-secondary drawer-empty-state"
+        data-testid="unread-filter-empty"
+      >
+        <p>No unread or working conversations</p>
+        <Button
+          class="drawer-empty-state-action"
+          severity="secondary"
+          size="small"
+          @click="toggleUnreadFilter"
+        >
+          Clear unread filter
         </Button>
       </div>
       <div
@@ -647,6 +774,7 @@ import {
 import { handleModifiedNavClick } from "../utils/openInNewTab";
 import ConversationRow from "./ConversationDrawerRow.vue";
 import ConversationQueryEditor from "./ConversationQueryEditor.vue";
+import ConversationBulkActions from "./ConversationBulkActions.vue";
 import ServerReachability from "./ServerReachability.vue";
 import Button from "primevue/button";
 import ContextMenu from "primevue/contextmenu";
@@ -676,8 +804,10 @@ import {
   tagGroupLabel,
   tagMatchesQuery,
   toggleTagInQuery,
+  toggleUnreadInQuery,
 } from "../../utils/tagFilter";
-import type { OfferedTag } from "../../utils/tagFilter";
+import type { OfferedTag, ParsedQuery } from "../../utils/tagFilter";
+import { workingConversationIds } from "../../utils/workingConversations";
 import { perfCount } from "../../utils/perf";
 import { focusMessageInputAfterSelection } from "../../utils/focusMessageInput";
 import { errorMessage } from "../../utils/errorMessage";
@@ -723,6 +853,12 @@ function drawerFocusables() {
 }
 
 function handleDrawerKeydown(event: KeyboardEvent) {
+  // Selection mode is the innermost layer Escape peels from a row.
+  if (event.key === "Escape" && selectionMode.value && !event.defaultPrevented) {
+    event.preventDefault();
+    cancelSelectionAndSay();
+    return;
+  }
   if (!props.isOpen || !isMobileDrawer()) return;
   if (event.key === "Escape") {
     // An inner layer (search dropdown, query text, rename) already took this
@@ -805,6 +941,140 @@ const loadingArchived = ref(false);
 const searchQuery = ref("");
 const searchOpen = ref(false);
 const searchToggleRef = ref<{ $el?: HTMLElement } | null>(null);
+interface ActivityPeriod {
+  days: number;
+  short: string;
+  recent: string;
+  long: string;
+}
+type ActivityMode = "active" | "inactive";
+interface ActivityFilter {
+  mode: ActivityMode;
+  days: number;
+  label: string;
+  spoken: string;
+}
+const activityFilter = ref<ActivityFilter | null>(null);
+const activityPopover = ref<InstanceType<typeof Popover> | null>(null);
+const activityTriggerRef = ref<HTMLButtonElement | null>(null);
+const activityPanelRef = ref<HTMLElement | null>(null);
+const activityOpen = ref(false);
+const activityPeriods: ActivityPeriod[] = [
+  { days: 1, short: "1d", recent: "Past day", long: "a day" },
+  { days: 7, short: "1w", recent: "Past week", long: "a week" },
+  { days: 30, short: "1mo", recent: "Past month", long: "a month" },
+];
+function activitySpoken(mode: ActivityMode, period: ActivityPeriod): string {
+  return mode === "active"
+    ? `Active in the ${period.recent.toLowerCase()}`
+    : `Inactive for ${period.long} or more`;
+}
+function activityChoice(mode: ActivityMode, period: ActivityPeriod): ActivityFilter {
+  return {
+    mode,
+    days: period.days,
+    label: mode === "active" ? `<${period.short}` : `${period.short}+`,
+    spoken: activitySpoken(mode, period),
+  };
+}
+const activityTriggerLabel = computed(() => {
+  const on = [
+    parsedQuery.value.unreadOnly ? "unread or working" : "",
+    activityFilter.value?.spoken.toLowerCase() ?? "",
+  ].filter(Boolean);
+  return on.length ? `Activity filters: ${on.join(", ")}` : "Activity filters";
+});
+function setActivity(filter: ActivityFilter | null) {
+  activityFilter.value = filter;
+  activityPopover.value?.hide();
+  tagMenuConversationSnapshot.value = null;
+  cancelSelection();
+}
+function chooseActivity(filter: ActivityFilter | null) {
+  setActivity(filter);
+  announceA11y(filter ? `Activity filter: ${filter.spoken}.` : "Activity filter: any time.");
+}
+// The token's delete button goes with it; land in the search field.
+function removeActivityToken() {
+  setActivity(null);
+  announceA11y("Activity filter removed.");
+  void nextTick(() => queryEditorRef.value?.focusEnd());
+}
+// The popover opens with focus on its first control and gives focus back to
+// the Activity button when it closes, unless focus already moved on purpose.
+async function onActivityShow() {
+  activityOpen.value = true;
+  await nextTick();
+  activityPanelRef.value?.querySelector<HTMLElement>("input, button")?.focus();
+}
+function onActivityHide() {
+  activityOpen.value = false;
+  const active = document.activeElement;
+  if (!active || active === document.body || activityPanelRef.value?.contains(active)) {
+    activityTriggerRef.value?.focus();
+  }
+}
+const selectionMode = ref(false);
+const selectionIds = ref(new Set<string>());
+const bulkBusy = ref(false);
+const bulkStatus = ref("");
+const bulkUndo = shallowRef<(() => Promise<void>) | null>(null);
+const selectButtonRef = ref<{ $el?: HTMLElement } | null>(null);
+const undoButtonRef = ref<{ $el?: HTMLElement } | null>(null);
+let lastSelectionId: string | null = null;
+function startSelection() {
+  editingId.value = null;
+  tagEditorId.value = null;
+  pendingDeleteId.value = null;
+  contextMenuId.value = null;
+  selectionMode.value = true;
+  announceA11y(
+    "Selection mode. Space or Enter selects a conversation; Shift selects a range of unfolded rows. Escape leaves.",
+  );
+  void nextTick(() =>
+    drawerRef.value?.querySelector<HTMLElement>(".conversation-list .conversation-item")?.focus(),
+  );
+}
+function cancelSelection() {
+  if (bulkBusy.value || !selectionMode.value) return;
+  selectionMode.value = false;
+  selectionIds.value = new Set();
+  lastSelectionId = null;
+}
+function cancelSelectionAndSay() {
+  if (bulkBusy.value) return;
+  cancelSelection();
+  announceA11y("Selection cancelled.");
+  void nextTick(() => selectButtonRef.value?.$el?.focus());
+}
+function toggleSelection(event: MouseEvent | KeyboardEvent, conversation: Conversation) {
+  if (bulkBusy.value || !selectableIds.value.has(conversation.conversation_id)) return;
+  const id = conversation.conversation_id;
+  const next = new Set(selectionIds.value);
+  const ordered = flatVisualOrder.filter((c) => selectableIds.value.has(c.conversation_id));
+  const from = ordered.findIndex((c) => c.conversation_id === lastSelectionId);
+  const to = ordered.findIndex((c) => c.conversation_id === id);
+  if (event.shiftKey && from >= 0 && to >= 0) {
+    ordered
+      .slice(Math.min(from, to), Math.max(from, to) + 1)
+      .forEach((c) => next.add(c.conversation_id));
+  } else if (next.has(id)) next.delete(id);
+  else next.add(id);
+  selectionIds.value = next;
+  lastSelectionId = id;
+}
+function toggleSelectAll() {
+  if (bulkBusy.value) return;
+  selectionIds.value = allSelected.value ? new Set() : new Set(selectableIds.value);
+}
+// The row's checked state is spoken by the row itself; the running count is
+// not, so say it whenever it changes.
+watch(
+  () => selectionIds.value.size,
+  (count, before) => {
+    if (selectionMode.value && count !== before) announceA11y(`${count} selected.`);
+  },
+);
 const selectedDay = ref<Date | null>(null);
 const dayCalendarRef = ref<InstanceType<typeof Popover> | null>(null);
 const dayCalendarOpen = ref(false);
@@ -993,6 +1263,7 @@ const structuredFiltersActive = computed(
   () =>
     selectedUsers.value.length > 0 ||
     parsedQuery.value.includeUnattributed ||
+    parsedQuery.value.unreadOnly ||
     queryHasTagFilter(parsedQuery.value),
 );
 const searchToolbarActive = computed(
@@ -1505,6 +1776,7 @@ function toggleGroup(groupKey: string) {
 }
 
 function toggleSearch() {
+  if (bulkBusy.value) return;
   if (searchOpen.value) {
     closeSearch();
   } else {
@@ -1518,6 +1790,7 @@ function toggleSearch() {
 function closeSearch() {
   queryEditorRef.value?.finishStructuredEdit();
   searchQuery.value = "";
+  setActivity(null);
   searchOpen.value = false;
 }
 
@@ -1531,7 +1804,18 @@ function clearSearchText() {
 function clearSearch() {
   queryEditorRef.value?.finishStructuredEdit();
   searchQuery.value = "";
+  setActivity(null);
   void nextTick(() => queryEditorRef.value?.focusEnd());
+}
+
+function toggleUnreadFilter() {
+  queryEditorRef.value?.finishStructuredEdit();
+  searchQuery.value = toggleUnreadInQuery(searchQuery.value);
+  announceA11y(
+    parsedQuery.value.unreadOnly
+      ? "Showing unread or working conversations."
+      : "Unread filter off.",
+  );
 }
 
 function startTagFilter() {
@@ -1589,6 +1873,10 @@ function onSearchKeyDown(e: KeyboardEvent) {
   }
   if (e.key === "Escape") {
     e.preventDefault();
+    if (selectionMode.value) {
+      cancelSelectionAndSay();
+      return;
+    }
     // Escape peels one layer at a time: dropdown, visible input, then box.
     if (filterMenuOpen.value) {
       filterMenuDismissed.value = true;
@@ -1612,6 +1900,29 @@ function onNewConversationClick(e: MouseEvent) {
 }
 
 // --- Derived lists ---
+const workingIds = computed(() => workingConversationIds(props.conversations));
+
+function filterUnread<T extends Conversation>(conversations: T[]): T[] {
+  return parsedQuery.value.unreadOnly
+    ? conversations.filter(
+        (c) =>
+          unreadConversationIds.value.has(c.conversation_id) ||
+          workingIds.value.has(c.conversation_id),
+      )
+    : conversations;
+}
+
+function filterDrawerQuery<T extends Conversation>(conversations: T[], query: ParsedQuery): T[] {
+  const matches = filterUnread(filterConversationsByQuery(conversations, query));
+  const activity = activityFilter.value;
+  if (!activity) return matches;
+  const cutoff = Date.now() - activity.days * 86_400_000;
+  return matches.filter((c) =>
+    activity.mode === "active"
+      ? Date.parse(c.updated_at) > cutoff
+      : Date.parse(c.updated_at) <= cutoff,
+  );
+}
 const stableTopLevelConversations = computed(() => {
   perfCount("drawer.topLevel");
   resetOrderRefsForResort();
@@ -1624,7 +1935,7 @@ const stableTopLevelConversations = computed(() => {
   return items;
 });
 const topLevelConversations = computed(() =>
-  filterConversationsByQuery(
+  filterDrawerQuery(
     filterConversationsByParticipantQuery(
       filterConversationsByDay(stableTopLevelConversations.value, selectedDay.value),
       selectedUsers.value,
@@ -1669,7 +1980,7 @@ const stableArchivedConversations = computed(() => {
   const sorted = sortConversationsByBucket(archivedConversations.value);
   const { items, order } = applyStableOrder(sorted, archivedOrder);
   archivedOrder = order;
-  return filterConversationsByQuery(
+  return filterDrawerQuery(
     filterConversationsByParticipantQuery(
       filterConversationsByDay(items, selectedDay.value),
       selectedUsers.value,
@@ -1690,7 +2001,7 @@ const calendarDayCounts = computed(() => {
     : showArchived.value
       ? archivedConversations.value
       : props.conversations.filter((c) => !c.parent_conversation_id);
-  const matches = filterConversationsByQuery(
+  const matches = filterDrawerQuery(
     filterConversationsByParticipantQuery(
       pool,
       selectedUsers.value,
@@ -1718,6 +2029,10 @@ function calendarDayCount(date: { year: number; month: number; day: number }): n
 const tagMenuConversationSnapshot = shallowRef<(Conversation | ConversationWithState)[] | null>(
   null,
 );
+watch(
+  () => parsedQuery.value.unreadOnly,
+  () => (tagMenuConversationSnapshot.value = null),
+);
 const displayedConversations = computed<(Conversation | ConversationWithState)[]>(() => {
   if (filterMenuOpen.value && tagMenuConversationSnapshot.value) {
     return tagMenuConversationSnapshot.value;
@@ -1725,7 +2040,7 @@ const displayedConversations = computed<(Conversation | ConversationWithState)[]
   // Search results apply the same predicate stack as active and archived
   // rows. Those lists establish stable order before filtering.
   if (isSearching.value)
-    return filterConversationsByQuery(
+    return filterDrawerQuery(
       filterConversationsByParticipantQuery(
         filterConversationsByDay(searchResults.value ?? [], selectedDay.value),
         selectedUsers.value,
@@ -1738,6 +2053,140 @@ const displayedConversations = computed<(Conversation | ConversationWithState)[]
 const displayedConversationIds = computed(
   () => new Set(displayedConversations.value.map((conversation) => conversation.conversation_id)),
 );
+// Drafts have no archive or tags to change, so selection skips them.
+const selectableConversations = computed(() =>
+  displayedConversations.value.filter((c) => !c.is_draft),
+);
+const selectableIds = computed(
+  () => new Set(selectableConversations.value.map((c) => c.conversation_id)),
+);
+const selectedConversations = computed(() =>
+  selectableConversations.value.filter((c) => selectionIds.value.has(c.conversation_id)),
+);
+const allSelected = computed(
+  () =>
+    selectableConversations.value.length > 0 &&
+    selectedConversations.value.length === selectableConversations.value.length,
+);
+watch([searchQuery, showArchived], cancelSelection);
+async function runBulk(action: () => Promise<void>): Promise<boolean> {
+  if (bulkBusy.value) return false;
+  bulkBusy.value = true;
+  rowError.value = "";
+  bulkStatus.value = "";
+  bulkUndo.value = null;
+  try {
+    await action();
+    return true;
+  } catch (error) {
+    rowError.value = errorMessage(error);
+    announceA11y(rowError.value, "assertive");
+    return false;
+  } finally {
+    bulkBusy.value = false;
+  }
+}
+// Progress shows on screen for each step; the screen reader hears the result.
+function sayBulkResult(text: string) {
+  bulkStatus.value = text;
+  announceA11y(bulkUndo.value ? `${text}. Undo is available.` : `${text}.`);
+}
+async function undoBulk() {
+  const undo = bulkUndo.value;
+  if (!undo) return;
+  if (await runBulk(undo)) sayBulkResult("Undone");
+  else bulkUndo.value = undo;
+}
+function setBulkUndo(actions: (() => Promise<void>)[], refresh: () => Promise<void>) {
+  const total = actions.length;
+  bulkUndo.value = async () => {
+    const progress = () => (bulkStatus.value = `${total - actions.length} of ${total} undone`);
+    progress();
+    try {
+      while (actions.length) {
+        await actions[0]!();
+        actions.shift();
+        progress();
+      }
+    } finally {
+      await refresh();
+    }
+  };
+}
+async function applyBulkTags(changes: Record<string, boolean>): Promise<boolean> {
+  const targets = [...selectedConversations.value];
+  return runBulk(async () => {
+    let updated: Conversation | null = null;
+    let completed = 0;
+    try {
+      for (const conversation of targets) {
+        const tags = new Set(parseTags(conversation));
+        for (const [tag, enabled] of Object.entries(changes)) {
+          if (enabled) tags.add(tag);
+          else tags.delete(tag);
+        }
+        updated = await api.updateConversationTags(conversation.conversation_id, [...tags]);
+        emit("renamed", updated);
+        bulkStatus.value = `Tags updated on ${++completed} of ${targets.length} conversations`;
+      }
+    } finally {
+      if (updated) await refreshConversationSnapshots(updated);
+    }
+    sayBulkResult(`Tags updated on ${targets.length} conversations`);
+  });
+}
+async function archiveSelection() {
+  const restore = showArchived.value;
+  const targets = selectedConversations.value.filter((c) => (restore ? c.archived : !c.archived));
+  const done: string[] = [];
+  const refresh = async () => {
+    if (showArchived.value) await loadArchivedConversations();
+    if (searchText.value.trim()) await refreshSearchResults();
+  };
+  const next = flatVisualOrder.find((c) => !selectionIds.value.has(c.conversation_id)) ?? null;
+  const success = await runBulk(async () => {
+    try {
+      for (const conversation of targets) {
+        const id = conversation.conversation_id;
+        if (restore) {
+          const updated = await api.unarchiveConversation(id);
+          archivedConversations.value = [];
+          emit("unarchived", updated);
+        } else {
+          await api.archiveConversation(id);
+          archivedConversations.value = [];
+          emit("archived", id, next);
+        }
+        done.push(id);
+        bulkStatus.value = `${done.length} of ${targets.length} ${restore ? "restored" : "archived"}`;
+      }
+    } finally {
+      if (!restore && done.length) {
+        setBulkUndo(
+          done.map((id) => async () => {
+            const updated = await api.unarchiveConversation(id);
+            archivedConversations.value = [];
+            emit("unarchived", updated);
+          }),
+          refresh,
+        );
+      }
+      if (done.length) await refresh();
+    }
+    sayBulkResult(`${done.length} ${restore ? "restored" : "archived"}`);
+  });
+  if (!success) return;
+  cancelSelection();
+  // The bulk bar under focus is gone: land on the row after the selection,
+  // or on Undo when nothing is left in the list.
+  await nextTick();
+  const row = next
+    ? drawerRef.value?.querySelector<HTMLElement>(
+        `.conversation-item[data-conversation-id="${next.conversation_id}"]`,
+      )
+    : null;
+  (row ?? undoButtonRef.value?.$el ?? selectButtonRef.value?.$el)?.focus();
+}
 const cacheActiveTopLevelRows = computed(
   () =>
     !showArchived.value &&
@@ -1751,7 +2200,7 @@ const cacheActiveTopLevelRows = computed(
 const tagFilterPool = computed<ConversationWithParticipants[]>(() => {
   if (isSearching.value)
     return filterConversationsByParticipantQuery(
-      filterConversationsByDay(searchResults.value ?? [], selectedDay.value),
+      filterConversationsByDay(filterUnread(searchResults.value ?? []), selectedDay.value),
       selectedUsers.value,
       parsedQuery.value.includeUnattributed,
     );
@@ -1759,7 +2208,7 @@ const tagFilterPool = computed<ConversationWithParticipants[]>(() => {
     ? archivedConversations.value
     : props.conversations.filter((c) => !c.parent_conversation_id);
   return filterConversationsByParticipantQuery(
-    filterConversationsByDay(pool, selectedDay.value),
+    filterConversationsByDay(filterUnread(pool), selectedDay.value),
     selectedUsers.value,
     parsedQuery.value.includeUnattributed,
   );
@@ -1822,7 +2271,7 @@ interface UserOffer {
 const currentOfferedUsers = computed<UserOffer[]>(() => {
   const selected = new Set(selectedUsers.value.map((email) => email.trim().toLowerCase()));
   const candidates = new Map<string, string>();
-  const pool = filterConversationsByQuery(participantFilterPool.value, parsedQuery.value);
+  const pool = filterDrawerQuery(participantFilterPool.value, parsedQuery.value);
   for (const conversation of pool) {
     for (const participant of conversation.participants ?? []) {
       const email = participant.email.trim();
@@ -1898,7 +2347,7 @@ const emptiedByParticipantFilter = computed(
   () =>
     (selectedUsers.value.length > 0 || parsedQuery.value.includeUnattributed) &&
     displayedConversations.value.length === 0 &&
-    filterConversationsByQuery(participantFilterPool.value, parsedQuery.value).length > 0,
+    filterDrawerQuery(participantFilterPool.value, parsedQuery.value).length > 0,
 );
 
 // Keep the keyboard highlight in range as the offered set narrows.
@@ -2082,9 +2531,11 @@ function groupTitle(key: string, group: Group): string | undefined {
 
 // Maintain the flat visual order for archive-based next-selection.
 watch(
-  [groupedConversations, displayedConversations],
-  ([grouped, displayed]) => {
-    flatVisualOrder = grouped ? grouped.flatMap(([, group]) => group.conversations) : displayed;
+  [groupedConversations, displayedConversations, collapsedGroups],
+  ([grouped, displayed, collapsed]) => {
+    flatVisualOrder = grouped
+      ? grouped.flatMap(([key, group]) => (collapsed.has(key) ? [] : group.conversations))
+      : displayed;
   },
   { immediate: true },
 );
@@ -2100,8 +2551,18 @@ onUnmounted(() => {
 });
 
 // Share all row-relevant state + handlers with ConversationDrawerRow via inject.
+watch(collapsedGroups, cancelSelection);
+watch(selectableIds, (ids) => {
+  if (!bulkBusy.value)
+    selectionIds.value = new Set([...selectionIds.value].filter((id) => ids.has(id)));
+});
 provide(DrawerCtxKey, {
   t,
+  selectionMode,
+  selectionIds,
+  selectableIds,
+  bulkBusy,
+  toggleSelection,
   currentConversationId: computed(() => props.currentConversationId),
   searchText,
   showParticipantBadges: multipleParticipantsAvailable,
