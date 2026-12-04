@@ -11,6 +11,7 @@
     />
     <div class="workspace-workbench-terminals">
       <TerminalPanel
+        ref="terminalPanelRef"
         :terminals="terminals"
         :conversation-id="conversationId"
         :workspace-id="workspaceId"
@@ -28,6 +29,7 @@
 </template>
 
 <script setup lang="ts">
+import { ref } from "vue";
 import WorkspaceEditor from "./WorkspaceEditor.vue";
 import TerminalPanel from "./TerminalPanel.vue";
 import type { EphemeralTerminal } from "./terminalTypes";
@@ -50,6 +52,11 @@ const emit = defineEmits<{
   "auto-focus-consumed": [];
   "active-terminal-exited": [];
 }>();
+
+const terminalPanelRef = ref<InstanceType<typeof TerminalPanel> | null>(null);
+defineExpose({
+  getSelectedTerminalId: () => terminalPanelRef.value?.getSelectedTerminalId() ?? null,
+});
 </script>
 
 <style scoped>

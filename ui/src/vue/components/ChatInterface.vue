@@ -803,6 +803,7 @@ import { closeImageComment, useImageCommentTarget } from "../composables/imageCo
 import { closeMarkdownDoc, useMarkdownDoc } from "../composables/markdownDoc";
 import { llmData } from "../../utils/llmData";
 import { isImeComposing } from "../../utils/imeComposing";
+import { errorMessage } from "../../utils/errorMessage";
 import { focusInPlace } from "../../utils/focusInPlace";
 import { chapterTitlesKey, useConversationChapters } from "../composables/conversationChapters";
 import { focusMessageInputIfUnfocused } from "../../utils/focusMessageInput";
@@ -903,7 +904,11 @@ import AgentsMdEditorModal from "./AgentsMdEditorModal.vue";
 import TerminalPanel from "./TerminalPanel.vue";
 import VersionChecker from "./VersionChecker.vue";
 import ChatOverflowMenu from "./ChatOverflowMenu.vue";
-import { matchChatInterfaceAction } from "../../utils/menuShortcuts";
+import {
+  hasOpenDialog,
+  matchChatInterfaceAction,
+  terminalOwnsKey,
+} from "../../utils/menuShortcuts";
 import ChunkHost from "./ChunkHost.vue";
 import { chunkMountKey } from "./chunkMount";
 import { collectReactions, messageUserContextKey, targetResolver } from "./messageUserContext";
@@ -993,6 +998,11 @@ const props = withDefaults(
     onTerminalScopeChange?: (id: string, conversationId: string | null) => void;
     onTerminalClose?: (id: string) => void;
     onTerminalAutoFocus?: (id: string) => void;
+    // The Workbench terminal panel's selected tab, which Ctrl+` returns to.
+    getSelectedTerminalId?: () => string | null;
+    // Show the chat pane, where this component's overlays live. A shortcut
+    // can come from the Workbench (Mac Command chords leave the terminal).
+    onRevealChat?: () => void;
     showTerminalPanel?: boolean;
     navigateUserMessageTrigger?: number;
     /** Incremented when app navigation explicitly selects a conversation. */
@@ -5039,18 +5049,18 @@ function openInAppTerminal() {
   terminalAutoFocusId.value = terminal.id;
   props.onTerminalAutoFocus?.(terminal.id);
 }
-// Focus an already-open terminal if there is one, otherwise open a new one.
-// Used by the Ctrl+` shortcut: a repeat press should bring you back to the
-// existing shell rather than spawning another. Setting terminalAutoFocusId lets
-// TerminalPanel un-minimize, activate that tab, and focus its xterm.
+// Focus the selected visible terminal if there is one, otherwise open a new
+// one. Used by the Ctrl+` shortcut: a repeat press should bring you back to
+// the shell you were using, not another conversation's hidden one. Setting
+// terminalAutoFocusId lets TerminalPanel un-minimize, activate that tab, and
+// focus its view.
 function focusOrOpenTerminal() {
-  const existing = props.ephemeralTerminals;
-  if (existing.length > 0) {
+  const id = props.getSelectedTerminalId?.() ?? null;
+  if (id) {
     // Reset to null first so re-focusing the terminal that's already in
     // autoFocusId still fires TerminalPanel's watcher (it watches the value,
     // not a trigger). nextTick re-assigns the id to run the focus effect.
     terminalAutoFocusId.value = null;
-    const id = existing[existing.length - 1].id;
     nextTick(() => {
       terminalAutoFocusId.value = id;
       props.onTerminalAutoFocus?.(id);
@@ -5066,8 +5076,11 @@ async function archiveFromMenu() {
   if (!props.conversationId || !props.onArchiveConversation) return;
   try {
     await props.onArchiveConversation(props.conversationId);
+    // The shortcut works from the composer too, where nothing else says so.
+    announceA11y("Conversation archived.");
   } catch (err) {
     console.error("Failed to archive conversation:", err);
+    announceA11y(`Could not archive the conversation: ${errorMessage(err)}`, "assertive");
   }
 }
 
@@ -5080,27 +5093,22 @@ async function archiveFromMenu() {
 // finder (Cmd/Ctrl+P) are handled in App.vue, which owns those modals.
 // See utils/menuShortcuts.ts for the combos.
 function handleMenuShortcut(e: KeyboardEvent) {
-  // Don't hijack keystrokes while typing in a field.
-  const target = e.target as HTMLElement | null;
-  if (
-    target &&
-    (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-  ) {
-    return;
-  }
   const action = matchChatInterfaceAction(e);
   if (!action) return;
+  if (e.defaultPrevented || isImeComposing(e) || terminalOwnsKey(e) || hasOpenDialog()) return;
   switch (action) {
     case "diffs":
       if (!hasCwd.value) return;
+      props.onRevealChat?.();
       showDiffViewer.value = true;
       break;
     case "gitGraph":
       if (!hasCwd.value) return;
+      props.onRevealChat?.();
       showGitGraph.value = true;
       break;
     case "terminal":
-      focusOrOpenTerminal();
+      if (!e.repeat) focusOrOpenTerminal();
       break;
     case "archive":
       if (
@@ -5116,6 +5124,7 @@ function handleMenuShortcut(e: KeyboardEvent) {
       openExport();
       break;
     case "editAgentsMd":
+      props.onRevealChat?.();
       showAgentsMdEditor.value = true;
       break;
     case "checkVersion":

@@ -140,7 +140,9 @@
           <CopyIcon v-else />
         </button>
         <button
-          v-tooltip.top="'Copy all output (clipboard; enable Screen reader mode to arrow-read the buffer)'"
+          v-tooltip.top="
+            'Copy all output (clipboard; enable Screen reader mode to arrow-read the buffer)'
+          "
           :class="`terminal-panel-action-btn${copyFeedback === 'copyAll' ? ' terminal-panel-action-btn-feedback' : ''}`"
           aria-label="Copy all terminal output to clipboard"
           @click="copyAll"
@@ -198,14 +200,25 @@
     >
       <div class="terminal-panel-history-header">
         <span>Recent commands</span>
-        <button type="button" class="terminal-panel-action-btn" aria-label="Close history" @click="historyOpen = false">
+        <button
+          type="button"
+          class="terminal-panel-action-btn"
+          aria-label="Close history"
+          @click="historyOpen = false"
+        >
           ×
         </button>
       </div>
       <ul class="terminal-panel-history-list">
-        <li v-if="commandHistory.length === 0" class="terminal-panel-history-empty">No history yet.</li>
+        <li v-if="commandHistory.length === 0" class="terminal-panel-history-empty">
+          No history yet.
+        </li>
         <li v-for="(cmd, i) in commandHistory" :key="i">
-          <button type="button" class="terminal-panel-history-item" @click="insertHistoryCommand(cmd)">
+          <button
+            type="button"
+            class="terminal-panel-history-item"
+            @click="insertHistoryCommand(cmd)"
+          >
             {{ cmd }}
           </button>
         </li>
@@ -364,7 +377,9 @@ const commandHistory = ref<string[]>(loadHistory());
 function loadHistory(): string[] {
   try {
     const raw = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string").slice(0, 40) : [];
+    return Array.isArray(raw)
+      ? raw.filter((x): x is string => typeof x === "string").slice(0, 40)
+      : [];
   } catch {
     return [];
   }
@@ -679,9 +694,7 @@ function insertAll() {
     emit("insert-into-input", text);
     showFeedback("insertAll");
     const n = text ? text.split("\n").length : 0;
-    announceA11y(
-      n ? `Inserted ${n} lines into the message input.` : "Nothing to insert.",
-    );
+    announceA11y(n ? `Inserted ${n} lines into the message input.` : "Nothing to insert.");
   }
 }
 
@@ -698,6 +711,8 @@ function toggleMinimized() {
   announceA11y(minimized.value ? "Terminals minimized." : "Terminals expanded.");
 }
 
+defineExpose({ getSelectedTerminalId: () => activeTabId.value });
+
 function onTabClick(id: string) {
   selectTerminal(id);
 }
@@ -709,9 +724,7 @@ function selectTerminal(id: string, announce = true) {
   const term = tabs.find((t) => t.id === id);
   const idx = tabs.findIndex((t) => t.id === id);
   if (announce && term) {
-    announceA11y(
-      `Terminal ${idx + 1} of ${tabs.length}: ${tabLabel(term.command)}.`,
-    );
+    announceA11y(`Terminal ${idx + 1} of ${tabs.length}: ${tabLabel(term.command)}.`);
   }
   // Focus the shell after the tab is shown.
   requestAnimationFrame(() => {

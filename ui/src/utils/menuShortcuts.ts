@@ -16,8 +16,8 @@
 //     Cmd/Ctrl+Shift+P for "New Private Window" and never delivers it (so
 //     Edit File uses Cmd/Ctrl+P instead), and Chrome's Cmd/Ctrl+Shift+A is
 //     tab search that users rely on (so Archive uses X).
-//   - We match on KeyboardEvent.code (physical key) so Shift-produced glyphs
-//     ("D", "<") and keyboard layouts don't matter.
+//   - Primary combos match KeyboardEvent.code (physical key), independent of
+//     Shift-produced glyphs. The terminal also accepts Shift+@ on Mac JIS.
 //
 // Edit File uses Cmd/Ctrl+P (the browser's print shortcut, which is
 // overridable via preventDefault in all major browsers, including Firefox).
@@ -88,7 +88,8 @@ export function menuShortcutLabel(id: MenuActionId, mac = isMac): string {
     const cmd = c.mod === "mod" ? "\u2318" : ""; // ⌘
     const shift = c.shift ? "\u21e7" : ""; // ⇧
     const alt = c.alt ? "\u2325" : ""; // ⌥
-    return `${ctrl}${cmd}${alt}${shift}${c.label}`;
+    const label = `${ctrl}${cmd}${alt}${shift}${c.label}`;
+    return id === "terminal" ? `${label} / \u2303\u21e7@ (JIS)` : label;
   }
   const parts = ["Ctrl"]; // both "mod" and "ctrl" are Ctrl off-mac
   if (c.alt) parts.push("Alt");
@@ -104,7 +105,8 @@ export function menuShortcutAriaKeys(id: MenuActionId, mac = isMac): string {
   if (c.alt) parts.push("Alt");
   if (c.shift) parts.push("Shift");
   parts.push(c.label);
-  return parts.join("+");
+  const keys = parts.join("+");
+  return mac && id === "terminal" ? `${keys} Control+Shift+@` : keys;
 }
 
 /** Does a keydown event match this combo? Matches physical key + modifiers. */
@@ -119,8 +121,39 @@ export function comboMatches(e: KeyboardEvent, c: Combo, mac = isMac): boolean {
 
 /** Which ChatInterface-owned menu action (if any) does this event trigger? */
 export function matchChatInterfaceAction(e: KeyboardEvent, mac = isMac): MenuActionId | null {
+  // Mac JIS types backtick with Shift+@, not a dedicated Backquote key.
+  if (mac && e.key === "`" && e.shiftKey && e.ctrlKey && !e.metaKey && !e.altKey) {
+    return "terminal";
+  }
   for (const id of CHAT_INTERFACE_ACTIONS) {
     if (comboMatches(e, MENU_COMBOS[id], mac)) return id;
   }
   return null;
+}
+
+/** Inside a terminal view: its shell input or its read-only output log. */
+export function isInsideTerminal(e: KeyboardEvent): boolean {
+  return e.target instanceof Element && e.target.closest("[data-terminal-id]") !== null;
+}
+
+/**
+ * The shell gets this key. Only the xterm input owns keys; the read-only
+ * output log beside it keeps the app's shortcuts. Mac Command chords still
+ * reach the app.
+ */
+export function terminalOwnsKey(e: KeyboardEvent, mac = isMac): boolean {
+  return (
+    e.target instanceof Element &&
+    e.target.closest(".terminal-instance-xterm") !== null &&
+    !(mac && e.metaKey)
+  );
+}
+
+/** A modal is open, so background actions stay out. Non-modal panels don't count. */
+export function hasOpenDialog(): boolean {
+  return (
+    document.querySelector(
+      '[role="dialog"]:not(.p-popover, .terminal-panel-history), [role="alertdialog"], .command-palette-overlay, .diff-viewer-overlay',
+    ) !== null
+  );
 }

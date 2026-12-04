@@ -146,6 +146,8 @@
             :on-open-command-palette="() => (commandPaletteOpen = true)"
             :show-terminal-panel="false"
             :on-terminal-auto-focus="openTerminalWorkbench"
+            :get-selected-terminal-id="() => workbenchRef?.getSelectedTerminalId() ?? null"
+            :on-reveal-chat="() => (workspacePane = 'chat')"
             :ephemeral-terminals="conversationTerminals"
             :set-ephemeral-terminals="setEphemeralTerminals"
             :on-terminal-attached="handleTerminalAttached"
@@ -158,6 +160,7 @@
           />
           <template #workbench="{ openRequest, active, onSaved }">
             <WorkspaceWorkbench
+              ref="workbenchRef"
               :cwd="workspaceCwd"
               :open-request="openRequest"
               :active="active"
@@ -381,11 +384,29 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, onMounted, onUnmounted, provide, ref, watch, shallowRef } from "vue";
+import {
+  computed,
+  nextTick,
+  reactive,
+  onMounted,
+  onUnmounted,
+  provide,
+  ref,
+  watch,
+  shallowRef,
+} from "vue";
 import ChatInterface from "./components/ChatInterface.vue";
 import type { RecordingMode } from "./components/recordingDestination";
 import { isImeComposing } from "../utils/imeComposing";
-import { comboMatches, isMac, MENU_COMBOS } from "../utils/menuShortcuts";
+import {
+  comboMatches,
+  hasOpenDialog,
+  isInsideTerminal,
+  isMac,
+  matchChatInterfaceAction,
+  MENU_COMBOS,
+  terminalOwnsKey,
+} from "../utils/menuShortcuts";
 import ConversationDrawer from "./components/ConversationDrawer.vue";
 import CommandPalette from "./components/CommandPalette.vue";
 import HerdsPage from "./components/HerdsPage.vue";
@@ -402,7 +423,7 @@ import WorkspaceShell from "./components/WorkspaceShell.vue";
 import WorkspaceWorkbench from "./components/WorkspaceWorkbench.vue";
 import Button from "primevue/button";
 import type { EphemeralTerminal } from "./components/terminalTypes";
-import { focusMessageInputIfUnfocused } from "../utils/focusMessageInput";
+import { focusMessageInput, focusMessageInputIfUnfocused } from "../utils/focusMessageInput";
 import { resolveAbsPath } from "../utils/absPath";
 import {
   type Conversation,
@@ -1505,6 +1526,7 @@ async function handleDistillNewGeneration(
 }
 
 const chatInterfaceRef = ref<InstanceType<typeof ChatInterface> | null>(null);
+const workbenchRef = ref<InstanceType<typeof WorkspaceWorkbench> | null>(null);
 function beginRecording(mode: RecordingMode) {
   // The palette can open over another modal; don't hide a live recorder behind it.
   if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
@@ -1524,13 +1546,19 @@ function clearChord() {
 }
 
 function handleKeyDown(e: KeyboardEvent) {
+  if (e.defaultPrevented || isImeComposing(e) || terminalOwnsKey(e)) {
+    clearChord();
+    return;
+  }
+  if (!chordPending && !e.ctrlKey && !e.metaKey && !e.altKey) return;
+  const dialogOpen = hasOpenDialog();
+  if (dialogOpen) clearChord();
   const recordingMode = comboMatches(e, MENU_COMBOS.recordAudio)
     ? "microphone"
     : comboMatches(e, MENU_COMBOS.recordScreen)
       ? "screen"
       : null;
   if (recordingMode) {
-    if (e.defaultPrevented || isImeComposing(e)) return;
     e.preventDefault();
     clearChord();
     if (!e.repeat) beginRecording(recordingMode);
@@ -1552,7 +1580,7 @@ function handleKeyDown(e: KeyboardEvent) {
     return;
   }
 
-  if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "m" || e.key === "M")) {
+  if (!dialogOpen && e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "m" || e.key === "M")) {
     e.preventDefault();
     chordPending = true;
     chordTimer = window.setTimeout(clearChord, 1500);
@@ -1576,6 +1604,8 @@ function handleKeyDown(e: KeyboardEvent) {
     return;
   }
 
+  if (dialogOpen) return;
+
   if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === "ArrowDown") {
     e.preventDefault();
     navigateToNextConversation();
@@ -1587,6 +1617,19 @@ function handleKeyDown(e: KeyboardEvent) {
     navigateToPreviousConversation();
     return;
   }
+}
+
+// Ctrl+` from a Workbench terminal goes back to the chat's composer. Reserve
+// the chord before xterm encodes it for the shell; ChatInterface handles it
+// everywhere else (open or focus the selected terminal).
+function handleTerminalShortcut(e: KeyboardEvent) {
+  if (herdsRouteActive.value || !isInsideTerminal(e)) return;
+  if (e.defaultPrevented || isImeComposing(e) || matchChatInterfaceAction(e) !== "terminal") return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.repeat || hasOpenDialog()) return;
+  workspacePane.value = "chat";
+  void nextTick(focusMessageInput);
 }
 
 // ---- popstate (back/forward + SubagentTool navigation) ----
@@ -1741,6 +1784,7 @@ onMounted(() => {
     },
   });
 
+  document.addEventListener("keydown", handleTerminalShortcut, true);
   document.addEventListener("keydown", handleKeyDown);
   document.addEventListener("click", openSecretPill);
   window.addEventListener("popstate", handlePopState);
@@ -1754,6 +1798,7 @@ onUnmounted(() => {
   terminalsHydrationCancel?.();
   globalStreamHandle?.close();
   globalStreamHandle = null;
+  document.removeEventListener("keydown", handleTerminalShortcut, true);
   document.removeEventListener("keydown", handleKeyDown);
   document.removeEventListener("click", openSecretPill);
   window.removeEventListener("popstate", handlePopState);

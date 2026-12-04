@@ -57,7 +57,10 @@ assert(menuShortcutLabel("editAgentsMd", false) === "Ctrl+Shift+,", "editAgentsM
 assert(menuShortcutLabel("editFile", false) === "Ctrl+P", "editFile label");
 assert(menuShortcutLabel("checkVersion", false) === "Ctrl+Shift+U", "checkVersion label");
 assert(menuShortcutLabel("diffs", true) === "⌘⇧D", "macOS command label");
-assert(menuShortcutLabel("terminal", true) === "⌃`", "macOS control label");
+assert(
+  menuShortcutLabel("terminal", true) === "⌃` / ⌃⇧@ (JIS)",
+  "macOS control label with the JIS alias",
+);
 assert(menuShortcutLabel("recordScreen", true) === "⌘⌥⇧M", "macOS screen recording label");
 
 assert(menuShortcutLabel("recordAudio", false) === "Ctrl+Shift+M", "audio recording label");
@@ -66,7 +69,11 @@ assert(menuShortcutLabel("brevity", false) === "Ctrl+Shift+Y", "brevity label");
 assert(menuShortcutLabel("brevity", true) === "⌘⇧Y", "macOS brevity label");
 assert(menuShortcutAriaKeys("brevity", false) === "Control+Shift+Y", "brevity aria-keyshortcuts");
 assert(menuShortcutAriaKeys("brevity", true) === "Meta+Shift+Y", "macOS brevity aria-keyshortcuts");
-assert(menuShortcutAriaKeys("terminal", true) === "Control+`", "terminal aria-keyshortcuts");
+assert(
+  menuShortcutAriaKeys("terminal", true) === "Control+` Control+Shift+@",
+  "terminal aria-keyshortcuts list the JIS alias on macOS",
+);
+assert(menuShortcutAriaKeys("terminal", false) === "Control+`", "terminal aria-keyshortcuts");
 assert(
   menuShortcutAriaKeys("recordScreen", false) === "Control+Alt+Shift+M",
   "screen recording aria-keyshortcuts",
@@ -161,6 +168,20 @@ assert(
 assert(
   matchChatInterfaceAction(ev({ code: "KeyM", ctrlKey: true, shiftKey: true }), false) === null,
   "recording is NOT ChatInterface-owned",
+);
+
+// Mac JIS types backtick with Control+Shift+@ (code BracketLeft, key "`").
+const jis = (part: Partial<KeyboardEvent>) =>
+  ev({ code: "BracketLeft", key: "`", ctrlKey: true, shiftKey: true, ...part });
+assert(matchChatInterfaceAction(jis({}), true) === "terminal", "Control+Shift+@ on Mac JIS");
+assert(matchChatInterfaceAction(jis({}), false) === null, "the JIS alias is Mac only");
+assert(matchChatInterfaceAction(jis({ ctrlKey: false }), true) === null, "typing a backtick");
+assert(matchChatInterfaceAction(jis({ metaKey: true }), true) === null, "extra Command");
+assert(matchChatInterfaceAction(jis({ altKey: true }), true) === null, "extra Option");
+assert(matchChatInterfaceAction(jis({ key: "@", shiftKey: false }), true) === null, "no Shift");
+assert(
+  matchChatInterfaceAction(jis({ key: "{" }), true) === null,
+  "Control+Shift+[ on a US layout is not the JIS alias",
 );
 
 // matchChatInterfaceAction only returns ChatInterface-owned actions.
