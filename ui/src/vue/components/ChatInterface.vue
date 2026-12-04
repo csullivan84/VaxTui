@@ -3365,6 +3365,9 @@ function beginPress(touch: boolean) {
 function endPress() {
   if (!pressActive) return;
   pressActive = false;
+  // The sentinel's report of a return to the bottom, dropped as stale while
+  // this press was held, will not come again.
+  if (!userScrolled && sentinelAtBottom) atBottom = true;
   // The press's last scroll event may still be queued.
   const offset = messagesContainerRef.value?.scrollTop ?? pressStartScrollTop;
   if (pressScrolled || offset !== pressStartScrollTop) return;

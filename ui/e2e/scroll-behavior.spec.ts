@@ -801,6 +801,80 @@ test.describe("Scroll behavior", () => {
     await expect(scrollButton).toBeVisible();
   });
 
+  test("a press held across a return to the bottom leaves the list at the bottom", async ({
+    page,
+    request,
+  }) => {
+    // scrollToBottom moves the list at once; the bottom sentinel reports it
+    // after the scroll event. A press that begins in between makes that
+    // report look stale, so it is dropped. When the press then ends without
+    // scrolling, the list is still at the bottom and must count as at the
+    // bottom: a page leaving now saves "bottom", not a pixel offset.
+    const { conversationId } = await createConversationViaAPIWithDetails(
+      request,
+      "echo message 0",
+    );
+    await page.goto(`/c/${conversationId}`);
+    const input = page.locator('[data-testid="message-input"]');
+    const sendButton = page.locator('[data-testid="send-button"]');
+    const scrollButton = page.locator(".scroll-to-bottom-button");
+    const messagesContainer = page.locator(".messages-container");
+    await expect(input).toBeVisible({ timeout: 30000 });
+    for (let i = 1; i < 5; i++) {
+      await input.fill(`echo message ${i}`);
+      await sendButton.click();
+      await expect(page.locator(`text=echo message ${i}`).last()).toBeVisible({ timeout: 30000 });
+    }
+    await messagesContainer.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await expect(scrollButton).toBeVisible({ timeout: 5000 });
+
+    const saved = await messagesContainer.evaluate(async (el, key) => {
+      const sentinel = el.querySelector(".messages-bottom-sentinel");
+      const button = document.querySelector<HTMLElement>(".scroll-to-bottom-button");
+      if (!sentinel || !button) throw new Error("sentinel or button not found");
+      // An observer like the list's own reports in the same task. Its
+      // callbacks run in any order, so the press ends a task later.
+      let reported: () => void = () => {};
+      const returned = new Promise<void>((resolve) => (reported = resolve));
+      const watch = new IntersectionObserver(
+        ([entry]) => {
+          if (entry?.isIntersecting) reported();
+        },
+        { root: el, rootMargin: "0px 0px 100px 0px", threshold: 0 },
+      );
+      watch.observe(sentinel);
+      // The press begins with the return's scroll event, after the list has
+      // handled it and before the sentinel reports.
+      const press = { pointerId: 7, pointerType: "mouse", bubbles: true };
+      const pressed = new Promise<void>((resolve) =>
+        el.addEventListener(
+          "scroll",
+          () => {
+            el.dispatchEvent(new PointerEvent("pointerdown", press));
+            resolve();
+          },
+          { once: true },
+        ),
+      );
+      button.click();
+      await pressed;
+      await returned;
+      watch.disconnect();
+      const nextTask = new MessageChannel();
+      await new Promise((resolve) => {
+        nextTask.port1.onmessage = resolve;
+        nextTask.port2.postMessage(null);
+      });
+      el.dispatchEvent(new PointerEvent("pointerup", press));
+      window.dispatchEvent(new Event("beforeunload"));
+      return localStorage.getItem(key);
+    }, `shelley_scroll_${conversationId}`);
+    expect(saved).toBe("bottom");
+    await expect(scrollButton).toBeHidden();
+  });
+
   test("a scroll-up racing list growth in the same frame is not overridden", async ({
     page,
     request,
