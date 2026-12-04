@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -801,7 +802,7 @@ func TestScreencastCloseWaitsForNavigationRearm(t *testing.T) {
 }
 
 func TestScreencastCapturesDestinationPaint(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	b := NewBrowseTools(ctx, 0)
 	t.Cleanup(b.Close)
@@ -809,7 +810,11 @@ func TestScreencastCapturesDestinationPaint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	painted := make(chan bool, 4)
+	// Closed by the first frame showing the destination's green. Frames
+	// arrive while navigate is still running, and a still page sends no
+	// more, so a matching frame must never be dropped.
+	painted := make(chan struct{})
+	var once sync.Once
 	chromedp.ListenTarget(browserCtx, func(ev any) {
 		frame, ok := ev.(*page.EventScreencastFrame)
 		if !ok {
@@ -824,9 +829,8 @@ func TestScreencastCapturesDestinationPaint(t *testing.T) {
 			return
 		}
 		r, g, b, _ := img.At(img.Bounds().Dx()/2, img.Bounds().Dy()/2).RGBA()
-		select {
-		case painted <- r < 0x3000 && g > 0x7000 && b < 0x4000:
-		default:
+		if r < 0x3000 && g > 0x7000 && b < 0x4000 {
+			once.Do(func() { close(painted) })
 		}
 	})
 	tool := b.CombinedTool()
@@ -840,14 +844,9 @@ func TestScreencastCapturesDestinationPaint(t *testing.T) {
 	if out := tool.Run(ctx, []byte(`{"action":"navigate","url":"data:text/html,<body style='margin:0;background:rgb(10,190,30)'><div style='width:100vw;height:100vh'></div></body>"}`)); out.Error != nil {
 		t.Fatal(out.Error)
 	}
-	for {
-		select {
-		case matched := <-painted:
-			if matched {
-				return
-			}
-		case <-ctx.Done():
-			t.Fatal("no screencast frame contained the destination paint")
-		}
+	select {
+	case <-painted:
+	case <-ctx.Done():
+		t.Fatal("no screencast frame contained the destination paint")
 	}
 }
