@@ -134,6 +134,10 @@ test("the unread filter also keeps read chats with foreground, background, or de
     if (activity === "idle") {
       await expect(row).toBeHidden();
       await expect(page.getByTestId("unread-filter-empty")).toBeVisible();
+      // The pressed button goes with the empty state; focus lands on the list it brings back.
+      await page.getByRole("button", { name: "Clear unread filter", exact: true }).focus();
+      await page.keyboard.press("Enter");
+      await expect(row).toBeFocused();
     } else {
       await expect(row).toBeVisible();
       await expect(row).not.toHaveClass(/conversation-item-unread/);

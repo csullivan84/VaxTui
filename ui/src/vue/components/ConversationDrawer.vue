@@ -645,7 +645,7 @@
           class="drawer-empty-state-action"
           severity="secondary"
           size="small"
-          @click="toggleUnreadFilter"
+          @click="clearUnreadFromEmptyState"
         >
           Clear unread filter
         </Button>
@@ -1009,20 +1009,25 @@ const activityTriggerLabel = computed(() => {
   ].filter(Boolean);
   return on.length ? `Activity filters: ${on.join(", ")}` : "Activity filters";
 });
-function setActivity(filter: ActivityFilter | null) {
+// True when it also ended selection mode, for the caller to say so.
+function setActivity(filter: ActivityFilter | null): boolean {
   activityFilter.value = filter;
   activityPopover.value?.hide();
   tagMenuConversationSnapshot.value = null;
-  cancelSelection();
+  return cancelSelection();
 }
 function chooseActivity(filter: ActivityFilter | null) {
-  setActivity(filter);
-  announceA11y(filter ? `Activity filter: ${filter.spoken}.` : "Activity filter: any time.");
+  const ended = setActivity(filter);
+  announceA11y(
+    withSelectionEnded(
+      ended,
+      filter ? `Activity filter: ${filter.spoken}.` : "Activity filter: any time.",
+    ),
+  );
 }
 // The token's delete button goes with it; land in the search field.
 function removeActivityToken() {
-  setActivity(null);
-  announceA11y("Activity filter removed.");
+  announceA11y(withSelectionEnded(setActivity(null), "Activity filter removed."));
   void nextTick(() => queryEditorRef.value?.focusEnd());
 }
 // The popover opens with focus on its first control and gives focus back to
@@ -1056,21 +1061,34 @@ function startSelection() {
   announceA11y(
     "Selection mode. Space or Enter selects a conversation; Shift selects a range of unfolded rows. Escape leaves.",
   );
-  // The first row on screen: rows inside folded groups stay in the DOM.
-  void nextTick(() =>
-    [
-      ...(drawerRef.value?.querySelectorAll<HTMLElement>(".conversation-list .conversation-item") ??
-        []),
-    ]
-      .find((row) => row.getClientRects().length > 0)
-      ?.focus(),
-  );
+  void nextTick(() => firstVisibleRow()?.focus());
 }
-function cancelSelection() {
-  if (bulkBusy.value || !selectionMode.value) return;
+// Silent; true when it left selection mode. The status region holds one
+// message, so a caller that speaks folds "Selection cancelled." into its own.
+function cancelSelection(): boolean {
+  if (bulkBusy.value || !selectionMode.value) return false;
   selectionMode.value = false;
   selectionIds.value = new Set();
   lastSelectionId = null;
+  return true;
+}
+function withSelectionEnded(ended: boolean, text: string): string {
+  return ended ? `Selection cancelled. ${text}` : text;
+}
+// The list under the selection changed (typing, Archived, folding a group).
+function cancelSelectionOnListChange() {
+  if (cancelSelection()) announceA11y("Selection cancelled.");
+}
+// The first row on screen: rows inside folded groups stay in the DOM.
+function firstVisibleRow(): HTMLElement | undefined {
+  return [
+    ...(drawerRef.value?.querySelectorAll<HTMLElement>(".conversation-list .conversation-item") ??
+      []),
+  ].find((row) => row.getClientRects().length > 0);
+}
+function focusLost(): boolean {
+  const active = document.activeElement;
+  return !active || active === document.body || !active.isConnected;
 }
 function cancelSelectionAndSay() {
   if (bulkBusy.value) return;
@@ -1848,11 +1866,12 @@ function handleCopyGitHash(e: MouseEvent, hash: string, convId: string) {
 }
 
 function handleGroupByChange(value: GroupBy) {
+  const ended = cancelSelection();
   groupBy.value = value;
   selectDay(value === "daily" ? shiftLocalDay(new Date(), 0) : null);
   localStorage.setItem("shelley-group-by", value);
   collapsedGroups.value = new Set();
-  announceA11y(`Conversations grouped by ${groupByLabel(value)}.`);
+  announceA11y(withSelectionEnded(ended, `Conversations grouped by ${groupByLabel(value)}.`));
 }
 function resortConversations() {
   resortKey.value += 1;
@@ -1891,9 +1910,10 @@ function toggleSearch() {
 // list silently filtered.
 function closeSearch() {
   queryEditorRef.value?.finishStructuredEdit();
+  const ended = setActivity(null);
   searchQuery.value = "";
-  setActivity(null);
   searchOpen.value = false;
+  if (ended) announceA11y("Selection cancelled.");
 }
 
 function clearSearchText() {
@@ -1905,19 +1925,31 @@ function clearSearchText() {
 
 function clearSearch() {
   queryEditorRef.value?.finishStructuredEdit();
+  const ended = setActivity(null);
   searchQuery.value = "";
-  setActivity(null);
+  if (ended) announceA11y("Selection cancelled.");
   void nextTick(() => queryEditorRef.value?.focusEnd());
 }
 
 function toggleUnreadFilter() {
   queryEditorRef.value?.finishStructuredEdit();
+  const ended = cancelSelection();
   searchQuery.value = toggleUnreadInQuery(searchQuery.value);
   announceA11y(
-    parsedQuery.value.unreadOnly
-      ? "Showing unread or working conversations."
-      : "Unread filter off.",
+    withSelectionEnded(
+      ended,
+      parsedQuery.value.unreadOnly
+        ? "Showing unread or working conversations."
+        : "Unread filter off.",
+    ),
   );
+}
+// The button goes with the empty state; land on the list it brings back.
+async function clearUnreadFromEmptyState() {
+  toggleUnreadFilter();
+  await nextTick();
+  if (!focusLost()) return;
+  (firstVisibleRow() ?? activityTriggerRef.value)?.focus();
 }
 
 function startTagFilter() {
@@ -2170,7 +2202,7 @@ const allSelected = computed(
     selectableConversations.value.length > 0 &&
     selectedConversations.value.length === selectableConversations.value.length,
 );
-watch([searchQuery, showArchived], cancelSelection);
+watch([searchQuery, showArchived], cancelSelectionOnListChange);
 async function runBulk(action: () => Promise<void>): Promise<boolean> {
   if (bulkBusy.value) return false;
   bulkBusy.value = true;
@@ -2181,7 +2213,10 @@ async function runBulk(action: () => Promise<void>): Promise<boolean> {
     await action();
     return true;
   } catch (error) {
-    rowError.value = errorMessage(error);
+    // One alert: what was done, the way back, then the error.
+    const done = bulkStatus.value;
+    const undo = bulkUndo.value ? "; Undo is available" : "";
+    rowError.value = done ? `${done}${undo}. ${errorMessage(error)}` : errorMessage(error);
     return false;
   } finally {
     bulkBusy.value = false;
@@ -2195,8 +2230,21 @@ function sayBulkResult(text: string) {
 async function undoBulk() {
   const undo = bulkUndo.value;
   if (!undo) return;
-  if (await runBulk(undo)) sayBulkResult("Undone");
-  else bulkUndo.value = undo;
+  // The Undo button unmounts while it runs; keep focus in the drawer.
+  const hadFocus = !!undoButtonRef.value?.$el?.contains(document.activeElement);
+  const done = await runBulk(async () => {
+    try {
+      await undo();
+    } catch (error) {
+      bulkUndo.value = undo;
+      throw error;
+    }
+  });
+  if (done) sayBulkResult("Undone");
+  await nextTick();
+  if (!hadFocus || !focusLost()) return;
+  if (done) (firstVisibleRow() ?? selectButtonRef.value?.$el)?.focus();
+  else undoButtonRef.value?.$el?.focus();
 }
 function setBulkUndo(actions: (() => Promise<void>)[], refresh: () => Promise<void>) {
   const total = actions.length;
@@ -2245,6 +2293,17 @@ async function archiveSelection() {
     if (searchText.value.trim()) await refreshSearchResults();
   };
   const next = flatVisualOrder.find((c) => !selectionIds.value.has(c.conversation_id)) ?? null;
+  // Focus goes to the row after the selection, else the one before it.
+  let lastSelected = -1;
+  flatVisualOrder.forEach((c, index) => {
+    if (selectionIds.value.has(c.conversation_id)) lastSelected = index;
+  });
+  const neighbours = [
+    ...flatVisualOrder.slice(lastSelected + 1),
+    ...flatVisualOrder.slice(0, lastSelected).reverse(),
+  ]
+    .filter((c) => !selectionIds.value.has(c.conversation_id))
+    .map((c) => c.conversation_id);
   const success = await runBulk(async () => {
     try {
       for (const conversation of targets) {
@@ -2281,11 +2340,13 @@ async function archiveSelection() {
   // The bulk bar under focus is gone: land on the row after the selection,
   // or on Undo when nothing is left in the list.
   await nextTick();
-  const row = next
-    ? drawerRef.value?.querySelector<HTMLElement>(
-        `.conversation-item[data-conversation-id="${next.conversation_id}"]`,
-      )
-    : null;
+  const row = neighbours
+    .map((id) =>
+      drawerRef.value?.querySelector<HTMLElement>(
+        `.conversation-list .conversation-item[data-conversation-id="${id}"]`,
+      ),
+    )
+    .find((el) => el && el.getClientRects().length > 0);
   (row ?? undoButtonRef.value?.$el ?? selectButtonRef.value?.$el)?.focus();
 }
 const cacheActiveTopLevelRows = computed(
@@ -2654,7 +2715,7 @@ onUnmounted(() => {
 });
 
 // Share all row-relevant state + handlers with ConversationDrawerRow via inject.
-watch(collapsedGroups, cancelSelection);
+watch(collapsedGroups, cancelSelectionOnListChange);
 watch(selectableIds, (ids) => {
   if (!bulkBusy.value)
     selectionIds.value = new Set([...selectionIds.value].filter((id) => ids.has(id)));

@@ -490,4 +490,143 @@ test.describe("Conversation bulk actions", () => {
     await expect.poll(spoken).toContain("Undone.");
     await expect(rows).toHaveCount(3);
   });
+
+  test("Undo after archiving the whole list keeps focus in the drawer; a failed Undo keeps it on Undo", async ({
+    page,
+    request,
+  }) => {
+    const scope = `undo-focus-${randomUUID()}`;
+    for (const index of [0, 1]) {
+      const conversation = await createConversationViaAPIWithDetails(
+        request,
+        `echo: undo focus ${index}`,
+      );
+      await setTags(request, conversation.conversationId, [scope]);
+    }
+    const spoken = await captureAnnouncements(page);
+    await openSearch(page, "/new");
+    await fillConversationQuery(page.locator(".drawer-search-input"), `tag:${scope} `);
+    const rows = page.locator(".drawer .conversation-item:visible");
+    await selectMatches(page, 2);
+    await page.getByRole("button", { name: "Archive selected conversations", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(rows).toHaveCount(0);
+    const undo = status(page).getByRole("button", { name: "Undo", exact: true });
+    await expect(undo).toBeFocused();
+
+    let failOnce = true;
+    await page.route("**/api/conversation/*/unarchive", async (route) => {
+      if (!failOnce) return route.continue();
+      failOnce = false;
+      await route.fulfill({ status: 500, contentType: "text/plain", body: "undo focus failure" });
+    });
+    await page.keyboard.press("Enter");
+    // One alert says what happened, what is left and the way back.
+    await expect(page.locator(".drawer-error")).toHaveText(
+      /^0 of 2 undone; Undo is available\. .*undo focus failure/,
+    );
+    await expect(undo).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await expect.poll(spoken).toContain("Undone.");
+    // The restored rows when they are already back, else Select; never the page.
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const active = document.activeElement;
+          if (active?.matches(".drawer .conversation-item")) return "row";
+          return active?.getAttribute("data-testid") ?? active?.tagName;
+        }),
+      )
+      .toMatch(/^(row|start-selection)$/);
+  });
+
+  test("a partial archive failure says how many were archived and that Undo is there", async ({
+    page,
+    request,
+  }) => {
+    const scope = `archive-partial-${randomUUID()}`;
+    for (const index of [0, 1]) {
+      const conversation = await createConversationViaAPIWithDetails(
+        request,
+        `echo: archive partial ${index}`,
+      );
+      await setTags(request, conversation.conversationId, [scope]);
+    }
+    await openSearch(page, "/new");
+    await fillConversationQuery(page.locator(".drawer-search-input"), `tag:${scope} `);
+    await selectMatches(page, 2);
+    let calls = 0;
+    await page.route("**/api/conversation/*/archive", async (route) => {
+      if (++calls === 2) {
+        await route.fulfill({ status: 500, contentType: "text/plain", body: "archive failure" });
+      } else {
+        await route.continue();
+      }
+    });
+    await page.getByRole("button", { name: "Archive selected conversations", exact: true }).click();
+    await expect(page.locator(".drawer-error")).toHaveText(
+      /^1 of 2 archived; Undo is available\. .*archive failure/,
+    );
+    await expect(status(page).getByRole("button", { name: "Undo", exact: true })).toBeEnabled();
+  });
+
+  test("archiving rows in the middle lands focus on the row after them", async ({
+    page,
+    request,
+  }) => {
+    const scope = `archive-next-${randomUUID()}`;
+    for (const index of [0, 1, 2, 3]) {
+      const conversation = await createConversationViaAPIWithDetails(
+        request,
+        `echo: archive next ${index}`,
+      );
+      await setTags(request, conversation.conversationId, [scope]);
+    }
+    await page.route("**/api/stream2*", (route) => route.abort());
+    await openSearch(page, "/new");
+    await fillConversationQuery(page.locator(".drawer-search-input"), `tag:${scope} `);
+    const rows = page.locator(".drawer .conversation-item:visible");
+    await expect(rows).toHaveCount(4);
+    const order = await rows.evaluateAll((els) =>
+      els.map((el) => el.getAttribute("data-conversation-id")!),
+    );
+    await page.getByRole("button", { name: "Select conversations", exact: true }).click();
+    await row(page, order[1]!).locator(".drawer-selection-check").click();
+    await row(page, order[2]!).locator(".drawer-selection-check").click();
+    await page.getByRole("button", { name: "Archive selected conversations", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(status(page)).toContainText("2 archived");
+    await expect(row(page, order[3]!)).toBeFocused();
+  });
+
+  test("selection that ends because the list changed is spoken", async ({ page, request }) => {
+    const scope = `bulk-end-${randomUUID()}`;
+    for (const index of [0, 1]) {
+      const conversation = await createConversationViaAPIWithDetails(
+        request,
+        `echo: bulk end ${index}`,
+      );
+      await setTags(request, conversation.conversationId, [scope]);
+    }
+    const spoken = await captureAnnouncements(page);
+    await openSearch(page, "/new");
+    const search = page.locator(".drawer-search-input");
+    await fillConversationQuery(search, `tag:${scope} `);
+    const rows = page.locator(".drawer .conversation-item:visible");
+    await expect(rows).toHaveCount(2);
+
+    await page.getByRole("button", { name: "Select conversations", exact: true }).click();
+    await expect(rows.first()).toHaveAttribute("role", "checkbox");
+    await fillConversationQuery(search, `tag:${scope} bulk `);
+    await expect.poll(spoken).toContain("Selection cancelled.");
+    await expect(rows.first()).toHaveAttribute("role", "link");
+
+    // A change that speaks for itself says both in one message.
+    await page.getByRole("button", { name: "Select conversations", exact: true }).click();
+    await expect(rows.first()).toHaveAttribute("role", "checkbox");
+    await page.getByRole("button", { name: "Group conversations", exact: true }).click();
+    await page.getByRole("menuitemradio", { name: "Directory", exact: true }).click();
+    await expect.poll(spoken).toContain("Selection cancelled. Conversations grouped by Directory.");
+  });
 });
