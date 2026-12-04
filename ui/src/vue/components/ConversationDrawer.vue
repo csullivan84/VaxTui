@@ -1669,6 +1669,9 @@ async function handleConfirmDelete(e: MouseEvent, conversationId: string) {
     else focusMessageInputIfUnfocused();
   } catch (err) {
     rowError.value = errorMessage(err);
+    // The confirm button is gone; keep focus on the row that is still there.
+    await nextTick();
+    drawerRef.value?.querySelector<HTMLElement>(rowSelector(conversationId))?.focus();
   }
 }
 function rowSelector(id: string): string {
@@ -1677,7 +1680,9 @@ function rowSelector(id: string): string {
 // The id of the row shown below the given one, else above it.
 function rowBeside(id: string): string | null {
   const rows = Array.from(
-    drawerRef.value?.querySelectorAll<HTMLElement>(".conversation-item") ?? [],
+    // Top-level rows only: subagent rows carry no conversation id.
+    drawerRef.value?.querySelectorAll<HTMLElement>(".conversation-item[data-conversation-id]") ??
+      [],
   );
   const i = rows.findIndex((row) => row.dataset.conversationId === id);
   if (i < 0) return null;

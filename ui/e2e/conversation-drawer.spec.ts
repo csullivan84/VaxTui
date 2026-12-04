@@ -1520,3 +1520,56 @@ test.describe("mobile drawer swipe", () => {
     await expect(page.locator(".drawer")).not.toHaveClass(/open/);
   });
 });
+
+test.describe("deleting a draft from the keyboard", () => {
+  // The draft sits last, under a conversation with its subagents shown.
+  async function draftUnderSubagents(page: Page) {
+    const parent = conversation("parent");
+    parent.subagent_count = 1;
+    const subagent = conversation("subagent");
+    subagent.parent_conversation_id = parent.conversation_id;
+    const draft = conversation("old-draft", true);
+    draft.created_at = draft.updated_at = "2026-07-23T11:00:00Z";
+    await stubConversationList(page, [parent, subagent, draft]);
+    await page.goto("/new");
+    await page.getByRole("button", { name: "Expand subagents" }).click();
+    await expect(page.locator(".subagent-item")).toBeVisible();
+    const draftRow = page.locator('.drawer .conversation-item[data-conversation-id="old-draft"]');
+    const rows = await page
+      .locator(".drawer .conversation-item")
+      .evaluateAll((all) => all.map((row) => row.getAttribute("data-conversation-id")));
+    expect(rows.at(-1)).toBe("old-draft");
+    return draftRow;
+  }
+  async function confirmDelete(row: Locator) {
+    await row.getByRole("button", { name: "Delete", exact: true }).focus();
+    await row.page().keyboard.press("Enter");
+    await row.locator(".drawer-delete-confirm").getByRole("button", { name: "Delete" }).focus();
+    await row.page().keyboard.press("Enter");
+  }
+
+  test("focus goes to the conversation above, past its subagent rows", async ({ page }) => {
+    const spoken = await captureAnnouncements(page);
+    const draftRow = await draftUnderSubagents(page);
+    await page.route("**/api/conversation/old-draft/delete", (route) =>
+      route.fulfill({ status: 200, body: "" }),
+    );
+    // The stubbed list has no stream to drop the row; where focus goes is
+    // chosen before the delete returns, so that doesn't matter here.
+    await confirmDelete(draftRow);
+    await expect(
+      page.locator('.drawer .conversation-item[data-conversation-id="parent"]'),
+    ).toBeFocused();
+    await expect.poll(spoken).toContain("Draft deleted.");
+  });
+
+  test("a delete that fails keeps focus on the row", async ({ page }) => {
+    const draftRow = await draftUnderSubagents(page);
+    await page.route("**/api/conversation/old-draft/delete", (route) =>
+      route.fulfill({ status: 500, body: "delete refused" }),
+    );
+    await confirmDelete(draftRow);
+    await expect(page.getByRole("alert").filter({ hasText: "delete refused" })).toBeVisible();
+    await expect(draftRow).toBeFocused();
+  });
+});
