@@ -34,6 +34,7 @@ export const zhCN: TranslationKeys = {
   troubleshootHookNewChat: "在新聊天中排查钩子",
   hookTroubleshootExplanation: "Shelley 可以读取钩子脚本和日志，查找故障并提出修复建议。",
   resizeDiskOnExe: "在 exe.dev 上调整磁盘大小",
+  opensInNewTab: "在新标签页中打开",
   hookFailureTitle: "钩子 {hook} 失败",
   loading: "加载中...",
   diskSpaceLow: "磁盘空间不足",

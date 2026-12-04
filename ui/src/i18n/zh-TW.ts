@@ -34,6 +34,7 @@ export const zhTW: TranslationKeys = {
   troubleshootHookNewChat: "在新聊天中排查掛鉤",
   hookTroubleshootExplanation: "Shelley 可以讀取掛鉤指令碼和日誌，找出故障並提出修復建議。",
   resizeDiskOnExe: "在 exe.dev 上調整磁碟大小",
+  opensInNewTab: "在新分頁中開啟",
   hookFailureTitle: "掛鉤 {hook} 失敗",
   loading: "載入中...",
   diskSpaceLow: "磁碟空間不足",

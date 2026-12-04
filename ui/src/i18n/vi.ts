@@ -36,6 +36,7 @@ export const vi: TranslationKeys = {
   hookTroubleshootExplanation:
     "Shelley có thể đọc tập lệnh và nhật ký để tìm lỗi và đề xuất cách sửa.",
   resizeDiskOnExe: "Thay đổi kích thước ổ đĩa trên exe.dev",
+  opensInNewTab: "mở trong thẻ mới",
   hookFailureTitle: "Hook {hook} thất bại",
   loading: "Đang tải ...",
   diskSpaceLow: "Dung lượng đĩa còn ít",

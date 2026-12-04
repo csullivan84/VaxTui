@@ -34,6 +34,7 @@ export const ja: TranslationKeys = {
   troubleshootHookNewChat: "新しいチャットでフックを調査",
   hookTroubleshootExplanation: "Shelleyがスクリプトとログを読み、原因と修正案を調べます。",
   resizeDiskOnExe: "exe.devでディスクをリサイズ",
+  opensInNewTab: "新しいタブで開きます",
   hookFailureTitle: "フック {hook} が失敗しました",
   loading: "読み込み中...",
   diskSpaceLow: "ディスク容量が少なくなっています",

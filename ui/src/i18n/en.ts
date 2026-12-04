@@ -35,6 +35,7 @@ export const en: TranslationKeys = {
   hookTroubleshootExplanation:
     "Shelley can read the hook script and logs to find what failed and suggest a fix.",
   resizeDiskOnExe: "Resize disk on exe.dev",
+  opensInNewTab: "opens in a new tab",
   loading: "Loading...",
   hookFailureTitle: "Hook {hook} failed",
   diskSpaceLow: "Disk space is low",

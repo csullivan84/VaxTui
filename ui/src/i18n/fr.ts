@@ -37,6 +37,7 @@ export const fr: TranslationKeys = {
   hookTroubleshootExplanation:
     "Shelley peut lire le script et les journaux pour trouver l’erreur et proposer une solution.",
   resizeDiskOnExe: "Redimensionner le disque sur exe.dev",
+  opensInNewTab: "s’ouvre dans un nouvel onglet",
   hookFailureTitle: "Échec du hook {hook}",
   loading: "Chargement...",
   diskSpaceLow: "Espace disque faible",

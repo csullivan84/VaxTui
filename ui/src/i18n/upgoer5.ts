@@ -35,6 +35,7 @@ export const upgoer5: TranslationKeys = {
   hookTroubleshootExplanation:
     "Shelley can read the step and its records to find the problem and suggest a fix.",
   resizeDiskOnExe: "Make disk bigger on exe.dev",
+  opensInNewTab: "opens in a new page",
   hookFailureTitle: "The {hook} after-turn step failed",
   loading: "Getting ready...",
   diskSpaceLow: "Not much room left on the computer",

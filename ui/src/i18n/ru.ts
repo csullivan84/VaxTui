@@ -37,6 +37,7 @@ export const ru: TranslationKeys = {
   hookTroubleshootExplanation:
     "Shelley может прочитать скрипт и журналы, найти ошибку и предложить исправление.",
   resizeDiskOnExe: "Изменить размер диска на exe.dev",
+  opensInNewTab: "откроется в новой вкладке",
   hookFailureTitle: "Сбой хука {hook}",
   loading: "Загрузка...",
   diskSpaceLow: "Мало места на диске",

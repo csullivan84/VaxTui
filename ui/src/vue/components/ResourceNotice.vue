@@ -29,6 +29,7 @@
       target="_blank"
       rel="noopener noreferrer"
       class="resource-notice-link notice-external"
+      :aria-label="`${t('resizeDiskOnExe')}, ${t('opensInNewTab')}`"
       :data-testid="`${status.kind}-notice-link`"
       ><span>{{ t("resizeDiskOnExe") }} <NoticeExternalIcon /></span
     ></a>

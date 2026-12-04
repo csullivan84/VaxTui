@@ -116,6 +116,7 @@ test.describe("Resource notices", () => {
 
     const diskLink = page.getByTestId("disk-notice-link");
     await expect(diskLink).toHaveText("Resize disk on exe.dev", { timeout: 30000 });
+    await expect(diskLink).toHaveAccessibleName("Resize disk on exe.dev, opens in a new tab");
     await expect(diskLink).toHaveAttribute(
       "href",
       "https://exe.dev/suggest?command=resize%20myvm%20--disk%3D90GB",

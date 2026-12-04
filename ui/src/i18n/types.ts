@@ -34,6 +34,7 @@ export interface TranslationKeys {
   troubleshootHookNewChat: string;
   hookTroubleshootExplanation: string;
   resizeDiskOnExe: string;
+  opensInNewTab: string;
   loading: string;
   hookFailureTitle: string;
   diskSpaceLow: string;
