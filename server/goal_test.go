@@ -560,7 +560,8 @@ func TestGoalWaitsVisiblyOnDelegatedWork(t *testing.T) {
 
 // gatedVerify starts a goal whose verify command blocks until release is
 // called, in a new conversation. It returns the conversation and the verify
-// command's process id once the check runs.
+// command's process id once the check runs. The command opens the gate
+// before it writes its pid, so a release after that always reaches it.
 func gatedVerify(t *testing.T, server *Server, database *db.DB) (id string, pid int, release func()) {
 	t.Helper()
 	cwd := t.TempDir()
@@ -570,6 +571,7 @@ func gatedVerify(t *testing.T, server *Server, database *db.DB) (id string, pid 
 	}
 	release = func() {
 		if f, err := os.OpenFile(gate, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			f.Write([]byte{'\n'})
 			f.Close()
 		}
 	}
@@ -579,7 +581,7 @@ func gatedVerify(t *testing.T, server *Server, database *db.DB) (id string, pid 
 		t.Fatal(err)
 	}
 	id = conversation.ConversationID
-	postChatMessage(t, server, id, "/goal goal_done: done\nverify: echo $$ > verify.pid; cat gate")
+	postChatMessage(t, server, id, "/goal goal_done: done\nverify: exec 3<>gate; echo $$ > verify.pid; head -c 1 <&3")
 	waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalChecking })
 	waitFor(t, 10*time.Second, func() bool {
 		raw, err := os.ReadFile(filepath.Join(cwd, "verify.pid"))
