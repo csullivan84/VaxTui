@@ -600,6 +600,8 @@
                   :key="line.key"
                   :class="`diff-viewer-text-line diff-viewer-text-line-${line.kind}`"
                   :aria-label="line.ariaLabel"
+                  :tabindex="line.change === undefined ? undefined : -1"
+                  :data-change="line.change"
                 >
                   <span class="diff-viewer-text-number" aria-hidden="true">{{ line.number }}</span>
                   <span class="diff-viewer-text-kind" aria-hidden="true">{{ line.marker }}</span>
@@ -813,7 +815,7 @@ import CommitPicker from "./CommitPicker.vue";
 import RangeToggle from "./RangeToggle.vue";
 import DirectoryPickerModal from "./DirectoryPickerModal.vue";
 import DiffFileTree from "./DiffFileTree.vue";
-import { linearDiff } from "./linearDiff";
+import { changeRuns, describeChange, lineChangeRun, linearDiff } from "./linearDiff";
 import ReviewRecordButton from "./ReviewRecordButton.vue";
 import CommitTourAction from "./CommitTourAction.vue";
 import { navigateToConversationSlug } from "../composables/subagentLive";
@@ -880,6 +882,9 @@ type LinearDiffLine = {
   text: string;
   ariaLabel: string;
   highlight?: string;
+  // On a change run's first row: that run's index. The row's label starts
+  // with the change, so the change keys speak once, through focus.
+  change?: number;
 };
 
 const COMMIT_MSG_PREFIX = "commit-message:";
@@ -1051,15 +1056,22 @@ function toggleReadingMode() {
   announceA11y(`${readingMode.value === "text" ? "Linear text" : "Visual"} diff view.`);
 }
 
+const linearEdits = computed(() =>
+  fileDiff.value ? linearDiff(fileDiff.value.oldContent, fileDiff.value.newContent) : [],
+);
+const textChangeRuns = computed(() => changeRuns(linearEdits.value));
+
 const linearDiffLines = computed<LinearDiffLine[]>(() => {
   if (!fileDiff.value) return [];
+  const runStarts = new Map(textChangeRuns.value.map((run, i) => [run.start, i]));
+  const total = textChangeRuns.value.length;
   const fileHighlights = new Map(
     (highlightsByPath.value.get(fileDiff.value.path) ?? []).map((h) => [h.line, h.comment]),
   );
   const rows: LinearDiffLine[] = [];
   let oldNumber = 0;
   let newNumber = 0;
-  for (const edit of linearDiff(fileDiff.value.oldContent, fileDiff.value.newContent)) {
+  for (const edit of linearEdits.value) {
     if (edit.kind !== "added") oldNumber++;
     if (edit.kind !== "removed") newNumber++;
     const spokenKind =
@@ -1072,14 +1084,20 @@ const linearDiffLines = computed<LinearDiffLine[]>(() => {
           ? `old line ${oldNumber}`
           : `new line ${newNumber}`;
     const highlight = edit.kind === "removed" ? undefined : fileHighlights.get(newNumber);
+    const change = runStarts.get(rows.length);
+    const changeLabel =
+      change === undefined
+        ? ""
+        : `${describeChange(textChangeRuns.value[change], change, total)}. `;
     rows.push({
       key: `${edit.kind}:${oldNumber}:${newNumber}:${rows.length}`,
       kind: edit.kind,
       marker: edit.kind === "added" ? "+" : edit.kind === "removed" ? "−" : " ",
       number,
       text: edit.text,
-      ariaLabel: `${spokenKind}, ${location}: ${edit.text || "blank line"}${highlight ? `. Highlight: ${highlight}` : ""}`,
+      ariaLabel: `${changeLabel}${spokenKind}, ${location}: ${edit.text || "blank line"}${highlight ? `. Highlight: ${highlight}` : ""}`,
       highlight,
+      change,
     });
   }
   return rows;
@@ -2015,60 +2033,85 @@ function goToPreviousFile(): boolean {
   return false;
 }
 
+// Past the last change, the next file with its name spoken (the
+// pendingFocusPath watcher), or "No more changes."
+function changeWrapToNextFile() {
+  const next = navOrderRef.value[navOrderRef.value.indexOf(selectedFile.value ?? "") + 1];
+  if (next && goToNextFile()) pendingFocusPath.value = next;
+  else announceA11y("No more changes.");
+}
+function changeWrapToPreviousFile() {
+  const order = navOrderRef.value;
+  const prev = order[order.indexOf(selectedFile.value ?? "") - 1];
+  if (prev && goToPreviousFile()) pendingFocusPath.value = prev;
+  else announceA11y("No earlier changes.");
+}
+
+// Linear text mode (the default): focus the change's first row, whose label
+// starts with "Change N of M".
+function focusTextChange(index: number) {
+  currentChangeIndex.value = index;
+  textDiffRef.value?.querySelector<HTMLElement>(`[data-change="${index}"]`)?.focus();
+}
+
+function usingTextDiff() {
+  return readingMode.value === "text" || !monacoLoaded.value;
+}
+
+// Visual mode: move Monaco's cursor there and say which change it is.
+function revealVisualChange(changes: Monaco.editor.ILineChange[], index: number) {
+  const modEditor = diffEditor!.getModifiedEditor();
+  const targetLine = changes[index].modifiedStartLineNumber || 1;
+  modEditor.revealLineInCenter(targetLine);
+  modEditor.setPosition({ lineNumber: targetLine, column: 1 });
+  currentChangeIndex.value = index;
+  announceA11y(
+    `${describeChange(lineChangeRun(changes[index]), index, changes.length)}, ${selectedFile.value}.`,
+  );
+}
+
 function goToNextChange() {
-  if (editorBlocked.value) return;
+  if (editorBlocked.value || !fileDiff.value) return;
+  if (usingTextDiff()) {
+    const next = currentChangeIndex.value + 1;
+    if (next < textChangeRuns.value.length) focusTextChange(next);
+    else changeWrapToNextFile();
+    return;
+  }
   if (!diffEditor) return;
   const changes = diffEditor.getLineChanges();
   if (!changes || changes.length === 0) {
-    goToNextFile();
+    changeWrapToNextFile();
     return;
   }
-  const modEditor = diffEditor.getModifiedEditor();
-  const visibleRanges = modEditor.getVisibleRanges();
-  const viewBottom = visibleRanges.length > 0 ? visibleRanges[0].endLineNumber : 0;
-  let nextIdx = -1;
-  for (let i = 0; i < changes.length; i++) {
-    const changeLine = changes[i].modifiedStartLineNumber || 1;
-    if (changeLine > viewBottom) {
-      nextIdx = i;
-      break;
-    }
-  }
-  if (nextIdx === -1) {
-    if (goToNextFile()) return;
+  const nextIdx = currentChangeIndex.value + 1;
+  if (nextIdx >= changes.length) {
+    changeWrapToNextFile();
     return;
   }
-  const change = changes[nextIdx];
-  const targetLine = change.modifiedStartLineNumber || 1;
-  modEditor.revealLineInCenter(targetLine);
-  modEditor.setPosition({ lineNumber: targetLine, column: 1 });
-  currentChangeIndex.value = nextIdx;
+  revealVisualChange(changes, nextIdx);
 }
 
 function goToPreviousChange() {
-  if (editorBlocked.value) return;
+  if (editorBlocked.value || !fileDiff.value) return;
+  if (usingTextDiff()) {
+    const prev = currentChangeIndex.value - 1;
+    if (prev >= 0) focusTextChange(prev);
+    else changeWrapToPreviousFile();
+    return;
+  }
   if (!diffEditor) return;
   const changes = diffEditor.getLineChanges();
   if (!changes || changes.length === 0) {
-    goToPreviousFile();
+    changeWrapToPreviousFile();
     return;
   }
-  const modEditor = diffEditor.getModifiedEditor();
-  const prevIdx = currentChangeIndex.value <= 0 ? -1 : currentChangeIndex.value - 1;
+  const prevIdx = currentChangeIndex.value - 1;
   if (prevIdx < 0) {
-    if (goToPreviousFile()) return;
-    const change = changes[0];
-    const targetLine = change.modifiedStartLineNumber || 1;
-    modEditor.revealLineInCenter(targetLine);
-    modEditor.setPosition({ lineNumber: targetLine, column: 1 });
-    currentChangeIndex.value = 0;
+    changeWrapToPreviousFile();
     return;
   }
-  const change = changes[prevIdx];
-  const targetLine = change.modifiedStartLineNumber || 1;
-  modEditor.revealLineInCenter(targetLine);
-  modEditor.setPosition({ lineNumber: targetLine, column: 1 });
-  currentChangeIndex.value = prevIdx;
+  revealVisualChange(changes, prevIdx);
 }
 
 // --- Save (edit mode) ---
@@ -2205,8 +2248,14 @@ function handleKeyDown(e: KeyboardEvent) {
     }
     return;
   }
-  // Comment mode navigation (only when comment dialogs are closed).
-  if (mode.value === "comment" && !showCommentDialog.value && !tourCommentTarget.value) {
+  // Comment mode navigation (only when comment dialogs are closed). A text
+  // field (Filter files, say) keeps its keys; Monaco's read-only editor does not.
+  const target = e.target instanceof HTMLElement ? e.target : null;
+  const typing =
+    !!target &&
+    !target.closest(".monaco-editor") &&
+    (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+  if (mode.value === "comment" && !showCommentDialog.value && !tourCommentTarget.value && !typing) {
     if (e.key === ".") {
       e.preventDefault();
       goToNextChange();

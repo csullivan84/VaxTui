@@ -168,6 +168,12 @@ const shortcuts = [
   { keys: "Escape", action: "Close the active dialog" },
   { keys: "Up or Down", action: "Move between commits in the Git graph" },
   {
+    keys: ". or , (in the diff viewer)",
+    action:
+      "Next or previous change, saying which change and its lines; past the last, the next file",
+  },
+  { keys: "> or < (in the diff viewer)", action: "Next or previous file" },
+  {
     keys: "Control+Shift+] or }",
     action: "Next terminal tab (when any terminal is open)",
   },
