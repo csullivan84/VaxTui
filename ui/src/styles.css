@@ -5723,7 +5723,8 @@ select:disabled {
 }
 
 .status-button-text:hover,
-.secret-chip:hover {
+.secret-chip:hover,
+.directory-picker-recent-tab:hover {
   background: var(--bg-tertiary);
   color: var(--text-primary);
 }
@@ -6110,7 +6111,8 @@ svg {
 .toc-button-open {
   background: var(--bg-hover);
 }
-.toc-button-icon {
+.toc-button-icon,
+.directory-picker-recent-tab svg {
   width: 1.125rem;
   height: 1.125rem;
 }
@@ -6728,6 +6730,8 @@ svg {
 }
 
 .directory-picker-input {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border);
@@ -6922,6 +6926,72 @@ svg {
   display: flex;
   align-items: center;
   gap: 0.375rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .directory-picker-new-btn {
+    gap: 0.25rem;
+    padding-inline: 0.5rem;
+    font-size: var(--font-size-12);
+  }
+}
+
+.directory-picker-recent-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  background: var(--bg-base);
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.directory-picker-recent-tab.active {
+  background: var(--blue-bg);
+  border-color: var(--blue-border);
+  color: var(--blue-text);
+}
+
+.directory-picker-recent-group {
+  overflow: hidden;
+  padding: 0.5rem 0.75rem 0.25rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--font-size-12);
+  font-weight: 500;
+}
+
+.directory-picker-recent-entry {
+  position: relative;
+  align-items: flex-start;
+}
+
+.directory-picker-recent-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.directory-picker-recent-path {
+  padding-right: 4.5rem;
+  color: var(--text-tertiary);
+  font-size: var(--font-size-12);
+}
+
+.directory-picker-recent-time {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.5rem;
+  color: var(--text-tertiary);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-12);
+  white-space: nowrap;
 }
 
 .directory-picker-new-icon {
@@ -8991,7 +9061,8 @@ svg {
   min-width: 0;
 }
 
-.tour-file-heading {
+.tour-file-heading,
+.directory-picker-recent-entry .directory-picker-icon {
   margin-top: 0.125rem;
 }
 
@@ -10850,7 +10921,8 @@ button.tour-visibility-control:focus-visible,
   font-size: var(--font-size-13);
   color: var(--text-secondary);
 }
-.integrations-notify-controls {
+.integrations-notify-controls,
+.directory-picker-input-container {
   display: flex;
   gap: 0.5rem;
 }
@@ -16959,6 +17031,7 @@ kbd {
 .p-select-overlay.model-picker-panel .model-picker-group-label::after {
   display: none;
 }
+.directory-picker-recent-set:not(:first-child) > .directory-picker-recent-group,
 .p-select-overlay.model-picker-panel
   .p-select-option-group:has(.model-picker-group-label)
   + .p-select-option {

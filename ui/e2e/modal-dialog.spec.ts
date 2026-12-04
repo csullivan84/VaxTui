@@ -3,7 +3,12 @@ import { fileURLToPath } from "node:url";
 import path, { dirname } from "node:path";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { createConversationViaAPI, selectWorkspace, touchDefaultWorkspace } from "./helpers";
+import {
+  captureAnnouncements,
+  createConversationViaAPI,
+  selectWorkspace,
+  touchDefaultWorkspace,
+} from "./helpers";
 
 const e2eDir = dirname(fileURLToPath(import.meta.url));
 
@@ -161,6 +166,61 @@ test.describe("Command palette home-directory action", () => {
 // create form whose local Escape must cancel create mode without closing the
 // dialog (it stopPropagation()s before the shared modal Escape stack sees it).
 test.describe("Directory picker modal (shared Modal consumer)", () => {
+  test("switches to recent directories, speaks the switch and navigates to one", async ({
+    page,
+    request,
+  }) => {
+    const recentDir = mkdtempSync(path.join(tmpdir(), "dirpicker-recent-"));
+    try {
+      await createConversationViaAPI(request, "Recent directory picker test", { cwd: recentDir });
+      const spoken = await captureAnnouncements(page);
+      await page.goto("/new");
+      await page.locator(".status-field-cwd .status-chip").click();
+
+      const panel = page.locator(".modal.directory-picker-modal");
+      const toggle = panel.getByTestId("recent-toggle");
+      await expect(toggle).toHaveAccessibleName("Recent directories");
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      await toggle.click();
+
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      await expect.poll(spoken).toContainEqual(expect.stringMatching(/^Recent directories, \d+$/));
+      const search = panel.getByRole("textbox", { name: "Search recent directories" });
+      await expect(search).toBeFocused();
+      await expect(panel.getByRole("button", { name: "Select", exact: true })).toBeDisabled();
+      const list = panel.getByTestId("recent-list");
+      const other = list.getByRole("group", { name: "Other" });
+      await expect(other).toBeVisible();
+      const name = path.basename(recentDir);
+      const row = other.getByRole("button", {
+        name: new RegExp(`^${name}, .*${name}, last used `),
+      });
+      await expect(row).toBeVisible();
+
+      await search.fill("no-such-directory-anywhere");
+      await expect(list.getByText("No matching directories")).toBeVisible();
+      await expect.poll(spoken).toContain("No matching directories");
+      await search.fill(name);
+      await expect.poll(spoken).toContain("1 recent directory");
+      await row.click();
+
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      const input = panel.getByRole("textbox", { name: "Directory path" });
+      await expect(input).toHaveValue(`${recentDir}/`);
+      await expect(input).toBeFocused();
+
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "true");
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-pressed", "false");
+      await expect.poll(spoken).toContain("Folders");
+      await expect(input).toBeFocused();
+      await expect(panel.getByTestId("recent-list")).toBeHidden();
+    } finally {
+      rmSync(recentDir, { recursive: true, force: true });
+    }
+  });
+
   test("uses a home-relative path in the new-conversation cwd chip", async ({ page, request }) => {
     await page.goto("/new");
     const homeDir = await page.evaluate(() => window.__SHELLEY_INIT__?.home_dir || "");
