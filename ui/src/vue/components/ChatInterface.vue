@@ -669,6 +669,7 @@ import {
 import { api, ApiError, profilesApi } from "../../services/api";
 import { announceA11y } from "../../services/a11yAnnouncer";
 import { isToolAnnouncementMuted } from "../../services/a11yPreferences";
+import { modelChangeAnnouncement, modelChangeData } from "../../utils/modelChange";
 import { conversationGoal, goalAnnouncement } from "../../utils/goalStatus";
 import { btwStore } from "../../services/btwStore";
 import { messageStore } from "../../services/messageStore";
@@ -2027,10 +2028,17 @@ watch(
     if (!live) selectedModel.value = pickReadyModel(models.value, storedSelectedModel());
   },
 );
-// Switches whichever settings are in effect to the named profile's.
+// Switches whichever settings are in effect to the named profile's. A
+// conversation's marker says so when it arrives; the composer's switch is
+// said here.
 async function useProfile(name: string) {
-  if (conversationLive.value) await updateConversationSettings({ profile: name });
-  else selectComposerProfile(name);
+  if (conversationLive.value) {
+    await updateConversationSettings({ profile: name });
+    return;
+  }
+  const reverting = name === settingsInEffect.value.profile && knob.value.changes.length > 0;
+  selectComposerProfile(name);
+  announceA11y(reverting ? `Reverted to profile ${name}.` : `Profile ${name}.`);
 }
 async function applyTools(overrides: Record<string, "on" | "off">, nudge: number) {
   if (conversationLive.value) {
@@ -2063,10 +2071,12 @@ const knob = computed<SettingsKnob>(() => {
     updateProfile: async () => {
       await profilesApi.update(profile, settingsOf(settings, p));
       await reloadProfiles();
+      announceA11y(`Saved profile ${profile}.`);
     },
     saveAsProfile: async (name) => {
       await profilesApi.create(name, settingsOf(settings, p));
       await reloadProfiles();
+      announceA11y(`Saved as profile ${name}.`);
       // The settings are now this profile's; this only relabels them.
       await useProfile(name);
     },
@@ -3897,6 +3907,35 @@ watch(
     if (id !== prevId) return;
     const text = goalAnnouncement(prevGoal, goal);
     if (text) announceA11y(text, "polite", { hold: true });
+  },
+);
+
+// Settings markers are spoken as they arrive (see ModelChangeMessage), never
+// when a conversation loads: the first messages seen for a conversation are
+// the baseline, and only markers after them are announced.
+let spokenMarkers: { id: string; seq: number } | null = null;
+watch(
+  () => [props.conversationId, loading.value, messages.value.at(-1)?.sequence_id] as const,
+  ([id, isLoading]) => {
+    const list = messages.value;
+    const last = list.at(-1);
+    if (!id || isLoading || (last && last.conversation_id !== id)) {
+      if (spokenMarkers?.id !== id) spokenMarkers = null;
+      return;
+    }
+    const lastSeq = last?.sequence_id ?? 0;
+    if (spokenMarkers?.id !== id) {
+      spokenMarkers = { id, seq: lastSeq };
+      return;
+    }
+    const fresh: string[] = [];
+    for (let i = list.length - 1; i >= 0 && list[i].sequence_id > spokenMarkers.seq; i--) {
+      if (list[i].type !== "modelchange") continue;
+      const text = modelChangeAnnouncement(modelChangeData(list[i]));
+      if (text) fresh.unshift(text);
+    }
+    spokenMarkers.seq = Math.max(spokenMarkers.seq, lastSeq);
+    for (const text of fresh) announceA11y(text);
   },
 );
 

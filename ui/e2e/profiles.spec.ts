@@ -71,7 +71,7 @@ test.describe("Settings knob", () => {
       const row = dialog.getByTestId("profile-row").filter({
         has: page.locator(".profiles-item-name", { hasText: /^Default$/ }),
       });
-      const restore = row.getByRole("button", { name: "Restore defaults", exact: true });
+      const restore = row.getByRole("button", { name: "Restore defaults for Default", exact: true });
       const confirm = row.getByRole("button", { name: "Restore “Default”", exact: true });
       await expect(
         dialog.getByTestId("profile-row").filter({ hasText: name }).getByRole("button", {
@@ -83,7 +83,7 @@ test.describe("Settings knob", () => {
       await restore.click();
       await expect(row).toContainText("system prompt");
       expect((await list()).find((p) => p.name === "Default")).toEqual(edited);
-      await row.getByRole("button", { name: "Cancel", exact: true }).click();
+      await row.getByRole("button", { name: "Cancel, keep Default", exact: true }).click();
       await expect(confirm).toHaveCount(0);
       await restore.click();
       await dialog.getByRole("button", { name: "Close modal" }).click();
@@ -129,8 +129,7 @@ test.describe("Settings knob", () => {
     await dialog.getByRole("button", { name: "Apply to this conversation" }).click();
     await expect(dialog).toBeHidden();
 
-    await expect(page.getByTestId("message-modelchange")).toHaveAttribute(
-      "aria-label",
+    await expect(page.getByTestId("message-modelchange")).toContainText(
       "Tools turned off: browser.",
     );
     const body = await (await request.get(`/api/conversation/${conversationId}`)).json();
@@ -157,7 +156,7 @@ test.describe("Settings knob", () => {
         .getByRole("radio", { name: "Off" })
         .click();
       await dialog.getByRole("button", { name: "Apply to this conversation" }).click();
-      await expect(markers.last()).toHaveAttribute("aria-label", "Tools turned off: browser.");
+      await expect(markers.last()).toContainText("Tools turned off: browser.");
 
       // The picker says what changed and offers to keep it: update the
       // profile, save it as a new one, or revert.
@@ -168,7 +167,7 @@ test.describe("Settings knob", () => {
       await changed.getByRole("button", { name: "Save as new…" }).click();
       await changed.getByLabel("New profile name").fill(name);
       await changed.getByLabel("New profile name").press("Enter");
-      await expect(markers.last()).toHaveAttribute("aria-label", `Profile changed to ${name}.`);
+      await expect(markers.last()).toContainText(`Profile changed to ${name}.`);
       await expect(changed).toBeHidden();
       const pills = panel.getByTestId("model-picker-profiles");
       await expect(pills.getByRole("radio", { name })).toHaveAttribute("aria-checked", "true");
@@ -200,7 +199,7 @@ test.describe("Settings knob", () => {
       await openKnob(page);
       await expect(changed).toContainText(`Differs from ${name}: system prompt`);
       await changed.getByRole("button", { name: "Revert" }).click();
-      await expect(markers.last()).toHaveAttribute("aria-label", "System prompt changed.");
+      await expect(markers.last()).toContainText("System prompt changed.");
       await expect(changed).toBeHidden();
       await expect(panel).toBeVisible();
       // Revert took its button away; focus went to the profile in use, in
@@ -212,9 +211,7 @@ test.describe("Settings knob", () => {
       expect(JSON.parse(prompts.at(-1).llm_data).Content[0].Text).toMatch(/^Be brief in \/.+\.\n$/);
 
       await pills.getByRole("radio", { name: "Default" }).click();
-      await expect(markers.last()).toHaveAttribute(
-        "aria-label",
-        /^Profile changed to Default; tools turned on: browser; system prompt changed\.$/,
+      await expect(markers.last()).toContainText(/^Profile changed to Default; tools turned on: browser; system prompt changed\.$/,
       );
     } finally {
       await request.delete(`/api/profiles/${encodeURIComponent(name)}`);
@@ -267,7 +264,7 @@ test.describe("Settings knob", () => {
         .getByRole("button", { name: /^Edit/ })
         .click();
       const row = dialog.getByTestId("profile-row").filter({ hasText: name });
-      await row.getByRole("button", { name: "Delete", exact: true }).click();
+      await row.getByRole("button", { name: `Delete ${name}`, exact: true }).click();
       await row.getByRole("button", { name: `Delete “${name}”` }).click();
       await expect(row).toHaveCount(0);
       await dialog.getByRole("button", { name: "Close modal" }).click();
@@ -277,8 +274,7 @@ test.describe("Settings knob", () => {
       await changed.getByRole("button", { name: "Save as new…" }).click();
       await changed.getByLabel("New profile name").fill(kept);
       await changed.getByLabel("New profile name").press("Enter");
-      await expect(page.getByTestId("message-modelchange").last()).toHaveAttribute(
-        "aria-label",
+      await expect(page.getByTestId("message-modelchange").last()).toContainText(
         `Profile changed to ${kept}.`,
       );
       await expect(changed).toBeHidden();

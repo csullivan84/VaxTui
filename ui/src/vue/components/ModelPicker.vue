@@ -219,7 +219,7 @@
                   modified: p.name === knob.profile && knob.changes.length > 0,
                 },
               ]"
-              @click="profileAction(() => knob!.selectProfile(p.name), switchedTo(p.name))"
+              @click="profileAction(() => knob!.selectProfile(p.name))"
               @keydown="onProfileKeydown"
             >
               {{ p.name }}
@@ -235,10 +235,7 @@
               v-if="newProfileName !== null"
               class="model-picker-profile-new"
               @submit.prevent="
-                profileAction(
-                  () => knob!.saveAsProfile(newProfileName!.trim()),
-                  `Saved as profile ${newProfileName!.trim()}`,
-                )
+                profileAction(() => knob!.saveAsProfile(newProfileName!.trim()))
               "
             >
               <input
@@ -262,7 +259,7 @@
                 v-if="profileSaved"
                 class="model-picker-link"
                 type="button"
-                @click="profileAction(() => knob!.updateProfile(), `Saved profile ${knob!.profile}`)"
+                @click="profileAction(() => knob!.updateProfile())"
               >
                 {{ t("profileUpdate").replace("{name}", knob.profile) }}
               </button>
@@ -278,12 +275,7 @@
                 v-if="profileSaved"
                 class="model-picker-link"
                 type="button"
-                @click="
-                  profileAction(
-                    () => knob!.selectProfile(knob!.profile),
-                    `Reverted to profile ${knob!.profile}`,
-                  )
-                "
+                @click="profileAction(() => knob!.selectProfile(knob!.profile))"
               >
                 {{ t("profileRevert") }}
               </button>
@@ -338,7 +330,6 @@ import { ConversationsListKey } from "../composables/subagentLive";
 import { recentModelCombinations, type RecentThinkingLevel } from "./recentModelCombinations";
 import type { SettingsDifference, SettingsKnob } from "../composables/profiles";
 import { COMPACT_IN_PLACE_TOOL } from "./autoCompaction";
-import { announceA11y } from "../../services/a11yAnnouncer";
 
 type PickerModel = Model & { label: string };
 type PickerOption = PickerModel & {
@@ -718,23 +709,16 @@ const profilePills = ref<HTMLElement | null>(null);
 let profileBusy = false;
 const profileError = ref("");
 
-function switchedTo(name: string): string {
-  return name === props.knob?.profile && props.knob.changes.length > 0
-    ? `Reverted to profile ${name}`
-    : `Profile ${name}`;
-}
-
 // Saving the settings into a profile, or switching profiles, from the panel.
-// The panel stays open to show the result; done says it, and a failure says
-// why there.
-async function profileAction(action: () => Promise<void>, done: string) {
+// The panel stays open to show the result (the knob announces it), and a
+// failure says why there.
+async function profileAction(action: () => Promise<void>) {
   if (profileBusy) return;
   profileBusy = true;
   profileError.value = "";
   try {
     await action();
     newProfileName.value = null;
-    announceA11y(done);
   } catch (err) {
     profileError.value = err instanceof Error ? err.message : String(err);
   } finally {

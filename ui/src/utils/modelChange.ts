@@ -1,0 +1,71 @@
+// What a "modelchange" marker says, for the transcript and for VoiceOver. A
+// settings change names what changed (profile, model, reasoning, tools,
+// compaction nudge, system prompt); an informational marker (bare /model,
+// errors) has none of those and only its text.
+import type { Message } from "../types";
+import { prettyModelName } from "./modelNames";
+
+export interface ModelChangeData {
+  from?: string;
+  to?: string;
+  from_display?: string;
+  to_display?: string;
+  reasoning_to?: string;
+  profile_to?: string;
+  tools_on?: string[];
+  tools_off?: string[];
+  compact_nudge_tokens?: number;
+  system_prompt_changed?: boolean;
+  text?: string;
+}
+
+export function modelChangeData(message: Pick<Message, "user_data">): ModelChangeData {
+  if (!message.user_data) return {};
+  try {
+    return typeof message.user_data === "string"
+      ? JSON.parse(message.user_data)
+      : (message.user_data as ModelChangeData);
+  } catch {
+    return {};
+  }
+}
+
+// The server's display name is the id unless the model was given a name;
+// prettify ids the way the model picker does.
+export function modelChangeName(id = "", display = ""): string {
+  return display && display !== id ? display : prettyModelName(id);
+}
+
+/** Whether the marker records a settings change, rather than only text. */
+export function isSettingsChange(d: ModelChangeData): boolean {
+  return (
+    !!d.to ||
+    !!d.reasoning_to ||
+    !!d.profile_to ||
+    !!d.tools_on?.length ||
+    !!d.tools_off?.length ||
+    !!d.compact_nudge_tokens ||
+    !!d.system_prompt_changed
+  );
+}
+
+/** One sentence for a settings change, since its chips ("+", "−", arrows)
+ *  read poorly one by one; "" for an informational marker. */
+export function modelChangeAnnouncement(d: ModelChangeData): string {
+  if (!isSettingsChange(d)) return "";
+  const parts: string[] = [];
+  if (d.profile_to) parts.push(`profile changed to ${d.profile_to}`);
+  if (d.to) {
+    const from = modelChangeName(d.from, d.from_display) || "previous model";
+    parts.push(`model changed from ${from} to ${modelChangeName(d.to, d.to_display)}`);
+  }
+  if (d.reasoning_to) parts.push(`reasoning changed to ${d.reasoning_to}`);
+  if (d.tools_on?.length) parts.push(`tools turned on: ${d.tools_on.join(", ")}`);
+  if (d.tools_off?.length) parts.push(`tools turned off: ${d.tools_off.join(", ")}`);
+  if (d.compact_nudge_tokens) {
+    parts.push(`compaction nudge set to ${d.compact_nudge_tokens / 1000}k tokens`);
+  }
+  if (d.system_prompt_changed) parts.push("system prompt changed");
+  const sentence = parts.join("; ");
+  return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`;
+}

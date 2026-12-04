@@ -6,7 +6,7 @@
 <template>
   <Modal :is-open="isOpen" :title="title" class-name="modal-wide" @close="emit('close')">
     <!-- Editor -->
-    <div v-if="draft" class="profiles-editor">
+    <div v-if="draft" ref="editorRef" class="profiles-editor">
       <section v-if="draft.isNew" class="profiles-section">
         <label class="advanced-settings-header" for="profiles-name">Name</label>
         <input id="profiles-name" v-model="draft.name" class="profiles-name" autocomplete="off" />
@@ -55,8 +55,18 @@
     <!-- List -->
     <template v-else>
       <div v-if="error" class="profiles-error" role="alert">{{ error }}</div>
-      <ul class="profiles-list">
-        <li v-for="p in profiles" :key="p.name" class="profiles-item" data-testid="profile-row">
+      <!-- Each action names its profile, so a screen reader's list of
+           buttons tells them apart. Focus moves into a confirmation and back
+           out of it, and to what remains after an action that takes its
+           button away. -->
+      <ul ref="listRef" class="profiles-list">
+        <li
+          v-for="p in profiles"
+          :key="p.name"
+          class="profiles-item"
+          data-testid="profile-row"
+          :data-profile="p.name"
+        >
           <div class="profiles-item-head">
             <span class="profiles-item-name">{{ p.name }}</span>
             <span v-if="p.builtin" class="profiles-badge">
@@ -69,7 +79,7 @@
           </div>
           <div class="profiles-item-summary">{{ summarize(p) }}</div>
           <template v-if="pending?.name === p.name">
-            <p v-if="pending.action === 'restore'" class="profiles-hint">
+            <p v-if="pending.action === 'restore'" :id="confirmHintId" class="profiles-hint">
               Replace this profile's settings with the built-in defaults? Conversations
               that haven't changed their own settings take them at their next turn.
             </p>
@@ -79,6 +89,8 @@
                 severity="danger"
                 :label="`${pending.action === 'restore' ? 'Restore' : 'Delete'} “${p.name}”`"
                 :disabled="busy"
+                data-action="confirm"
+                :aria-describedby="pending.action === 'restore' ? confirmHintId : undefined"
                 @click="pending.action === 'restore' ? restore(p.name) : remove(p.name)"
               />
               <Button
@@ -86,8 +98,9 @@
                 text
                 severity="secondary"
                 label="Cancel"
+                :aria-label="`Cancel, keep ${p.name}`"
                 :disabled="busy"
-                @click="pending = null"
+                @click="cancelPending"
               />
             </div>
           </template>
@@ -97,24 +110,35 @@
               size="small"
               text
               label="Use"
+              :aria-label="`Use ${p.name}`"
               :disabled="locked"
               @click="run(async () => onUse(p.name))"
             />
-            <Button size="small" text label="Edit" @click="edit(p)" />
+            <Button
+              size="small"
+              text
+              label="Edit"
+              :aria-label="`Edit ${p.name}`"
+              data-action="edit"
+              @click="edit(p)"
+            />
             <Button
               v-if="p.builtin"
               size="small"
               text
               label="Restore defaults"
+              :aria-label="`Restore defaults for ${p.name}`"
+              data-action="restore"
               :disabled="busy || !p.user_edited"
-              @click="pending = { name: p.name, action: 'restore' }"
+              @click="askConfirm(p.name, 'restore')"
             />
             <Button
               v-if="!p.default"
               size="small"
               text
               label="Make default"
-              @click="run(() => profilesApi.makeDefault(p.name))"
+              :aria-label="`Make ${p.name} the default`"
+              @click="makeDefault(p.name)"
             />
             <Button
               v-if="!p.default"
@@ -122,31 +146,40 @@
               text
               severity="secondary"
               label="Delete"
-              @click="pending = { name: p.name, action: 'delete' }"
+              :aria-label="`Delete ${p.name}`"
+              data-action="delete"
+              @click="askConfirm(p.name, 'delete')"
             />
           </div>
         </li>
       </ul>
       <p v-if="locked" class="profiles-hint">Switch once the agent finishes.</p>
-      <Button size="small" severity="secondary" label="New profile" @click="edit(null)" />
+      <Button
+        size="small"
+        severity="secondary"
+        label="New profile"
+        data-action="new"
+        @click="edit(null)"
+      />
     </template>
 
     <template v-if="draft" #footer>
       <span class="settings-modal-error" role="alert">{{ error }}</span>
-      <Button severity="secondary" label="Cancel" @click="draft = null" />
+      <Button severity="secondary" label="Cancel" @click="closeEditor" />
       <Button label="Save" :loading="busy" :disabled="!canSave" @click="save" />
     </template>
   </Modal>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import Button from "primevue/button";
 import Modal from "./Modal.vue";
 import ModelPicker from "./ModelPicker.vue";
 import SystemPromptEditor from "./SystemPromptEditor.vue";
 import ToolSettings from "./ToolSettings.vue";
 import { profilesApi } from "../../services/api";
+import { announceA11y } from "../../services/a11yAnnouncer";
 import { settingsOf, useProfiles } from "../composables/profiles";
 import { prettyModelLabels } from "../../utils/modelNames";
 import { COMPACT_IN_PLACE_TOOL, DEFAULT_COMPACT_NUDGE_TOKENS } from "./autoCompaction";
@@ -179,6 +212,50 @@ const error = ref("");
 const busy = ref(false);
 const draft = ref<Draft | null>(null);
 const promptProblem = ref<TemplateProblem | null>(null);
+const listRef = ref<HTMLElement | null>(null);
+const editorRef = ref<HTMLElement | null>(null);
+const confirmHintId = useId();
+// The profile whose Edit opened the editor ("" for New profile), so closing
+// it puts focus back there.
+let editOrigin: string | null = null;
+
+// Focuses a button in the list: the named profile's action, or New profile
+// when the profile is gone or the action isn't offered.
+async function focusAction(name: string, action: string) {
+  await nextTick();
+  const list = listRef.value;
+  const row = list?.querySelector<HTMLElement>(`[data-profile="${CSS.escape(name)}"]`);
+  const target =
+    row?.querySelector<HTMLButtonElement>(`[data-action="${action}"]:not(:disabled)`) ??
+    row?.querySelector<HTMLButtonElement>('[data-action="edit"]') ??
+    list?.parentElement?.querySelector<HTMLButtonElement>('[data-action="new"]');
+  target?.focus();
+}
+
+async function askConfirm(name: string, action: "delete" | "restore") {
+  pending.value = { name, action };
+  await focusAction(name, "confirm");
+}
+
+function cancelPending() {
+  const p = pending.value;
+  pending.value = null;
+  if (p) void focusAction(p.name, p.action);
+}
+
+async function makeDefault(name: string) {
+  if (await run(() => profilesApi.makeDefault(name))) {
+    announceA11y(`${name} is now the default profile.`);
+    await focusAction(name, "edit");
+  }
+}
+
+async function closeEditor() {
+  draft.value = null;
+  const origin = editOrigin;
+  editOrigin = null;
+  if (origin !== null) await focusAction(origin, "edit");
+}
 
 const defaultModel = serverDefaultModel();
 const labels = computed(() => prettyModelLabels(props.models));
@@ -224,11 +301,17 @@ function summarize(s: Settings): string {
 
 // Runs a change to the profiles, then shows the result.
 async function remove(name: string) {
-  await run(() => profilesApi.remove(name));
+  if (await run(() => profilesApi.remove(name))) {
+    announceA11y(`Deleted profile ${name}.`);
+    await focusAction(name, "new");
+  }
 }
 
 async function restore(name: string) {
-  if (await run(() => profilesApi.restore(name))) props.onSaved(name);
+  if (!(await run(() => profilesApi.restore(name)))) return;
+  props.onSaved(name);
+  announceA11y(`Restored ${name} to its built-in defaults.`);
+  await focusAction(name, "edit");
 }
 
 async function run(action: () => Promise<unknown>): Promise<boolean> {
@@ -247,8 +330,9 @@ async function run(action: () => Promise<unknown>): Promise<boolean> {
 }
 
 // Edits p, or a new profile starting from the default one's settings.
-function edit(p: Profile | null) {
+async function edit(p: Profile | null) {
   pending.value = null;
+  editOrigin = p?.name ?? "";
   const from = p ?? profiles.value.find((candidate) => candidate.default);
   const settings = from ? settingsOf(from) : settingsOf(emptySettings());
   promptProblem.value = null;
@@ -257,6 +341,11 @@ function edit(p: Profile | null) {
     name: p?.name ?? "",
     settings: { ...settings, tool_overrides: { ...settings.tool_overrides } },
   };
+  // The list it came from is gone: start at the editor's first field.
+  await nextTick();
+  editorRef.value
+    ?.querySelector<HTMLElement>('input, [role="combobox"], button, textarea')
+    ?.focus();
 }
 
 function emptySettings(): Settings {
@@ -291,8 +380,12 @@ async function save() {
     d.isNew ? profilesApi.create(name, d.settings) : profilesApi.update(name, d.settings),
   );
   if (!saved) return;
-  // Unless another edit has begun meanwhile.
-  if (draft.value === d) draft.value = null;
   props.onSaved(name);
+  announceA11y(`Saved profile ${name}.`);
+  // Unless another edit has begun meanwhile.
+  if (draft.value !== d) return;
+  draft.value = null;
+  editOrigin = null;
+  await focusAction(name, "edit");
 }
 </script>

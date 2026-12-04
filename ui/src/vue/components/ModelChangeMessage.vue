@@ -8,30 +8,31 @@
      and the system prompt. Purely informational output (bare /model status,
      errors, "already using") falls back to the plain text notice. -->
 <template>
+  <!-- A settings change is spoken once, as it arrives (ChatInterface
+       announces new markers), so a conversation that loads with many of them
+       stays quiet. Reading the transcript finds the same sentence here; the
+       chips are for the eye. -->
   <div
     v-if="isSwitch"
     class="message message-gitinfo msg-modelchange-container msg-modelchange-switch"
     data-testid="message-modelchange"
-    role="status"
-    aria-live="polite"
-    aria-atomic="true"
-    :aria-label="switchAnnouncement"
   >
+    <span class="sr-only">{{ switchAnnouncement }}</span>
     <span class="msg-modelchange-icon" aria-hidden="true">🤖</span>
-    <span v-if="data.profile_to" class="msg-modelchange-group">
+    <span v-if="data.profile_to" class="msg-modelchange-group" aria-hidden="true">
       <span class="msg-modelchange-label">profile</span>
       <span class="msg-modelchange-chip msg-modelchange-to">{{ data.profile_to }}</span>
     </span>
-    <span v-if="modelChanged" class="msg-modelchange-group">
+    <span v-if="modelChanged" class="msg-modelchange-group" aria-hidden="true">
       <span class="msg-modelchange-chip msg-modelchange-from">{{ fromName }}</span>
-      <span class="msg-modelchange-arrow" aria-hidden="true">→</span>
+      <span class="msg-modelchange-arrow">→</span>
       <span class="msg-modelchange-chip msg-modelchange-to">{{ toName }}</span>
     </span>
-    <span v-if="reasoningChanged" class="msg-modelchange-group">
+    <span v-if="data.reasoning_to" class="msg-modelchange-group" aria-hidden="true">
       <span class="msg-modelchange-label">reasoning</span>
-      <span class="msg-modelchange-chip">{{ reasoningTo }}</span>
+      <span class="msg-modelchange-chip">{{ data.reasoning_to }}</span>
     </span>
-    <span v-if="tools.length" class="msg-modelchange-group">
+    <span v-if="tools.length" class="msg-modelchange-group" aria-hidden="true">
       <span class="msg-modelchange-label">tools</span>
       <span
         v-for="tool in tools"
@@ -40,11 +41,13 @@
         >{{ tool.on ? "+" : "−" }}{{ tool.name }}</span
       >
     </span>
-    <span v-if="data.compact_nudge_tokens" class="msg-modelchange-group">
+    <span v-if="data.compact_nudge_tokens" class="msg-modelchange-group" aria-hidden="true">
       <span class="msg-modelchange-label">compaction nudge</span>
       <span class="msg-modelchange-chip">{{ data.compact_nudge_tokens / 1000 }}k</span>
     </span>
-    <span v-if="data.system_prompt_changed" class="msg-modelchange-chip">new system prompt</span>
+    <span v-if="data.system_prompt_changed" class="msg-modelchange-chip" aria-hidden="true"
+      >new system prompt</span
+    >
   </div>
   <div
     v-else
@@ -62,81 +65,24 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { Message as MessageType } from "../../types";
-import { prettyModelName } from "../../utils/modelNames";
+import {
+  isSettingsChange,
+  modelChangeAnnouncement,
+  modelChangeData,
+  modelChangeName,
+} from "../../utils/modelChange";
 
 const props = defineProps<{ message: MessageType }>();
 
-interface ModelChangeData {
-  from?: string;
-  to?: string;
-  from_display?: string;
-  to_display?: string;
-  reasoning_to?: string;
-  profile_to?: string;
-  tools_on?: string[];
-  tools_off?: string[];
-  compact_nudge_tokens?: number;
-  system_prompt_changed?: boolean;
-  text?: string;
-}
-
-const data = computed<ModelChangeData>(() => {
-  if (!props.message.user_data) return {};
-  try {
-    return typeof props.message.user_data === "string"
-      ? JSON.parse(props.message.user_data)
-      : (props.message.user_data as ModelChangeData);
-  } catch {
-    return {};
-  }
-});
-
+const data = computed(() => modelChangeData(props.message));
 const text = computed(() => data.value.text || "Model changed");
-
-// A model switch records a non-empty `to`; a reasoning change records
-// reasoning_to; and so on. Informational markers (bare /model, errors) have
-// none of them.
 const modelChanged = computed(() => !!data.value.to);
-const reasoningChanged = computed(() => !!data.value.reasoning_to);
 const tools = computed(() => [
   ...(data.value.tools_on || []).map((name) => ({ name, on: true })),
   ...(data.value.tools_off || []).map((name) => ({ name, on: false })),
 ]);
-const isSwitch = computed(
-  () =>
-    modelChanged.value ||
-    reasoningChanged.value ||
-    !!data.value.profile_to ||
-    tools.value.length > 0 ||
-    !!data.value.compact_nudge_tokens ||
-    !!data.value.system_prompt_changed,
-);
-
-// The server's display name is the id unless the model was given a name;
-// prettify ids the way the model picker does.
-function modelName(id = "", display = ""): string {
-  return display && display !== id ? display : prettyModelName(id);
-}
-const fromName = computed(() => modelName(data.value.from, data.value.from_display));
-const toName = computed(() => modelName(data.value.to, data.value.to_display));
-const reasoningTo = computed(() => data.value.reasoning_to || "");
-// One sentence for everything the chips show, since they read poorly one by
-// one ("+", "−", arrows).
-const switchAnnouncement = computed(() => {
-  const d = data.value;
-  const parts: string[] = [];
-  if (d.profile_to) parts.push(`profile changed to ${d.profile_to}`);
-  if (modelChanged.value) {
-    parts.push(`model changed from ${fromName.value || "previous model"} to ${toName.value}`);
-  }
-  if (reasoningChanged.value) parts.push(`reasoning changed to ${reasoningTo.value}`);
-  if (d.tools_on?.length) parts.push(`tools turned on: ${d.tools_on.join(", ")}`);
-  if (d.tools_off?.length) parts.push(`tools turned off: ${d.tools_off.join(", ")}`);
-  if (d.compact_nudge_tokens) {
-    parts.push(`compaction nudge set to ${d.compact_nudge_tokens / 1000}k tokens`);
-  }
-  if (d.system_prompt_changed) parts.push("system prompt changed");
-  const sentence = parts.join("; ");
-  return `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`;
-});
+const isSwitch = computed(() => isSettingsChange(data.value));
+const fromName = computed(() => modelChangeName(data.value.from, data.value.from_display));
+const toName = computed(() => modelChangeName(data.value.to, data.value.to_display));
+const switchAnnouncement = computed(() => modelChangeAnnouncement(data.value));
 </script>

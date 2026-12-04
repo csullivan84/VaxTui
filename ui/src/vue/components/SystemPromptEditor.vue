@@ -48,12 +48,16 @@
             aria-label="System prompt template"
             :aria-invalid="!!problem"
             :aria-describedby="problem ? problemId : undefined"
+            @blur="sayProblem"
           />
         </div>
       </div>
-      <div :id="problemId" role="alert">
+      <!-- Not a live region: a check runs a pause after each keystroke, and
+           its problem would interrupt the typing. The textarea is described
+           by it, and leaving the textarea says it. -->
+      <div :id="problemId">
         <button v-if="problem" type="button" class="prompt-editor-problem" @click="showProblem">
-          {{ problem.line ? `Line ${problem.line}: ` : "" }}{{ problem.message }}
+          {{ problemText(problem) }}
         </button>
       </div>
       <details v-if="info" class="profiles-vars">
@@ -76,6 +80,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from "vue";
 import { profilesApi } from "../../services/api";
+import { announceA11y } from "../../services/a11yAnnouncer";
 import { highlightTemplate, problemRange } from "./templateHighlight";
 import type { SystemPromptInfo, TemplateProblem } from "../../types";
 
@@ -157,6 +162,17 @@ onBeforeUnmount(() => {
   inflight?.abort();
 });
 
+function problemText(p: TemplateProblem): string {
+  return `${p.line ? `Line ${p.line}: ` : ""}${p.message}`;
+}
+
+// Leaving the template with a problem in it says what the problem is.
+function sayProblem() {
+  if (problem.value && checked.value.text === prompt.value) {
+    announceA11y(`Template problem. ${problemText(problem.value)}`);
+  }
+}
+
 function showProblem() {
   const el = textareaRef.value;
   if (!el || !problem.value) return;
@@ -179,5 +195,6 @@ async function insert(snippet: string) {
   await nextTick();
   el.focus();
   el.setSelectionRange(at + snippet.length, at + snippet.length);
+  announceA11y(`Inserted ${snippet}.`);
 }
 </script>
