@@ -2352,6 +2352,7 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 		UserEmail:        cm.userEmail,
 		Port:             cm.serverPort,
 		Socket:           cm.serverSocket,
+		BinDir:           shelleyBinDir(),
 	}
 	cm.mu.Unlock()
 

@@ -2,6 +2,7 @@ package claudetool
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
@@ -34,6 +35,10 @@ type ShelleyEnv struct {
 	// Socket is the shelley server's Unix socket, exposed as SHELLEY_SOCKET
 	// so `shelley client` and `shelley mcp` reach this server.
 	Socket string
+	// BinDir is the directory of the running shelley binary. It goes on
+	// PATH before the server's own, so `shelley secret`, `shelley client` and `shelley mcp` run
+	// this build, which a host may not have on PATH at all.
+	BinDir string
 }
 
 // shelleyEnvKeys lists every environment variable name ShelleyEnv may set. We
@@ -51,9 +56,9 @@ var shelleyEnvKeys = []string{
 	"SHELLEY_SOCKET",
 }
 
-// Environ returns the SHELLEY_* "KEY=VALUE" entries for this context. cwd is the
-// working directory the command will run in; it is used to derive SHELLEY_CWD
-// and SHELLEY_GIT_ROOT. Empty values are omitted so hooks can use ordinary
+// Environ returns the SHELLEY_* "KEY=VALUE" entries for this context, and
+// PATH with BinDir before the server's own. cwd is the working directory the
+// command will run in; it is used to derive SHELLEY_CWD and SHELLEY_GIT_ROOT. Empty values are omitted so hooks can use ordinary
 // "is it set?" tests.
 func (e ShelleyEnv) Environ(cwd string) []string {
 	var out []string
@@ -77,6 +82,11 @@ func (e ShelleyEnv) Environ(cwd string) []string {
 		add("SHELLEY_URL", fmt.Sprintf("http://localhost:%d", e.Port))
 	}
 	add("SHELLEY_SOCKET", e.Socket)
+	if e.BinDir != "" {
+		// Later entries win in os/exec, and login shells keep what PATH
+		// holds when they add their own directories.
+		out = append(out, "PATH="+e.BinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 	return out
 }
 

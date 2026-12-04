@@ -1,7 +1,10 @@
 package claudetool
 
 import (
+	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -67,5 +70,24 @@ func TestStripShelleyEnv(t *testing.T) {
 	want := []string{"PATH=/bin", "HOME=/root"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("stripShelleyEnv = %v, want %v", got, want)
+	}
+}
+
+// The marker for a captured secret tells the agent to run `shelley secret
+// ID`: the running build's directory comes first on the bash tool's PATH,
+// through its login shell, so that command reaches this Shelley.
+func TestBashFindsRunningShelley(t *testing.T) {
+	bin := t.TempDir()
+	stub := filepath.Join(bin, "shelley")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho stub\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tool := (&BashTool{WorkingDir: NewMutableWorkingDir(t.TempDir()), Env: ShelleyEnv{BinDir: bin}}).Tool()
+	out := tool.Run(t.Context(), json.RawMessage(`{"command":"command -v shelley && shelley"}`))
+	if out.Error != nil {
+		t.Fatal(out.Error)
+	}
+	if got, want := out.LLMContent[0].Text, stub+"\nstub\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

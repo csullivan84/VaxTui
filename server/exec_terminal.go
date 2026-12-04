@@ -169,6 +169,7 @@ func buildTerminalEnv(conversationID, slug, model, userEmail, cwd string, listen
 		UserEmail:        userEmail,
 		Port:             listenPort,
 		Socket:           socketPath,
+		BinDir:           shelleyBinDir(),
 	}.Environ(cwd)
 }
 

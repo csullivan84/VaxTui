@@ -15,6 +15,15 @@ import (
 // the renamed-aside old binary once an upgrade has replaced the file.
 var startupExecutable, startupExecutableErr = os.Executable()
 
+// shelleyBinDir is the running binary's directory, which commands Shelley
+// runs get on PATH (claudetool.ShelleyEnv.BinDir), or "" if it is unknown.
+func shelleyBinDir() string {
+	if startupExecutableErr != nil {
+		return ""
+	}
+	return filepath.Dir(startupExecutable)
+}
+
 // upgradeTarget returns the file an upgrade replaces: the running binary,
 // with symlinks such as Homebrew's bin/shelley -> Caskroom/... resolved.
 func upgradeTarget() (string, error) {
