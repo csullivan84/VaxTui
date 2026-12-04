@@ -34,7 +34,21 @@ const brailleInstruction = `
 const (
 	brailleFormatWrong = "Ask: format wrong. Read full reply? yes or no"
 	brailleDisagree    = "Did: nothing. Checks DISAGREE"
+	brailleReadReply   = "Ask: read full reply? yes or no"
 )
+
+// brailleResult returns the lines chat -braille prints for result: the
+// checked report, or, for a turn that ended in an error, the error.
+func brailleResult(result chatResult, toolOutputs []string) []string {
+	if result.Status != "error" {
+		return brailleReport(result.Reply, toolOutputs)
+	}
+	text := "turn failed"
+	if result.ErrorType != "" {
+		text += ", " + result.ErrorType
+	}
+	return append(brailleFold("Error", text), brailleReadReply)
+}
 
 // brailleLine is "Label: text", the label one word; a Quote line may name
 // its source before the colon ("Quote p1 l7: ...").

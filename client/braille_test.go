@@ -102,6 +102,27 @@ func TestBrailleReportFailsClosed(t *testing.T) {
 	}
 }
 
+// A turn that ended in an error says so, with its error type, instead of
+// blaming the format; the report is not checked.
+func TestBrailleResultSaysTheTurnFailed(t *testing.T) {
+	for _, tc := range []struct {
+		errorType string
+		want      []string
+	}{
+		{"llm_request", []string{"Error: turn failed, llm_request", "Ask: read full reply? yes or no"}},
+		{"", []string{"Error: turn failed", "Ask: read full reply? yes or no"}},
+	} {
+		got := brailleResult(chatResult{Status: "error", ErrorType: tc.errorType, Reply: "Bill: Xcel\nAsk: pay now? yes or no"}, nil)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("result with error %q = %q, want %q", tc.errorType, got, tc.want)
+		}
+	}
+	reply := "Did: nothing\nAsk: go on? yes or no"
+	if got := brailleResult(chatResult{Status: "done", Reply: reply}, nil); !slices.Equal(got, brailleReport(reply, nil)) {
+		t.Errorf("done result = %q, want the checked report", got)
+	}
+}
+
 // A long line folds at a word, repeating its label, and no line passes 40
 // cells.
 func TestBrailleReportFoldsLongLines(t *testing.T) {

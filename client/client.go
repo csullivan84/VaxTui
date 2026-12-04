@@ -437,7 +437,7 @@ func cmdChat(cc *clientConfig, args []string) {
 			if err != nil {
 				fatalf("Error: %v", err)
 			}
-			for _, line := range brailleReport(result.Reply, outputs) {
+			for _, line := range brailleResult(result, outputs) {
 				fmt.Println(line)
 			}
 		} else if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
