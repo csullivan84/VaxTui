@@ -2081,9 +2081,16 @@ const knob = computed<SettingsKnob>(() => {
     saveAsProfile: async (name) => {
       await profilesApi.create(name, settingsOf(settings, p));
       await reloadProfiles();
-      announceA11y(`Saved as profile ${name}.`);
       // The settings are now this profile's; this only relabels them.
-      await useProfile(name);
+      if (conversationLive.value) {
+        // Held, so the "Profile changed to" marker that follows is said after it.
+        announceA11y(`Saved as profile ${name}.`, "polite", { hold: true });
+        await useProfile(name);
+        return;
+      }
+      // One sentence: a second announcement in the same task would replace it.
+      selectComposerProfile(name);
+      announceA11y(`Saved as profile ${name}; now in use.`);
     },
     configureTools: () => (showToolsModal.value = true),
     editProfiles: () => (showProfilesModal.value = true),

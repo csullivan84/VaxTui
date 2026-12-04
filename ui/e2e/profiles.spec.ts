@@ -171,6 +171,10 @@ test.describe("Settings knob", () => {
       await changed.getByLabel("New profile name").fill(name);
       await changed.getByLabel("New profile name").press("Enter");
       await expect(markers.last()).toContainText(`Profile changed to ${name}.`);
+      // The confirmation is said, then the switch the marker records.
+      await expect(page.getByTestId("status-announcer")).toContainText(
+        new RegExp(`^Saved as profile ${name}\\. Profile changed to ${name}`),
+      );
       await expect(changed).toBeHidden();
       const pills = panel.getByTestId("model-picker-profiles");
       await expect(pills.getByRole("radio", { name })).toHaveAttribute("aria-checked", "true");

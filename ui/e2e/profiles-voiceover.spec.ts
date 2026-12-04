@@ -269,3 +269,40 @@ test("keep-warm is off in a new profile and says what it costs", async ({ page, 
     await request.delete(`/api/profiles/${encodeURIComponent(name)}`);
   }
 });
+
+test("saving the composer's settings as a new profile is confirmed aloud", async ({
+  page,
+  request,
+}) => {
+  const name = `VOnew${Date.now()}`;
+  try {
+    await page.goto("/new");
+    await page.locator(".model-picker.p-select").click();
+    const panel = page.locator(".model-picker-panel");
+    await panel.getByTestId("model-picker-tools").getByRole("button", { name: /^Edit/ }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog
+      .getByRole("radiogroup", { name: "browser", exact: true })
+      .getByRole("radio", { name: "Off" })
+      .click();
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(dialog).toBeHidden();
+
+    await page.locator(".model-picker.p-select").click();
+    const changed = panel.getByTestId("model-picker-profile-changed");
+    await changed.getByRole("button", { name: "Save as new…" }).click();
+    await changed.getByLabel("New profile name").fill(name);
+    await changed.getByLabel("New profile name").press("Enter");
+    await expect(
+      panel.getByTestId("model-picker-profiles").getByRole("radio", { name, exact: true }),
+    ).toHaveAttribute("aria-checked", "true");
+    // What the live region holds, not only what was sent to it: the switch
+    // to the new profile must not replace the confirmation.
+    await expect(page.getByTestId("status-announcer")).toHaveText(
+      `Saved as profile ${name}; now in use.`,
+    );
+  } finally {
+    await request.delete(`/api/profiles/${encodeURIComponent(name)}`);
+    await page.evaluate(() => localStorage.removeItem("shelley.profile"));
+  }
+});
