@@ -93,7 +93,7 @@ func TestDailySpendLimitRefusesRequestsAtTheLimit(t *testing.T) {
 	// The status survives a restart.
 	restarted := newSpendManager(t, database, svc)
 	restarted.spend.now = manager.spend.now
-	if s := restarted.SpendStatus(); s.SpentUSD != 12 || s.LimitUSD != 10 || s.Level != "limit" {
+	if s, _ := restarted.SpendStatus(); s.SpentUSD != 12 || s.LimitUSD != 10 || s.Level != "limit" {
 		t.Fatalf("status after restart = %+v", s)
 	}
 
@@ -113,10 +113,15 @@ func TestDailySpendLimitRefusesRequestsAtTheLimit(t *testing.T) {
 		t.Fatal("request over the lowered limit went through")
 	}
 	now = now.Add(24 * time.Hour)
+	// The first look on a new day publishes it, so yesterday's notice clears.
+	published := len(levels)
+	if _, err := manager.SpendStatus(); err != nil || len(levels) != published+1 || levels[published] != "" {
+		t.Fatalf("new day not published: err = %v, levels = %v", err, levels)
+	}
 	if err := request(t, manager); err != nil {
 		t.Fatalf("on a new day: %v", err)
 	}
-	if s := manager.SpendStatus(); s.SpentUSD != 4 || s.Day != "2026-12-05" {
+	if s, _ := manager.SpendStatus(); s.SpentUSD != 4 || s.Day != "2026-12-05" {
 		t.Fatalf("new day status = %+v", s)
 	}
 }
@@ -133,7 +138,21 @@ func TestDailySpendEstimatesUnreportedCost(t *testing.T) {
 		}
 	}
 	// $3 input + $1.50 output per call.
-	if s := manager.SpendStatus(); s.SpentUSD < 8.99 || s.SpentUSD > 9.01 || s.LimitUSD != 0 || s.Level != "" {
+	if s, _ := manager.SpendStatus(); s.SpentUSD < 8.99 || s.SpentUSD > 9.01 || s.LimitUSD != 0 || s.Level != "" {
 		t.Fatalf("status = %+v, want an estimated $9.00 and no limit", s)
+	}
+}
+
+// When the limit cannot be read, requests are refused rather than let
+// through unmetered.
+func TestDailySpendRefusesWhenTheLimitCannotBeRead(t *testing.T) {
+	database := newSpendDB(t)
+	svc := &costService{usage: llm.Usage{CostUSD: 1}}
+	manager := newSpendManager(t, database, svc)
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := request(t, manager); err == nil || svc.calls != 0 {
+		t.Fatalf("request with an unreadable limit: err = %v, calls = %d; want refused", err, svc.calls)
 	}
 }

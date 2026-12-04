@@ -525,7 +525,10 @@ type loggingService struct {
 	sourceID    string
 	displayName string
 	baseURL     string
-	spend       *spendTracker
+	// priceModel is the wire model name, the models.dev key for a reply
+	// that does not name its model.
+	priceModel string
+	spend      *spendTracker
 }
 
 func (l *loggingService) Do(ctx context.Context, request *llm.Request) (*llm.Response, error) {
@@ -539,7 +542,7 @@ func (l *loggingService) Do(ctx context.Context, request *llm.Request) (*llm.Res
 	ctx = llmhttp.WithProvider(ctx, string(l.provider))
 	response, err := l.service.Do(ctx, request)
 	if err == nil && l.spend != nil {
-		l.spend.add(ctx, response.UsageWithMeta(), l.modelID)
+		l.spend.add(ctx, response.UsageWithMeta(), l.priceModel, l.baseURL)
 	}
 	durationSeconds := time.Since(start).Seconds()
 
@@ -615,7 +618,7 @@ func (l *loggingService) WarmCache(ctx context.Context, request *llm.Request) (l
 		usage.Model = l.modelID
 	}
 	if l.spend != nil {
-		l.spend.add(ctx, usage, l.modelID)
+		l.spend.add(ctx, usage, l.priceModel, l.baseURL)
 	}
 	l.logger.Info("LLM prompt cache warmed", "model", l.modelID, "input_tokens", usage.InputTokens,
 		"cache_read_input_tokens", usage.CacheReadInputTokens,
@@ -826,6 +829,7 @@ func (m *Manager) loggedService(entry serviceEntry) llm.Service {
 		sourceID:    entry.sourceID,
 		displayName: entry.displayName,
 		baseURL:     entry.baseURL,
+		priceModel:  cmp.Or(entry.apiModelName, entry.modelID),
 		spend:       m.spend,
 	}
 }

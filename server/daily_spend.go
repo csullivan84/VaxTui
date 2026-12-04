@@ -8,7 +8,7 @@ import (
 
 // spendReporter is the model manager's daily spend accounting.
 type spendReporter interface {
-	SpendStatus() models.SpendStatus
+	SpendStatus() (models.SpendStatus, error)
 	OnSpendChange(func(models.SpendStatus))
 }
 
@@ -24,13 +24,19 @@ func (s *Server) watchDailySpend() {
 	}
 }
 
-// dailySpend is today's estimated spend, if the model manager keeps it.
+// dailySpend is today's estimated spend, if the model manager keeps it and
+// it can be read.
 func (s *Server) dailySpend() (models.SpendStatus, bool) {
 	r, ok := s.llmManager.(spendReporter)
 	if !ok {
 		return models.SpendStatus{}, false
 	}
-	return r.SpendStatus(), true
+	status, err := r.SpendStatus()
+	if err != nil {
+		s.logger.Error("Failed to read the daily spend", "error", err)
+		return models.SpendStatus{}, false
+	}
+	return status, true
 }
 
 // publishDailySpend streams the current status, as after the limit changes.
@@ -41,6 +47,15 @@ func (s *Server) publishDailySpend() {
 }
 
 func (s *Server) handleGetDailySpend(w http.ResponseWriter, r *http.Request) {
-	status, _ := s.dailySpend()
+	reporter, ok := s.llmManager.(spendReporter)
+	if !ok {
+		writeJSON(w, http.StatusOK, models.SpendStatus{})
+		return
+	}
+	status, err := reporter.SpendStatus()
+	if err != nil {
+		s.internalError(w, "Read the daily spend", err)
+		return
+	}
 	writeJSON(w, http.StatusOK, status)
 }

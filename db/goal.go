@@ -38,8 +38,8 @@ type Goal struct {
 	// Waiting names the delegated work an active goal waits for before its
 	// next step: a background job or a subagent.
 	Waiting string `json:"waiting,omitempty"`
-	// ReviewerModel names the background model a check runs on, set only
-	// while checking and only when it is not the conversation's model.
+	// ReviewerModel names the background model a check runs on. It is set
+	// only while checking, and only when a background model is set.
 	ReviewerModel string `json:"reviewer_model,omitempty"`
 	// Generation counts /goal starts and resumes, so a check that finishes
 	// after the goal was replaced or stopped changes nothing.
