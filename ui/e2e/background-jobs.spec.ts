@@ -77,6 +77,8 @@ test("running work exposes long commands and output in one expansion and stops t
   await expect(job.getByTestId("background-job-kill")).toHaveCount(0);
   await expect(job.getByTestId("background-job-tail")).toContainText("ready");
   await strip.getByTestId("running-work-toggle").click();
+  // The focused toggle stays until focus moves on.
+  await page.getByTestId("message-input").focus();
   await expect(strip).toHaveCount(0, { timeout: 15000 });
   const notice = page.getByTestId("bash-tool-finished-job");
   await expect(notice).toBeVisible({ timeout: 15000 });

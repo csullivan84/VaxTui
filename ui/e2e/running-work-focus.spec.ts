@@ -73,3 +73,66 @@ test("a click that opens a subagent leaves its unread messages unread", async ({
     await stopWork(request, [conversationId, ...(subagentId ? [subagentId] : [])]);
   }
 });
+
+async function runPalette(page: import("@playwright/test").Page, title: string) {
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.locator(".command-palette-input").fill(title);
+  await page.keyboard.press("Enter");
+}
+
+test("keyboard focus stays in the row when its command is stopped", async ({ page, request }) => {
+  const { conversationId, slug } = await createConversationViaAPIWithDetails(
+    request,
+    "bash-bg: echo ready; sleep 600",
+  );
+  try {
+    await page.goto(`/c/${slug}`);
+    await expect(page.getByTestId("message-input")).toBeVisible({ timeout: 30000 });
+    const strip = page.getByRole("region", { name: "Running work", exact: true });
+    const toggle = strip.getByRole("button", { name: "Running work: 1 task", exact: true });
+    await expect(toggle).toBeVisible({ timeout: 30000 });
+    await runPalette(page, "Go to running work");
+    await expect(toggle).toBeFocused();
+    await page.keyboard.press("Enter");
+    const stop = strip.getByRole("button", { name: "Stop command: echo ready; sleep 600" });
+    await stop.focus();
+    await page.keyboard.press("Enter");
+    // Stopping keeps focus on the button; once it leaves, focus is on the
+    // row's heading, not the page.
+    await expect(stop).toBeFocused();
+    const row = strip.getByTestId("background-job");
+    await expect(row.locator(".running-command-time")).toHaveText("Finished", { timeout: 15000 });
+    await expect(stop).toHaveCount(0);
+    await expect(row.locator(".running-command-heading")).toBeFocused();
+  } finally {
+    await stopWork(request, [conversationId]);
+  }
+});
+
+test("the collapsed strip keeps keyboard focus when the last task ends", async ({
+  page,
+  request,
+}) => {
+  const { conversationId, slug } = await createConversationViaAPIWithDetails(
+    request,
+    "bash-bg: sleep 8",
+  );
+  try {
+    await page.goto(`/c/${slug}`);
+    await expect(page.getByTestId("message-input")).toBeVisible({ timeout: 30000 });
+    const strip = page.getByRole("region", { name: "Running work", exact: true });
+    const toggle = strip.getByTestId("running-work-toggle");
+    await expect(toggle).toHaveAccessibleName("Running work: 1 task", { timeout: 30000 });
+    await runPalette(page, "Go to running work");
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAccessibleName("Running work: nothing still running", {
+      timeout: 30000,
+    });
+    await expect(toggle).toBeFocused();
+    // Once focus moves on, the empty strip goes.
+    await page.getByTestId("message-input").focus();
+    await expect(strip).toHaveCount(0);
+  } finally {
+    await stopWork(request, [conversationId]);
+  }
+});

@@ -1,10 +1,17 @@
 <template>
-  <div class="running-commands" role="group" aria-label="Commands">
+  <div ref="listRef" class="running-commands" role="group" aria-label="Commands" tabindex="-1">
     <div v-if="error" class="background-jobs-error">{{ error }}</div>
     <div v-if="liveJobs === null" class="background-jobs-empty">{{ error ? "" : "Loading…" }}</div>
     <div v-else-if="jobs.length === 0" class="background-jobs-empty">No running jobs.</div>
-    <div v-for="job in jobs" :key="job.job_id" class="running-command" data-testid="background-job">
-      <div class="running-command-heading">
+    <div
+      v-for="job in jobs"
+      :key="job.job_id"
+      class="running-command"
+      data-testid="background-job"
+      :data-job-id="job.job_id"
+    >
+      <!-- Where focus goes when this row's Stop button leaves. -->
+      <div class="running-command-heading" tabindex="-1">
         <span class="running-command-kind">Command</span>
         <RunningToolTime
           v-if="runningIds.has(job.job_id)"
@@ -20,7 +27,7 @@
           type="button"
           class="running-command-stop"
           data-testid="background-job-kill"
-          :disabled="killing.has(job.job_id)"
+          :aria-disabled="killing.has(job.job_id) ? 'true' : undefined"
           :aria-label="`Stop command: ${job.command}`"
           @click="stopJob(job)"
         >
@@ -41,7 +48,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject } from "vue";
+import { computed, inject, nextTick, ref, watch } from "vue";
 import type { BackgroundJob } from "../../services/api";
 import { BackgroundJobsKey } from "../composables/backgroundJobs";
 import { announceErrorOnce } from "../composables/announceErrorOnce";
@@ -58,7 +65,33 @@ const runningIds = computed(() => new Set((liveJobs.value ?? []).map((job) => jo
 // Polls repeat the same error every 3 s; say each once. A failed stop is
 // spoken this way too ("Failed to kill background job: …").
 announceErrorOnce(error, "Commands");
+// A focused Stop button leaves when its command ends (stopped here or done by
+// itself). Keep focus in the same row, on its heading ("Command Finished"),
+// instead of dropping it to the page.
+const listRef = ref<HTMLElement | null>(null);
+watch(
+  runningIds,
+  (ids) => {
+    const list = listRef.value;
+    const focused = document.activeElement;
+    if (!list || !(focused instanceof HTMLElement) || !list.contains(focused)) return;
+    if (!focused.matches(".running-command-stop")) return;
+    const jobId = focused.closest<HTMLElement>("[data-job-id]")?.dataset.jobId;
+    if (!jobId || ids.has(jobId)) return;
+    void nextTick(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      const heading = list.querySelector<HTMLElement>(
+        `[data-job-id="${CSS.escape(jobId)}"] .running-command-heading`,
+      );
+      (heading ?? list).focus({ preventScroll: true });
+    });
+  },
+  { flush: "pre" },
+);
 async function stopJob(job: BackgroundJob) {
+  // aria-disabled, not disabled: disabling the focused button would drop
+  // keyboard focus to the page.
+  if (killing.value.has(job.job_id)) return;
   // Held: a stopped job wakes the agent, and "Agent working" follows at once.
   if (await stop(job.job_id)) {
     announceA11y(`Command stopped: ${shortCommand(job.command)}.`, "polite", { hold: true });
@@ -120,7 +153,7 @@ async function stopJob(job: BackgroundJob) {
   background: var(--bg-secondary);
 }
 
-.running-command-stop:disabled {
+.running-command-stop[aria-disabled="true"] {
   color: var(--text-secondary);
   cursor: default;
 }

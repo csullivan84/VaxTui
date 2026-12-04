@@ -251,6 +251,9 @@ test.describe("running work", () => {
       await expect(page.locator(".status-ready")).toBeVisible();
       await expect(favicon).not.toHaveAttribute("href", /opacity%3D%220\.35%22/);
       await toggle.click();
+      // The focused toggle stays until focus moves on.
+      await expect(toggle).toBeFocused();
+      await page.getByTestId("message-input").focus();
       await expect(strip).toHaveCount(0);
     } finally {
       await stopWork(request, [conversationId, ...(subagentId ? [subagentId] : [])]);
@@ -429,6 +432,9 @@ test.describe("running work", () => {
         timeout: 15000,
       });
       await toggle.click();
+      // The focused toggle stays until focus moves on.
+      await expect(toggle).toBeFocused();
+      await page.getByTestId("message-input").focus();
       await expect(strip).toHaveCount(0);
     } finally {
       await stopWork(request, [conversationId]);

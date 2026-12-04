@@ -1,11 +1,15 @@
 <template>
   <!-- One landmark with a heading. data-a11y-live: results here (a stopped
        command) are spoken even though the strip sits in the transcript. -->
+  <!-- Stays while it holds focus: unmounting would drop keyboard focus to the
+       page when the last task ends under it. -->
   <section
-    v-if="count > 0 || open"
+    v-if="count > 0 || open || holdsFocus"
     class="running-work"
     :aria-labelledby="`running-work-heading-${conversationId}`"
     data-a11y-live
+    @focusin="holdsFocus = true"
+    @focusout="handleFocusOut"
   >
     <h2 :id="`running-work-heading-${conversationId}`" class="sr-only">Running work</h2>
     <!-- The visible text ticks (elapsed time, last output line); the name
@@ -101,6 +105,15 @@ const backgroundJobs = inject(BackgroundJobsKey);
 if (!backgroundJobs) throw new Error("RunningWorkStrip requires BackgroundJobsKey");
 
 const open = ref(false);
+const holdsFocus = ref(false);
+// Focus leaving the window (another app) is not leaving the strip; the
+// focus comes back to the same control.
+function handleFocusOut(event: FocusEvent) {
+  const next = event.relatedTarget;
+  if (next instanceof Node && (event.currentTarget as HTMLElement).contains(next)) return;
+  if (!next && !document.hasFocus()) return;
+  holdsFocus.value = false;
+}
 const seenSubagents = shallowRef<ConversationWithState[]>([]);
 const seenJobs = shallowRef<BackgroundJob[]>([]);
 
