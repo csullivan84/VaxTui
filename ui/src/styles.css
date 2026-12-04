@@ -6439,10 +6439,12 @@ svg {
 
 /* System prompt template editor (SystemPromptEditor.vue): a highlighted <pre>
    under a transparent textarea, stacked in one grid cell so they wrap and
-   grow alike; the box around them scrolls. */
+   grow alike; the box around them scrolls and can be dragged taller. */
 .prompt-editor-scroll {
-  max-height: 50vh;
+  height: 20rem;
+  min-height: 6rem;
   overflow-y: auto;
+  resize: vertical;
   border: 1px solid var(--border);
   border-radius: 0.25rem;
   background: var(--bg-base);
@@ -6455,6 +6457,7 @@ svg {
 
 .prompt-editor-stack {
   display: grid;
+  min-height: 100%;
   --tpl-muted: var(--text-tertiary);
   --tpl-keyword: var(--primary);
   --tpl-field: var(--blue-text);
@@ -6465,7 +6468,6 @@ svg {
   grid-area: 1 / 1;
   box-sizing: border-box;
   width: 100%;
-  min-height: 12rem;
   margin: 0;
   padding: 0.5rem 0.75rem;
   border: 0;
