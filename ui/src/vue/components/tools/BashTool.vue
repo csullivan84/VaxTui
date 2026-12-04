@@ -298,6 +298,13 @@ const commandRunning = computed(
     (!!background.value &&
       !!backgroundJobs?.jobs.value?.some((job) => job.job_id === background.value?.jobId)),
 );
+// Spoken in the header's name. Until the job list has loaded, whether the
+// job still runs is unknown.
+const backgroundState = computed(() => {
+  if (commandRunning.value) return "running in background";
+  if (!backgroundJobs?.jobs.value) return "in background";
+  return "background job finished";
+});
 const output = computed(() =>
   background.value ? backgroundOutput(rawOutput.value, background.value) : rawOutput.value,
 );
@@ -326,8 +333,7 @@ const regionLabel = computed(() => terminalOutputLabel(command.value));
 const toggleLabel = computed(() => {
   const label = terminalToggleLabel(isExpanded.value, command.value);
   if (isComplete.value && isCancelled.value) return `${label}, cancelled`;
-  if (background.value)
-    return `${label}, ${commandRunning.value ? "running in background" : "background job finished"}`;
+  if (background.value) return `${label}, ${backgroundState.value}`;
   if (props.returnState) return `${label}, ${returnLabels[props.returnState].toLowerCase()}`;
   const exitCode = displayData.value?.exitCode;
   const exit = props.hasError && typeof exitCode === "number" ? `, exit code ${exitCode}` : "";

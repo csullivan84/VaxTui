@@ -37,6 +37,8 @@ export function agentAnnouncement(
   cancelled = false,
   toolStats?: ToolTurnStats | null,
   cancelledSubagents = 0,
+  /** Delegated work still running as the turn ends, e.g. "2 tasks". */
+  stillRunning = "",
 ): Announcement | null {
   if (working === wasWorking) return null;
   if (working) return { text: "Agent working", politeness: "polite" };
@@ -50,20 +52,21 @@ export function agentAnnouncement(
         ? { total: toolsCompleted, succeeded: toolsCompleted, failed: 0 }
         : { total: 0, succeeded: 0, failed: 0 });
     const toolPart = formatToolTurnSummary(stats);
+    const running = stillRunning ? `${stillRunning} still running.` : "";
     const preview = assistantPreview.trim();
-    const response = preview ? ` Response: ${preview}` : "";
-    if (toolPart) {
-      return {
-        text: `Agent finished. ${toolPart}${response}`,
-        politeness: "polite",
-      };
-    }
+    const response = preview ? `Response: ${preview}` : "";
+    const rest = [toolPart, running, response].filter(Boolean).join(" ");
     return {
-      text: preview ? `Agent finished.${response}` : "Agent finished",
+      text: rest ? `Agent finished. ${rest}` : "Agent finished",
       politeness: "polite",
     };
   }
   return null;
+}
+
+// Spoken once when the last delegated work ends after the turn did.
+export function runningWorkEndedAnnouncement(): Announcement {
+  return { text: "All running work finished.", politeness: "polite" };
 }
 
 export function cancelAnnouncement(cancelledSubagents: number): Announcement {

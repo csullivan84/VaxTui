@@ -33,7 +33,8 @@
          (e: "next-conversation"): void                       // onNextConversation
          (e: "previous-conversation"): void                   // onPreviousConversation
          (e: "next-user-message"): void                       // onNextUserMessage
-         (e: "previous-user-message"): void                   // onPreviousUserMessage -->
+         (e: "previous-user-message"): void                   // onPreviousUserMessage
+         (e: "focus-running-work"): void                      // ChatInterface.focusRunningWork -->
 <template>
   <div v-if="isOpen" class="command-palette-overlay" @click="emit('close')">
     <div class="command-palette" @click.stop>
@@ -212,6 +213,7 @@ const emit = defineEmits<{
   (e: "previous-conversation"): void;
   (e: "next-user-message"): void;
   (e: "previous-user-message"): void;
+  (e: "focus-running-work"): void;
 }>();
 
 const { markdownMode, setMarkdownMode } = useMarkdownMode();
@@ -448,6 +450,20 @@ const actionItems = computed<CommandItem[]>(() => {
     },
     keywords: ["previous", "up", "back", "user", "message", "navigate", "jump"],
   });
+
+  if (props.currentConversation) {
+    items.push({
+      id: "focus-running-work",
+      type: "action",
+      title: "Go to running work",
+      subtitle: "Background tasks and subagents still running",
+      action: () => {
+        emit("close");
+        emit("focus-running-work");
+      },
+      keywords: ["running", "work", "tasks", "background", "jobs", "subagents", "commands"],
+    });
+  }
 
   if (props.hasCwd) {
     items.push({

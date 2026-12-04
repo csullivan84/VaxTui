@@ -3,6 +3,7 @@ import {
   cancelAnnouncement,
   errorAnnouncement,
   formatToolTurnSummary,
+  runningWorkEndedAnnouncement,
   streamAnnouncement,
 } from "./statusAnnouncer";
 
@@ -99,6 +100,24 @@ check(
 );
 check("cleared errors clear the live region", errorAnnouncement(null, "Request failed"), {
   text: "",
+  politeness: "polite",
+});
+
+check(
+  "finish says what delegated work still runs, before the response",
+  agentAnnouncement(false, true, 2, "Started the build.", false, null, 0, "1 task and 2 subagents"),
+  {
+    text: "Agent finished. 2 tools completed. 1 task and 2 subagents still running. Response: Started the build.",
+    politeness: "polite",
+  },
+);
+check(
+  "finish without tools says what still runs",
+  agentAnnouncement(false, true, 0, "", false, null, 0, "1 task"),
+  { text: "Agent finished. 1 task still running.", politeness: "polite" },
+);
+check("work ended once the turn is over", runningWorkEndedAnnouncement(), {
+  text: "All running work finished.",
   politeness: "polite",
 });
 

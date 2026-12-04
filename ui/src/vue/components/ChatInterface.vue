@@ -21,6 +21,7 @@
       :interrupted="conversationInterrupted"
       :tool-stats="toolStatsThisTurn"
       :cancelled-subagents="cancelledSubagentsThisTurn"
+      :still-running="runningWorkPhrase(runningWork)"
     />
     <!-- Header -->
     <div class="header" role="banner" aria-label="Conversation header">
@@ -314,6 +315,7 @@
             </template>
             <RunningWorkStrip
               v-if="conversationId && !currentConversation?.archived"
+              ref="runningWorkStripRef"
               :key="conversationId"
               :conversation-id="conversationId"
               @toggle="handleRunningWorkToggle"
@@ -746,6 +748,8 @@ import { RefusalContinueKey } from "./refusalContinue";
 
 import MessageInput from "./MessageInput.vue";
 import RunningWorkStrip from "./RunningWorkStrip.vue";
+import { runningWorkCounts, runningWorkPhrase } from "../../utils/runningWork";
+import { watchRunningWorkEnd } from "../composables/runningWorkEnd";
 import { BackgroundJobsKey, useBackgroundJobs } from "../composables/backgroundJobs";
 import { ConversationsListKey } from "../composables/subagentLive";
 import type { RecordingMode, RecordingPreparation } from "./recordingDestination";
@@ -939,6 +943,12 @@ defineExpose({
   // For the command palette's goal actions: the composer's own send path, and
   // "/goal " put in front of whatever is typed so the objective follows.
   sendMessage: (message: string) => sendMessage(message),
+  // For the command palette: focus the running work strip, or say there is none.
+  // Runs after the palette has closed and unmounted.
+  focusRunningWork: () =>
+    nextTick(() => {
+      if (!runningWorkStripRef.value?.focus()) announceA11y("No running work.");
+    }),
   draftGoalCommand: () => {
     if (/^\s*\/goal(\s|$)/.test(composerText)) return;
     const value = `/goal ${composerText}`;
@@ -1406,6 +1416,19 @@ const showKeyboardHelp = ref(false);
 /** Highest sequence_id the user has reviewed in the current conversation. */
 const lastReviewedSeq = ref(0);
 const showResumeUnread = ref(false);
+// Delegated work the open conversation still waits on, for speech.
+const runningWork = computed(() =>
+  props.conversationId
+    ? runningWorkCounts(conversations.value, props.conversationId)
+    : { tasks: 0, subagents: 0 },
+);
+watchRunningWorkEnd(
+  computed(() => props.conversationId),
+  computed(() => runningWork.value.tasks + runningWork.value.subagents),
+  agentWorking,
+  (text) => announceA11y(text),
+);
+const runningWorkStripRef = ref<InstanceType<typeof RunningWorkStrip> | null>(null);
 const conversationWorking = computed(
   () =>
     agentWorking.value ||

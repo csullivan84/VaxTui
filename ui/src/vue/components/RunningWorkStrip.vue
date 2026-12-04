@@ -1,9 +1,21 @@
 <template>
-  <section v-if="count > 0 || open" class="running-work" aria-label="Running work">
+  <!-- One landmark with a heading. data-a11y-live: results here (a stopped
+       command) are spoken even though the strip sits in the transcript. -->
+  <section
+    v-if="count > 0 || open"
+    class="running-work"
+    :aria-labelledby="`running-work-heading-${conversationId}`"
+    data-a11y-live
+  >
+    <h2 :id="`running-work-heading-${conversationId}`" class="sr-only">Running work</h2>
+    <!-- The visible text ticks (elapsed time, last output line); the name
+         says only the counts, so it reads the same each time. -->
     <button
+      ref="toggleRef"
       type="button"
       class="running-work-toggle"
       data-testid="running-work-toggle"
+      :aria-label="toggleName"
       :aria-expanded="open"
       :aria-controls="`running-work-${conversationId}`"
       @click="toggleWork"
@@ -25,7 +37,7 @@
         <span v-if="!open && names.length" class="running-work-activity">
           {{ singleJob ? lastOutput : singleSubagent ? agentActivity || "Working…" : counts }}
         </span>
-        <span v-if="!open && previewError" class="running-work-activity" role="alert">
+        <span v-if="!open && previewError" class="running-work-activity">
           {{ previewError }}
         </span>
         <span v-if="!open" ref="measurements" class="running-work-measurements" aria-hidden="true">
@@ -53,8 +65,6 @@
       :id="`running-work-${conversationId}`"
       class="running-work-items"
       data-testid="running-work-items"
-      role="region"
-      aria-label="Running work details"
     >
       <RunningWorkAgent
         v-for="sub in seenSubagents"
@@ -72,6 +82,8 @@ import { computed, inject, onMounted, onUnmounted, ref, shallowRef, watch } from
 import type { ConversationWithState } from "../../types";
 import type { BackgroundJob } from "../../services/api";
 import { runningSubagents } from "../../utils/runningSubagents";
+import { runningWorkCounts, runningWorkPhrase } from "../../utils/runningWork";
+import { announceErrorOnce } from "../composables/announceErrorOnce";
 import { BackgroundJobsKey } from "../composables/backgroundJobs";
 import { ConversationsListKey, useSubagentLive } from "../composables/subagentLive";
 import { useSubagentJobPreviews } from "../composables/subagentJobPreviews";
@@ -102,9 +114,11 @@ const { jobs: subagentJobs, error: previewError } = useSubagentJobPreviews(
   subagents,
   computed(() => !open.value),
 );
-const jobCount = computed(
-  () =>
-    ownJobCount.value + subagents.value.reduce((sum, sub) => sum + sub.running_background_jobs, 0),
+announceErrorOnce(previewError, "Running work");
+const work = computed(() => runningWorkCounts(conversations.value, props.conversationId));
+const jobCount = computed(() => work.value.tasks);
+const toggleName = computed(
+  () => `Running work: ${runningWorkPhrase(work.value) || "nothing still running"}`,
 );
 const runningSubagentIds = computed(
   () => new Set(subagents.value.map((sub) => sub.conversation_id)),
@@ -199,6 +213,15 @@ onMounted(() => {
   void document.fonts.ready.then(fitNames);
 });
 onUnmounted(() => resizeObserver?.disconnect());
+
+const toggleRef = ref<HTMLButtonElement | null>(null);
+// For the command palette. False when the strip is not shown.
+function focus(): boolean {
+  if (!toggleRef.value) return false;
+  toggleRef.value.focus();
+  return true;
+}
+defineExpose({ focus });
 
 function toggleWork() {
   open.value = !open.value;

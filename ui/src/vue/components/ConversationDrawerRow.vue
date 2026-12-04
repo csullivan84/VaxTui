@@ -397,7 +397,7 @@
         :class="`conversation-item subagent-item drawer-subagent-item-style ${sub.conversation_id === ctx.currentConversationId.value ? 'active' : ''}${ctx.seenIds.value !== null && !ctx.seenIds.value.has(sub.conversation_id) ? ' conversation-item-enter' : ''}`"
         role="link"
         tabindex="0"
-        :aria-label="`${sub.slug || 'untitled'}, subagent, ${sub.working ? 'working' : 'idle'}${tasksAriaText(sub.running_background_jobs)}, model ${sub.model || 'unknown'}${updatedAriaText(sub)}`"
+        :aria-label="`${sub.slug || 'untitled'}, subagent, ${sub.working ? 'working' : 'idle'}${delegatedAriaText(sub)}, model ${sub.model || 'unknown'}${updatedAriaText(sub)}`"
         @click="onSubClick($event, sub)"
         @auxclick="ctx.handleAuxClick($event, sub)"
         @keydown.enter.self.prevent="ctx.selectConversation(sub)"
@@ -605,9 +605,14 @@ const runningSubagentCount = computed(
 function taskTooltip(count: number): string {
   return `${count} task${count === 1 ? "" : "s"} running`;
 }
-// The task count badge is visual; the row's link name carries it.
-function tasksAriaText(count: number): string {
-  return count > 0 ? `, ${taskTooltip(count)}` : "";
+// The task count badge is visual; the row's link name carries it. The dot
+// also shows work deeper down (a subagent's subagent, or its tasks): say that
+// when nothing nearer explains it.
+function delegatedAriaText(c: ConversationWithState, nearer = ""): string {
+  const tasks = c.running_background_jobs;
+  const text = nearer + (tasks > 0 ? `, ${taskTooltip(tasks)}` : "");
+  if (text || c.working || !ctx.workingIds.value.has(c.conversation_id)) return text;
+  return ", background work running";
 }
 const subagentBadgeTooltip = computed(() => {
   const action = isExpanded.value ? ctx.t("hideSubagents") : ctx.t("showSubagents");
@@ -644,9 +649,11 @@ const conversationAriaLabel = computed(() => {
     : convState.value.turn_interrupted && !props.conversation.parent_conversation_id
       ? "interrupted"
       : "idle";
-  const tasks =
-    isDraft.value || itemArchived.value ? "" : tasksAriaText(convState.value.running_background_jobs);
-  return `${slug}, ${status}${subagentsWorkingAriaText.value}${tasks}${unreadAriaText.value}, model ${props.conversation.model || "unknown"}${updatedAriaText(props.conversation)}`;
+  const work =
+    isDraft.value || itemArchived.value
+      ? ""
+      : delegatedAriaText(convState.value, subagentsWorkingAriaText.value);
+  return `${slug}, ${status}${work}${unreadAriaText.value}, model ${props.conversation.model || "unknown"}${updatedAriaText(props.conversation)}`;
 });
 const conversationTags = computed(() => {
   perfCount("drawerRow.tags");

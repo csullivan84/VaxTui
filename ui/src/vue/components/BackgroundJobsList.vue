@@ -1,6 +1,6 @@
 <template>
   <div class="running-commands" role="group" aria-label="Commands">
-    <div v-if="error" class="background-jobs-error" role="alert">{{ error }}</div>
+    <div v-if="error" class="background-jobs-error">{{ error }}</div>
     <div v-if="liveJobs === null" class="background-jobs-empty">{{ error ? "" : "Loading…" }}</div>
     <div v-else-if="jobs.length === 0" class="background-jobs-empty">No running jobs.</div>
     <div v-for="job in jobs" :key="job.job_id" class="running-command" data-testid="background-job">
@@ -22,7 +22,7 @@
           data-testid="background-job-kill"
           :disabled="killing.has(job.job_id)"
           :aria-label="`Stop command: ${job.command}`"
-          @click="stop(job.job_id)"
+          @click="stopJob(job)"
         >
           {{ killing.has(job.job_id) ? "Stopping…" : "Stop command" }}
         </button>
@@ -44,6 +44,9 @@
 import { computed, inject } from "vue";
 import type { BackgroundJob } from "../../services/api";
 import { BackgroundJobsKey } from "../composables/backgroundJobs";
+import { announceErrorOnce } from "../composables/announceErrorOnce";
+import { announceA11y } from "../../services/a11yAnnouncer";
+import { shortCommand } from "./tools/bashToolA11y";
 import RunningToolTime from "./tools/RunningToolTime.vue";
 
 defineProps<{ jobs: BackgroundJob[] }>();
@@ -52,6 +55,15 @@ const backgroundJobs = inject(BackgroundJobsKey);
 if (!backgroundJobs) throw new Error("BackgroundJobsList requires BackgroundJobsKey");
 const { jobs: liveJobs, error, killing, stop } = backgroundJobs;
 const runningIds = computed(() => new Set((liveJobs.value ?? []).map((job) => job.job_id)));
+// Polls repeat the same error every 3 s; say each once. A failed stop is
+// spoken this way too ("Failed to kill background job: …").
+announceErrorOnce(error, "Commands");
+async function stopJob(job: BackgroundJob) {
+  // Held: a stopped job wakes the agent, and "Agent working" follows at once.
+  if (await stop(job.job_id)) {
+    announceA11y(`Command stopped: ${shortCommand(job.command)}.`, "polite", { hold: true });
+  }
+}
 </script>
 
 <style scoped>

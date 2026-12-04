@@ -207,6 +207,7 @@
         "
         @archive-conversation="archiveFromPalette"
         @draft-goal="chatInterfaceRef?.draftGoalCommand()"
+        @focus-running-work="chatInterfaceRef?.focusRunningWork()"
         @send-message="(text) => void chatInterfaceRef?.sendMessage(text)"
         @open-diff-viewer="
           () => {

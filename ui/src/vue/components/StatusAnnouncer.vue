@@ -50,6 +50,8 @@ const props = withDefaults(
     toolStats?: ToolTurnStats | null;
     /** Working subagents cancelled with the parent turn. */
     cancelledSubagents?: number;
+    /** Delegated work still running, e.g. "2 tasks"; said when the turn ends. */
+    stillRunning?: string;
   }>(),
   {
     streamStatus: "connected",
@@ -60,6 +62,7 @@ const props = withDefaults(
     turnCancelled: false,
     toolStats: null,
     cancelledSubagents: 0,
+    stillRunning: "",
   },
 );
 
@@ -138,6 +141,7 @@ watch(
             props.turnCancelled,
             props.toolStats,
             props.cancelledSubagents,
+            props.stillRunning,
           ),
         );
       });
@@ -182,15 +186,20 @@ function onA11yAnnouncement(event: Event) {
   if (detail?.text) apply(detail);
 }
 
+// Reading the transcript holds announcements back. Live controls inside it
+// (the running work strip, marked data-a11y-live) are not reading: their
+// results must be heard at once.
+function reviewingTranscript(el: Element | null): boolean {
+  return !!el?.closest("[data-a11y-transcript]") && !el.closest("[data-a11y-live]");
+}
+
 function onFocusIn(event: FocusEvent) {
-  const target = event.target as HTMLElement | null;
-  if (target?.closest("[data-a11y-transcript]")) suspended = true;
+  if (reviewingTranscript(event.target as Element | null)) suspended = true;
 }
 
 function onFocusOut() {
   queueMicrotask(() => {
-    const active = document.activeElement as HTMLElement | null;
-    if (active?.closest("[data-a11y-transcript]")) return;
+    if (reviewingTranscript(document.activeElement)) return;
     if (!suspended) return;
     suspended = false;
     if (pending) {

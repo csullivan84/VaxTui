@@ -52,18 +52,21 @@ export function useBackgroundJobs(conversationId: Ref<string | null>, count: Ref
     { immediate: true },
   );
 
-  async function stop(jobId: string) {
+  // True once the server has stopped the job; on failure sets error.
+  async function stop(jobId: string): Promise<boolean> {
     const id = conversationId.value;
     if (!id) throw new Error("Cannot stop a command without a conversation");
     killing.value = new Set(killing.value).add(jobId);
     try {
       await api.killBackgroundJob(id, jobId);
+      return true;
     } catch (e) {
-      if (conversationId.value !== id) return;
+      if (conversationId.value !== id) return false;
       error.value = e instanceof Error ? e.message : String(e);
       const next = new Set(killing.value);
       next.delete(jobId);
       killing.value = next;
+      return false;
     }
   }
 

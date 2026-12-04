@@ -67,7 +67,12 @@
     aria-label="Agent status"
   >
     <template v-if="working">
-      <AnimatedWorkingStatus data-testid="agent-thinking" />
+      <!-- Delegated work alone (tasks, subagents) is not the agent working:
+           VoiceOver hears "Background work running" instead. -->
+      <AnimatedWorkingStatus
+        data-testid="agent-thinking"
+        :aria-hidden="agentWorking ? undefined : 'true'"
+      />
       <button
         v-if="agentWorking"
         :disabled="cancelling"
@@ -81,7 +86,10 @@
         </svg>
         <span class="status-stop-label">{{ cancelling ? "Cancelling..." : "Stop" }}</span>
       </button>
-      <span v-else class="working-indicator" title="Background work running" aria-hidden="true" />
+      <span v-else class="status-background-work" data-testid="background-work-running">
+        <span class="working-indicator" title="Background work running" aria-hidden="true" />
+        <span class="sr-only">Background work running</span>
+      </span>
     </template>
     <div
       v-else-if="interrupted"

@@ -1,9 +1,11 @@
 <template>
   <div class="running-work-agent-group" role="group" :aria-label="`Work by ${conversation.slug}`">
+    <!-- The visible time ticks; the name leaves it out. -->
     <button
       type="button"
       class="running-work-agent"
       title="Open subagent conversation"
+      :aria-label="agentName"
       @click="openAgent"
     >
       <span class="running-work-agent-description">
@@ -13,7 +15,7 @@
             · {{ waitingOnJobs || activity || "Working…" }}</template
           >
         </span>
-        <span v-if="loadError" role="alert">{{ loadError }}</span>
+        <span v-if="loadError">{{ loadError }}</span>
       </span>
       <RunningToolTime
         v-if="!finished && startedAt"
@@ -42,6 +44,7 @@ import { navigateToConversationSlug, useSubagentLive } from "../composables/suba
 import { BackgroundJobsKey, useBackgroundJobs } from "../composables/backgroundJobs";
 import { api, type BackgroundJob } from "../../services/api";
 import { messageStore } from "../../services/messageStore";
+import { announceErrorOnce } from "../composables/announceErrorOnce";
 import BackgroundJobsList from "./BackgroundJobsList.vue";
 import RunningToolTime from "./tools/RunningToolTime.vue";
 
@@ -70,6 +73,13 @@ watch(backgroundJobs.jobs, (jobs) => {
   seenJobs.value = [...items.values()];
 });
 const loadError = ref("");
+announceErrorOnce(loadError, `Subagent ${props.conversation.slug}`);
+const agentName = computed(() => {
+  const state = props.finished
+    ? "finished"
+    : waitingOnJobs.value || activity.value || "working";
+  return `${props.conversation.slug}, subagent, ${state}. Open its conversation`;
+});
 onMounted(async () => {
   const id = props.conversation.conversation_id;
   try {
