@@ -96,7 +96,7 @@ watch(() => [props.cwd, props.conversationId], async ([cwd, id], _, cleanup) => 
     // Spoken once per set of colliding names, like the other notices.
     if (conflicts.length && !dismissed.value) {
       announceNotice(
-        "skill-sources",
+        "skill-sources:" + key,
         key,
         false,
         conflicts.length === 1
