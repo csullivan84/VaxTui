@@ -30,6 +30,9 @@ export function composerDispatch(
     if (options.isChildConversation) return { route: "btw-blocked" };
     return { route: "btw", question };
   }
+  // A "!" command runs in a terminal as typed (ChatInterface's send path),
+  // on every route: queued or after a compaction, it would reach the model.
+  if (message.trimStart().startsWith("!")) return { route: "send" };
 
   const intent = options.intent ?? "send";
   if (intent === "queue" || intent === "auto-queue") return { route: "queue" };

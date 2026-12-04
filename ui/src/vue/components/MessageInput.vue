@@ -544,13 +544,15 @@
               :disabled="!canSubmit"
               class="send-split-main"
               :aria-label="
-                queueArmed
-                  ? 'Queue after agent finishes'
-                  : autoQueue
-                    ? 'Queue message'
-                    : compactSendArmed
-                      ? 'Compact and send'
-                      : t('sendMessage')
+                isShellMode
+                  ? t('sendMessage')
+                  : queueArmed
+                    ? 'Queue after agent finishes'
+                    : autoQueue
+                      ? 'Queue message'
+                      : compactSendArmed
+                        ? 'Compact and send'
+                        : t('sendMessage')
               "
               data-testid="send-button"
               @click="handleSendClick"
@@ -972,8 +974,8 @@ function keepFoundSecrets(value: string): boolean {
 function found(spans: SecretSpan[]): SecretSpan[] {
   return spans.filter((s) => !s.manual && !s.stored);
 }
-// A "!" command runs in a terminal as typed: it never reaches the chat API,
-// so sending it captures nothing.
+// A "!" command runs in a terminal as typed, on every submit route
+// (composerDispatch): it never reaches the chat API, so it captures nothing.
 function reachesChat(value: string): boolean {
   return !value.trimStart().startsWith("!");
 }
@@ -984,14 +986,24 @@ watch(message, (value) => {
 // keystroke: the check's answer, not the text, keys it.
 let announcedFindings = "";
 watch(
-  () =>
-    reachesChat(message.value) ? found(secretPreview.preview.value.spans).map((s) => s.label) : [],
-  (labels) => {
-    const key = labels.join("\n");
+  () => ({
+    command: !reachesChat(message.value),
+    labels: found(secretPreview.preview.value.spans).map((s) => s.label),
+  }),
+  ({ command, labels }) => {
+    const key = `${command}\n${labels.join("\n")}`;
     if (key === announcedFindings) return;
     announcedFindings = key;
     if (labels.length === 0) return;
     const what = [...new Set(labels)].join(", ");
+    if (command) {
+      announceA11y(
+        labels.length === 1
+          ? `Secret found in a ! command: ${what}. The command runs as typed; it is not captured.`
+          : `${labels.length} secrets found in a ! command: ${what}. The command runs as typed; they are not captured.`,
+      );
+      return;
+    }
     announceA11y(
       labels.length === 1
         ? `Secret found: ${what}. It will be captured on send. Don't capture is above the message box.`
@@ -2003,7 +2015,7 @@ async function handleQueueMessage() {
   if (!canSubmit.value) return;
   const dispatch = composerDispatch(message.value, { intent: "queue" });
   if (openTerminalIfRequested(dispatch)) return;
-  if (dispatch.route === "btw") {
+  if (dispatch.route === "btw" || dispatch.route === "send") {
     await handleSendNow();
     return;
   }
@@ -2046,7 +2058,8 @@ async function handleCompactAndSend() {
   if (interceptSkillSubmission()) return;
   const dispatch = composerDispatch(message.value, { intent: "compact-and-send" });
   if (openTerminalIfRequested(dispatch)) return;
-  if (dispatch.route === "btw") {
+  // Before compacting, a model call: a "!" command runs now instead.
+  if (dispatch.route === "btw" || dispatch.route === "send") {
     await handleSendNow();
     return;
   }

@@ -82,14 +82,41 @@ test("the row is announced once per finding, and Don't capture sends the text as
   expect(await heard(page)).not.toContainEqual(expect.stringMatching(/secrets? captured/));
 });
 
-test("a ! command runs in a terminal as typed, so nothing says it will be captured", async ({
+test("a ! command runs in a terminal as typed on every route, and VoiceOver hears it isn't captured", async ({
   page,
+  request,
 }) => {
   const value = token("TERM");
-  await page.goto("/new");
-  await detected(page, () => page.getByTestId("message-input").fill(`!echo ${value}`));
+  const chats: string[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && /\/chat$/.test(new URL(r.url()).pathname))
+      chats.push(r.postData() ?? "");
+  });
+  const { slug } = await createConversationViaAPIWithDetails(request, "echo: term seed");
+  await page.goto(`/c/${slug}`);
+  const input = page.getByTestId("message-input");
+  // A working agent offers the queue route, which would post to the chat API.
+  await input.fill("delay: 15");
+  await page.getByTestId("send-button").click();
+  await expect(page.getByTestId("agent-thinking")).toBeVisible({ timeout: 30000 });
+
+  await detected(page, () => input.fill(`!echo ${value}`));
   await expect(page.getByRole("group", { name: "Secrets in this message" })).toHaveCount(0);
-  expect(await heard(page)).not.toContainEqual(expect.stringMatching(/^Secret found/));
+  await expect
+    .poll(() => heard(page))
+    .toContain(
+      "Secret found in a ! command: GitHub PAT. The command runs as typed; it is not captured.",
+    );
+  expect(await heard(page)).not.toContainEqual(expect.stringMatching(/^Secret found: /));
+
+  await page.getByTestId("send-options-button").click();
+  await page.getByTestId("queue-option").click();
+  await expect(page.locator(".terminal-panel-tab")).toHaveCount(1);
+  await expect(input).toHaveValue("");
+  expect(chats.join("\n")).not.toContain(value);
+  expect(await heard(page)).not.toContainEqual(
+    expect.stringMatching(/^\d+ secrets? captured\.$|^Message queued/),
+  );
 });
 
 async function conversationJSON(page: Page, request: APIRequestContext): Promise<string> {
