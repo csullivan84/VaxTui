@@ -56,6 +56,13 @@ type Conversation struct {
 	NextPromptQuickReplies  string     `json:"next_prompt_quick_replies"`
 }
 
+type ConversationSshHost struct {
+	ConversationID string    `json:"conversation_id"`
+	Host           string    `json:"host"`
+	HostDir        string    `json:"host_dir"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
 type ConversationTheme struct {
 	ConversationID   string `json:"conversation_id"`
 	ChaptersJson     string `json:"chapters_json"`

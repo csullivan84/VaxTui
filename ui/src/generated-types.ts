@@ -191,6 +191,7 @@ export interface ConversationWithStateForTS {
   subagent_count: number;
   running_background_jobs: number;
   subagents_working: number;
+  ssh_host?: string;
   preview?: string;
   preview_updated_at?: string;
   search_snippet?: string;

@@ -13,8 +13,8 @@ import (
 	"strings"
 )
 
-// VM is a machine a conversation works on besides this one, e.g. a
-// project's exe.dev VM. The agent loop and every tool stay here; bash and
+// VM is a machine a conversation works on besides this one, e.g. an SSH
+// host. The agent loop and every tool stay here; bash and
 // patch calls then name their ssh_target, the VM's name or "localhost" for
 // this machine, so the model decides each time where a command runs or a file
 // lives.
@@ -50,7 +50,7 @@ func targetVM(vm VM, target *string) (VM, error) {
 	case target != nil && *target == Localhost:
 		return nil, nil
 	}
-	choices := fmt.Sprintf("%q runs on %s (the project's code); %q runs here, on the Shelley host", vm.Name(), vm.Name(), Localhost)
+	choices := fmt.Sprintf("%q runs on %s (where this conversation's work is); %q runs here, on the Shelley host", vm.Name(), vm.Name(), Localhost)
 	if target != nil {
 		return nil, fmt.Errorf("ssh_target %q is neither %q nor %q: %s", *target, vm.Name(), Localhost, choices)
 	}
@@ -70,7 +70,7 @@ func targetSchema(schema string, vm VM) string {
 	s["properties"].(map[string]any)["ssh_target"] = map[string]any{
 		"type": "string",
 		"enum": []string{vm.Name(), Localhost},
-		"description": fmt.Sprintf("Which machine. %q: over ssh on %s, where the project's code is; use it for all project work. %q: here, on the Shelley host; only for Shelley's API, scp to or from %s, ssh -L to reach its ports from the browser, and files for read_image, output_iframe, or message_user. Each machine has its own working directory; change_dir moves the one of its ssh_target.",
+		"description": fmt.Sprintf("Which machine. %q: over ssh on %s, where this conversation's work is; use it for all of that work. %q: here, on the Shelley host; only for Shelley's API, scp to or from %s, ssh -L to reach its ports from the browser, and files for read_image, output_iframe, or message_user. Each machine has its own working directory; change_dir moves the one of its ssh_target.",
 			vm.Name(), vm.Name(), Localhost, vm.Name()),
 	}
 	required, _ := s["required"].([]any)

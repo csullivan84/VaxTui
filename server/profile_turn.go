@@ -121,6 +121,7 @@ func (cm *ConversationManager) prepareProfileTurn(ctx context.Context, message l
 	cm.mu.Lock()
 	opts := cm.conversationOptions
 	cfg := cm.turnToolConfig
+	machinePrompt := cm.machinePrompt
 	returnTo := opts.Profile
 	cm.mu.Unlock()
 	opts.SystemPrompt = profile.SystemPrompt
@@ -139,7 +140,7 @@ func (cm *ConversationManager) prepareProfileTurn(ctx context.Context, message l
 		defer tools.Cleanup()
 		turn.LLM, turn.ModelID = service, profile.Model
 		turn.Tools = tools.Tools()
-		turn.System = []llm.SystemContent{{Text: prompt.text}}
+		turn.System = withMachinePrompt([]llm.SystemContent{{Text: prompt.text}}, machinePrompt)
 		turn.CurrentSystem = nil
 		turn.ThinkingLevel = llm.ParseThinkingLevel(profile.ThinkingLevel)
 		// Keep the conversation's cache warmer on its own model and prompt.

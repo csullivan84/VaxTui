@@ -977,6 +977,9 @@ type ConversationListItem struct {
 	// SubagentsWorking counts this conversation's subagents, at any depth,
 	// that are working or have running background jobs.
 	SubagentsWorking int64 `json:"subagents_working"`
+	// SSHHost is the machine the conversation works on over SSH, its
+	// root's for a subagent; empty for this host.
+	SSHHost string `json:"ssh_host,omitempty"`
 }
 
 type ConversationParticipant struct {
@@ -1052,9 +1055,25 @@ func workingSubagents(ctx context.Context, q *generated.Queries) (map[string]int
 	return working, nil
 }
 
+// listExtras are what the listing queries add to each conversation, read
+// in the transaction that lists them.
+type listExtras struct {
+	working  map[string]int64
+	sshHosts map[string]string
+}
+
+func listExtrasFor(ctx context.Context, q *generated.Queries) (listExtras, error) {
+	working, err := workingSubagents(ctx, q)
+	if err != nil {
+		return listExtras{}, err
+	}
+	hosts, err := sshHosts(ctx, q)
+	return listExtras{working: working, sshHosts: hosts}, err
+}
+
 // newConversationListItem assembles a list item from a conversation row and
 // the derived columns the list/search queries compute alongside it.
-func newConversationListItem(conv generated.Conversation, previewPacked string, maxSequenceID int64, participantsJSON string, subagentCount, runningBackgroundJobs int64, working map[string]int64) (ConversationListItem, error) {
+func newConversationListItem(conv generated.Conversation, previewPacked string, maxSequenceID int64, participantsJSON string, subagentCount, runningBackgroundJobs int64, extras listExtras) (ConversationListItem, error) {
 	participants, err := decodeParticipants(participantsJSON)
 	if err != nil {
 		return ConversationListItem{}, err
@@ -1068,7 +1087,8 @@ func newConversationListItem(conv generated.Conversation, previewPacked string, 
 		Participants:          participants,
 		SubagentCount:         subagentCount,
 		RunningBackgroundJobs: runningBackgroundJobs,
-		SubagentsWorking:      working[conv.ConversationID],
+		SubagentsWorking:      extras.working[conv.ConversationID],
+		SSHHost:               extras.sshHosts[conv.ConversationID],
 	}, nil
 }
 
@@ -1077,7 +1097,7 @@ func (db *DB) ListConversations(ctx context.Context, limit, offset int64) ([]Con
 	var items []ConversationListItem
 	err := db.pool.Rx(ctx, func(ctx context.Context, rx *Rx) error {
 		q := generated.New(rx.Conn())
-		working, err := workingSubagents(ctx, q)
+		extras, err := listExtrasFor(ctx, q)
 		if err != nil {
 			return err
 		}
@@ -1090,7 +1110,7 @@ func (db *DB) ListConversations(ctx context.Context, limit, offset int64) ([]Con
 		}
 		items = make([]ConversationListItem, len(rows))
 		for i, r := range rows {
-			item, err := newConversationListItem(r.Conversation, r.PreviewPacked, r.MaxSequenceID, r.ParticipantsJson, r.SubagentCount, r.RunningBackgroundJobs, working)
+			item, err := newConversationListItem(r.Conversation, r.PreviewPacked, r.MaxSequenceID, r.ParticipantsJson, r.SubagentCount, r.RunningBackgroundJobs, extras)
 			if err != nil {
 				return err
 			}
@@ -1106,7 +1126,7 @@ func (db *DB) ListAllConversations(ctx context.Context, limit, offset int64) ([]
 	var items []ConversationListItem
 	err := db.pool.Rx(ctx, func(ctx context.Context, rx *Rx) error {
 		q := generated.New(rx.Conn())
-		working, err := workingSubagents(ctx, q)
+		extras, err := listExtrasFor(ctx, q)
 		if err != nil {
 			return err
 		}
@@ -1119,7 +1139,7 @@ func (db *DB) ListAllConversations(ctx context.Context, limit, offset int64) ([]
 		}
 		items = make([]ConversationListItem, len(rows))
 		for i, r := range rows {
-			item, err := newConversationListItem(r.Conversation, r.PreviewPacked, r.MaxSequenceID, r.ParticipantsJson, r.SubagentCount, r.RunningBackgroundJobs, working)
+			item, err := newConversationListItem(r.Conversation, r.PreviewPacked, r.MaxSequenceID, r.ParticipantsJson, r.SubagentCount, r.RunningBackgroundJobs, extras)
 			if err != nil {
 				return err
 			}
@@ -1136,7 +1156,7 @@ func (db *DB) SearchConversations(ctx context.Context, query string, limit, offs
 	var items []ConversationListItem
 	err := db.pool.Rx(ctx, func(ctx context.Context, rx *Rx) error {
 		q := generated.New(rx.Conn())
-		working, err := workingSubagents(ctx, q)
+		extras, err := listExtrasFor(ctx, q)
 		if err != nil {
 			return err
 		}
@@ -1150,7 +1170,7 @@ func (db *DB) SearchConversations(ctx context.Context, query string, limit, offs
 		}
 		items = make([]ConversationListItem, len(rows))
 		for i, r := range rows {
-			item, err := newConversationListItem(r.Conversation, r.PreviewPacked, r.MaxSequenceID, r.ParticipantsJson, r.SubagentCount, r.RunningBackgroundJobs, working)
+			item, err := newConversationListItem(r.Conversation, r.PreviewPacked, r.MaxSequenceID, r.ParticipantsJson, r.SubagentCount, r.RunningBackgroundJobs, extras)
 			if err != nil {
 				return err
 			}
@@ -1167,7 +1187,7 @@ func (db *DB) SearchConversationsWithMessages(ctx context.Context, query string,
 	var items []ConversationListItem
 	err := db.pool.Rx(ctx, func(ctx context.Context, rx *Rx) error {
 		q := generated.New(rx.Conn())
-		working, err := workingSubagents(ctx, q)
+		extras, err := listExtrasFor(ctx, q)
 		if err != nil {
 			return err
 		}
@@ -1181,7 +1201,7 @@ func (db *DB) SearchConversationsWithMessages(ctx context.Context, query string,
 		}
 		items = make([]ConversationListItem, len(rows))
 		for i, r := range rows {
-			item, err := newConversationListItem(r.Conversation, r.PreviewPacked, r.MaxSequenceID, r.ParticipantsJson, r.SubagentCount, r.RunningBackgroundJobs, working)
+			item, err := newConversationListItem(r.Conversation, r.PreviewPacked, r.MaxSequenceID, r.ParticipantsJson, r.SubagentCount, r.RunningBackgroundJobs, extras)
 			if err != nil {
 				return err
 			}
@@ -1248,7 +1268,7 @@ func (db *DB) SearchConversationsFTS(ctx context.Context, query string, limit, o
 	var results []ConversationSearchResult
 	err := db.pool.Rx(ctx, func(ctx context.Context, rx *Rx) error {
 		q := generated.New(rx.Conn())
-		working, err := workingSubagents(ctx, q)
+		extras, err := listExtrasFor(ctx, q)
 		if err != nil {
 			return err
 		}
@@ -1264,7 +1284,7 @@ func (db *DB) SearchConversationsFTS(ctx context.Context, query string, limit, o
 		results = make([]ConversationSearchResult, len(convs))
 		convIDs := make([]string, len(convs))
 		for i, c := range convs {
-			item, err := newConversationListItem(c.Conversation, c.PreviewPacked, c.MaxSequenceID, c.ParticipantsJson, c.SubagentCount, c.RunningBackgroundJobs, working)
+			item, err := newConversationListItem(c.Conversation, c.PreviewPacked, c.MaxSequenceID, c.ParticipantsJson, c.SubagentCount, c.RunningBackgroundJobs, extras)
 			if err != nil {
 				return err
 			}
@@ -2510,6 +2530,16 @@ func (db *DB) ForkConversation(ctx context.Context, sourceConversationID string,
 		})
 		if err != nil {
 			return fmt.Errorf("failed to copy conversation tags: %w", err)
+		}
+		// The fork works where its source does: its cwd is a path there.
+		host, err := q.GetConversationSSHHost(ctx, sourceConversationID)
+		switch {
+		case err == nil:
+			if err := q.SetConversationSSHHost(ctx, generated.SetConversationSSHHostParams{ConversationID: conversationID, Host: host.Host, HostDir: host.HostDir}); err != nil {
+				return fmt.Errorf("failed to copy the conversation's SSH host: %w", err)
+			}
+		case !errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("failed to load the conversation's SSH host: %w", err)
 		}
 		// Copy the generation active at the fork point, renumbered to
 		// generation 1 in the fork. The new conversation keeps CreateConversation's

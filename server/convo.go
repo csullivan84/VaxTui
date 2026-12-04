@@ -102,9 +102,12 @@ type ConversationManager struct {
 	toolSet                *claudetool.ToolSet // created per-conversation when loop starts
 	server                 *Server
 	turnToolConfig         claudetool.ToolSetConfig
-	profileMention         func(context.Context, string) (*Profile, error)
-	profileModelService    func(string) (llm.Service, error)
-	profileTurn            bool // guarded by mu; the current turn has an override
+	// machinePrompt describes the SSH host the loop's tools work on, if any
+	// (sshHostPrompt): a system block after the stored prompt.
+	machinePrompt       string
+	profileMention      func(context.Context, string) (*Profile, error)
+	profileModelService func(string) (llm.Service, error)
+	profileTurn         bool // guarded by mu; the current turn has an override
 
 	subpub *subpub.SubPub[StreamResponse]
 	// streamPub mirrors per-conversation events to the server-wide /api/stream2
@@ -1584,7 +1587,10 @@ func (cm *ConversationManager) takeInjectable(ctx context.Context, generation ui
 		if err != nil {
 			return inj, fmt.Errorf("rebuild compacted history: %w", err)
 		}
-		inj.History, inj.System = history, system
+		cm.mu.Lock()
+		machinePrompt := cm.machinePrompt
+		cm.mu.Unlock()
+		inj.History, inj.System = history, withMachinePrompt(system, machinePrompt)
 	}
 	queued, err := cm.db.GetQueuedMessages(ctx, cm.conversationID)
 	if err != nil {
@@ -2601,6 +2607,13 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 
 	// Create tools for this conversation with the conversation's working directory
 	toolSetConfig.WorkingDir = cwd
+	// On an SSH host, cwd is there, and the tools take an ssh_target.
+	machine, hostDir, machinePrompt, err := cm.server.conversationMachine(context.Background(), conversationID, cwd)
+	if err != nil {
+		return fmt.Errorf("failed to load the conversation's machine: %w", err)
+	}
+	toolSetConfig.VM, toolSetConfig.HostDir = machine, hostDir
+	system = withMachinePrompt(system, machinePrompt)
 	toolSetConfig.ModelID = modelID
 	toolSetConfig.ConversationID = conversationID
 	toolSetConfig.ParentConversationID = conversationID // For subagent tool
@@ -2785,6 +2798,7 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 	cm.loopSourceRevision = sourceRevision
 	cm.toolSet = toolSet
 	cm.turnToolConfig = toolSetConfig
+	cm.machinePrompt = machinePrompt
 	// The cwd was read at the top of this function and baked into the toolset,
 	// but building one takes a while (DB reads, tool construction) and none of
 	// that happens under cm.mu — a SetCwd could have landed in between. It would
@@ -2857,6 +2871,15 @@ func (cm *ConversationManager) stopLoop() {
 // ResetLoop drops the in-memory LLM loop so the next turn hydrates from the DB.
 func (cm *ConversationManager) ResetLoop() {
 	cm.resetLoop(true)
+}
+
+// withMachinePrompt is the stored system prompt plus the block describing
+// the SSH host the tools work on, if any.
+func withMachinePrompt(system []llm.SystemContent, machinePrompt string) []llm.SystemContent {
+	if machinePrompt == "" {
+		return system
+	}
+	return append(slices.Clip(system), llm.SystemContent{Type: "text", Text: machinePrompt, Cache: true})
 }
 
 // resetLoop establishes a lifecycle boundary before cancelling the old loop.

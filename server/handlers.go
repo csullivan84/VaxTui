@@ -871,7 +871,8 @@ func (s *Server) decorateConversations(conversations []db.ConversationListItem) 
 	for i, item := range conversations {
 		conv := item.Conversation
 		cws := ConversationWithState{ConversationListItem: item, Working: conv.AgentWorking}
-		if conv.Cwd != nil {
+		// On an SSH host, cwd is a path there: this host's git knows nothing of it.
+		if conv.Cwd != nil && item.SSHHost == "" {
 			cwd := *conv.Cwd
 			entry, ok := gitEntries[cwd]
 			if !ok {
@@ -1009,6 +1010,7 @@ func (s *Server) registerConversationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/conversation/{id}/cwd", func(w http.ResponseWriter, r *http.Request) {
 		s.handleSetConversationCwd(w, r, r.PathValue("id"))
 	})
+	mux.HandleFunc("PUT /api/conversation/{id}/machine", s.handleMoveConversation)
 	mux.HandleFunc("POST /api/conversation/{id}/enable-compact-in-place", func(w http.ResponseWriter, r *http.Request) {
 		s.handleEnableCompactInPlace(w, r, r.PathValue("id"))
 	})
@@ -3600,6 +3602,15 @@ func (s *Server) handleSetConversationCwd(w http.ResponseWriter, r *http.Request
 	// on when the request landed.
 	if req.Cwd == "" || !filepath.IsAbs(req.Cwd) {
 		http.Error(w, "cwd must be an absolute path", http.StatusBadRequest)
+		return
+	}
+	// The directory checked below is this host's: a conversation on an SSH
+	// host moves there through its machine (handleMoveConversation).
+	if host, err := s.db.GetConversationSSHHost(ctx, conversationID); err != nil {
+		s.internalError(w, "Failed to load the conversation's machine", err, "conversationID", conversationID)
+		return
+	} else if host != nil {
+		http.Error(w, fmt.Sprintf("this conversation works on %s: change its directory there with Move to another machine", host.Host), http.StatusConflict)
 		return
 	}
 	cwd := filepath.Clean(req.Cwd)

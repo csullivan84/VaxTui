@@ -409,10 +409,12 @@ type Server struct {
 	modelProviders *modelproviders.Manager
 	// streamStageHook, when set by a test, runs at named points of the legacy
 	// conversation stream's setup ("snapshot-read", "subscribed").
-	streamStageHook     func(stage string)
-	db                  *db.DB
-	llmManager          LLMProvider
-	toolSetConfig       claudetool.ToolSetConfig
+	streamStageHook func(stage string)
+	db              *db.DB
+	llmManager      LLMProvider
+	toolSetConfig   claudetool.ToolSetConfig
+	// sshHosts serves conversations working on SSH hosts (ssh_hosts.go).
+	sshHosts            sshHostState
 	activeConversations map[string]*ConversationManager
 	// Serialize fallback delivery with Stop so a late completion cannot
 	// restart a parent whose queue was just cleared.
@@ -595,6 +597,16 @@ func NewServer(database *db.DB, llmManager LLMProvider, toolSetConfig claudetool
 		panic(fmt.Errorf("init terminal sessions in %s: %w", termDir, terr))
 	}
 	s.terminals = ts
+
+	// SSH control sockets too; in tests, a short unique directory.
+	s.sshHosts.dir = filepath.Join(os.TempDir(), "shelley-ssh-"+rand.Text()[:6])
+	if DBPath != "" {
+		dbDir, err := filepath.Abs(filepath.Dir(DBPath))
+		if err != nil {
+			panic(fmt.Errorf("resolve db directory: %w", err))
+		}
+		s.sshHosts.dir = filepath.Join(dbDir, "ssh")
+	}
 
 	// The secrets key sits beside the database (server/secrets.go), so a
 	// copy of the database alone holds no secret.

@@ -256,6 +256,16 @@ func (s *Server) handleDistillNewGeneration(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Source conversation not found", http.StatusNotFound)
 		return
 	}
+	// A directory from the UI's picker is this host's.
+	if req.Cwd != "" && req.Cwd != derefString(sourceConv.Cwd) {
+		if host, err := s.db.GetConversationSSHHost(ctx, req.SourceConversationID); err != nil {
+			s.internalError(w, "Failed to load the conversation's machine", err)
+			return
+		} else if host != nil {
+			http.Error(w, fmt.Sprintf("this conversation works on %s: change its directory there with Move to another machine", host.Host), http.StatusConflict)
+			return
+		}
+	}
 	// The guidance goes to the model with the conversation.
 	if req.Instructions != "" && !s.extractMessageSecrets(w, r, req.SourceConversationID, &req.Instructions, req.KeepFoundSecrets) {
 		return
