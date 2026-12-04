@@ -724,10 +724,15 @@ func RunSlashCommandHook(input SlashCommandHookInput) SlashCommandHookResult {
 	return SlashCommandHookResult{Handled: true, Message: out}
 }
 
-// defaultHooksDir is $HOME/.config/shelley/hooks, or "" if $HOME is
-// not set. Resolved on each call so that, e.g., a test that swaps
-// $HOME locally still sees its change.
+// defaultHooksDir is $SHELLEY_HOOKS_DIR when set, else
+// $HOME/.config/shelley/hooks, or "" if $HOME is not set. Resolved on each
+// call so that, e.g., a test that swaps $HOME locally still sees its change.
+// The deploy rehearsal points SHELLEY_HOOKS_DIR at an empty directory, so a
+// rehearsal on a copy of the live database runs none of the owner's hooks.
 func defaultHooksDir() string {
+	if dir := os.Getenv("SHELLEY_HOOKS_DIR"); dir != "" {
+		return dir
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return ""

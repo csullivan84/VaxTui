@@ -1378,3 +1378,27 @@ func TestSystemPromptListsMCPServers(t *testing.T) {
 		}
 	}
 }
+
+// SHELLEY_HOOKS_DIR picks the hooks that run, which lets the deploy
+// rehearsal run with an empty directory instead of the owner's hooks.
+func TestHooksDirFromEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	dumpFile := filepath.Join(t.TempDir(), "end-of-turn.json")
+	script := "#!/bin/sh\ncat > " + dumpFile + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "end-of-turn"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELLEY_HOOKS_DIR", dir)
+	if err := RunEndOfTurnHookIn(defaultHooksDir(), EndOfTurnHookInput{ConversationID: "conv-env"}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(dumpFile); err != nil || !strings.Contains(string(data), `"conversation_id":"conv-env"`) {
+		t.Fatalf("the hook in SHELLEY_HOOKS_DIR did not run: %q, %v", data, err)
+	}
+
+	t.Setenv("SHELLEY_HOOKS_DIR", "")
+	t.Setenv("HOME", t.TempDir())
+	if got, want := defaultHooksDir(), filepath.Join(os.Getenv("HOME"), ".config", "shelley", "hooks"); got != want {
+		t.Fatalf("without SHELLEY_HOOKS_DIR the hooks dir is %q, want %q", got, want)
+	}
+}
