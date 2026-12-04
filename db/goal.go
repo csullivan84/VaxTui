@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"shelley.exe.dev/db/generated"
 	"shelley.exe.dev/llm"
@@ -36,8 +37,18 @@ type Goal struct {
 	// Evidence is the agent's goal_done claim, checked after its turn ends.
 	Evidence string `json:"evidence,omitempty"`
 	// Waiting names the delegated work an active goal waits for before its
-	// next step: a background job or a subagent.
-	Waiting string `json:"waiting,omitempty"`
+	// next step: a background job or a subagent. WaitingIDs are its job and
+	// conversation IDs, and WaitingSince is when the goal started waiting.
+	Waiting      string    `json:"waiting,omitempty"`
+	WaitingIDs   []string  `json:"waiting_ids,omitempty"`
+	WaitingSince time.Time `json:"waiting_since,omitzero"`
+	// WaitLimit is how many minutes the goal waits before it stops waiting
+	// on that work, which it then ignores (WaitIgnored), and gives the agent
+	// a turn; 0 waits for good. WaitExpired names the work it last stopped
+	// waiting on.
+	WaitLimit   float64  `json:"wait_limit_minutes,omitempty"`
+	WaitIgnored []string `json:"wait_ignored,omitempty"`
+	WaitExpired string   `json:"wait_expired,omitempty"`
 	// ReviewerModel names the background model a check runs on. It is set
 	// only while checking, and only when a background model is set.
 	ReviewerModel string `json:"reviewer_model,omitempty"`

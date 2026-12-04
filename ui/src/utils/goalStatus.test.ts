@@ -119,3 +119,29 @@ assert.equal(
 assert.equal(goalAnnouncement(goal({ status: "checking" }), goal({ generation: 2 })), "Goal set.");
 
 console.log("goalStatus tests passed");
+
+// A goal that stops waiting on work after its wait limit says so once; the
+// wait ending on its own is not spoken.
+const waitingOnDev = goal({ waiting: "background job: npm run dev", wait_limit_minutes: 30 });
+assert.equal(
+  goalAnnouncement(
+    waitingOnDev,
+    goal({ turns: 3, wait_limit_minutes: 30, wait_expired: "background job: npm run dev" }),
+  ),
+  "Goal stopped waiting on background job: npm run dev after 30 minutes.",
+);
+assert.equal(
+  goalAnnouncement(
+    goal({ waiting: "subagent s", wait_limit_minutes: 1 }),
+    goal({ wait_limit_minutes: 1, wait_expired: "subagent s" }),
+  ),
+  "Goal stopped waiting on subagent s after 1 minute.",
+);
+assert.equal(goalAnnouncement(waitingOnDev, goal({ turns: 3, wait_limit_minutes: 30 })), null);
+assert.equal(
+  goalAnnouncement(
+    goal({ wait_expired: "background job: npm run dev", wait_limit_minutes: 30 }),
+    goal({ turns: 3, wait_expired: "background job: npm run dev", wait_limit_minutes: 30 }),
+  ),
+  null,
+);

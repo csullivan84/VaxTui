@@ -64,20 +64,34 @@ var FlagAskShelleySearch = featureflags.Register(featureflags.Flag{
 	Default:     false,
 })
 
+// FlagGoalWaitLimitMinutes bounds how long a goal waits on delegated work
+// (a background job or a subagent) that never ends, such as a dev server.
+var FlagGoalWaitLimitMinutes = featureflags.Register(featureflags.Flag{
+	Name:        "goal-wait-limit-minutes",
+	Description: "Minutes a /goal waits on a background job or subagent before it stops waiting and gives the agent a turn; the work keeps running. Each time costs one goal turn (a model request). 0 is off.",
+	Default:     0.0,
+})
+
 // flagOn reports whether the boolean flag f is on: its stored override, or
 // else its default.
 func (s *Server) flagOn(ctx context.Context, f featureflags.Flag) (bool, error) {
+	return flagValue[bool](ctx, s, f)
+}
+
+// flagValue returns flag f's stored override, or else its default.
+func flagValue[T any](ctx context.Context, s *Server, f featureflags.Flag) (T, error) {
+	var v T
 	overrides, err := s.db.GetAllFeatureFlagOverrides(ctx)
 	if err != nil {
-		return false, err
+		return v, err
 	}
 	raw, ok := overrides[f.Name]
 	if !ok {
-		return f.Default == true, nil
+		v, _ = f.Default.(T)
+		return v, nil
 	}
-	var on bool
-	if err := json.Unmarshal([]byte(raw), &on); err != nil {
-		return false, fmt.Errorf("feature flag %s: %w", f.Name, err)
+	if err := json.Unmarshal([]byte(raw), &v); err != nil {
+		return v, fmt.Errorf("feature flag %s: %w", f.Name, err)
 	}
-	return on, nil
+	return v, nil
 }

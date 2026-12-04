@@ -593,6 +593,47 @@ func TestGoalWaitsVisiblyOnDelegatedWork(t *testing.T) {
 	}
 }
 
+// With a wait limit, a goal waiting on a job that never ends stops waiting
+// on it once the limit passes and gives the agent a turn that says so; the
+// job keeps running and the goal never waits on it again.
+func TestGoalStopsWaitingAfterTheLimit(t *testing.T) {
+	t.Parallel()
+	server, database, _ := newTestServer(t)
+	if err := database.SetFeatureFlagOverride(t.Context(), FlagGoalWaitLimitMinutes.Name, "0.001"); err != nil {
+		t.Fatal(err)
+	}
+	id := newGoalConversation(t, database)
+	if err := server.recordBackgroundJob(t.Context(), claudetool.BackgroundJob{ID: "dev", ConversationID: id, Command: "npm run dev"}); err != nil {
+		t.Fatal(err)
+	}
+	postChatMessage(t, server, id, "/goal echo: working")
+	g := waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalPaused })
+	if g.Reason != fmt.Sprintf("turn limit, %d turns", goalTurnLimit) || g.WaitExpired != "background job: npm run dev" || !slices.Equal(g.WaitIgnored, []string{"dev"}) {
+		t.Fatalf("goal = %+v, want it run to the turn limit after it stopped waiting on the job", g)
+	}
+	kinds, texts := goalNotices(t, database, id)
+	stopped := 0
+	for i, text := range texts {
+		if kinds[i] == goalNoticeContinue && strings.Contains(text, "stopped waiting on background job: npm run dev, which still runs after 0.001 minutes") {
+			stopped++
+		}
+	}
+	if stopped != 1 {
+		t.Fatalf("notices = %q, want one that stopped waiting on the job", texts)
+	}
+	var running []generated.BackgroundJob
+	if err := database.Queries(t.Context(), func(q *generated.Queries) (err error) {
+		running, err = q.ListRunningBackgroundJobs(t.Context(), id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(running) != 1 {
+		t.Fatalf("running jobs = %+v, want the job still running", running)
+	}
+	waitForGoalSettled(t, server, id)
+}
+
 // gatedVerify starts a goal whose verify command blocks until release is
 // called, in a new conversation. It returns the conversation and the verify
 // command's process id once the check runs. The command opens the gate

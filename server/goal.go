@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -335,14 +336,18 @@ var (
 )
 
 func (s *Server) startGoal(ctx context.Context, cm *ConversationManager, service llm.Service, modelID string, cmd goalCommand) error {
+	waitLimit, err := flagValue[float64](ctx, s, FlagGoalWaitLimitMinutes)
+	if err != nil {
+		return err
+	}
 	var hadTool bool
-	_, err := cm.writeGoalIdle(ctx, func(o *db.ConversationOptions) bool {
+	_, err = cm.writeGoalIdle(ctx, func(o *db.ConversationOptions) bool {
 		hadTool = goalHasTool(o.Goal)
 		generation := 1
 		if o.Goal != nil {
 			generation = o.Goal.Generation + 1
 		}
-		o.Goal = &db.Goal{Objective: cmd.objective, Verify: cmd.verify, Status: db.GoalActive, Limit: goalTurnLimit, Generation: generation}
+		o.Goal = &db.Goal{Objective: cmd.objective, Verify: cmd.verify, Status: db.GoalActive, Limit: goalTurnLimit, Generation: generation, WaitLimit: waitLimit}
 		return true
 	})
 	if err != nil {
@@ -365,11 +370,16 @@ func (s *Server) resumeGoal(ctx context.Context, cm *ConversationManager, servic
 	if cm.IsAgentWorking() {
 		return errAgentWorking
 	}
+	waitLimit, err := flagValue[float64](ctx, s, FlagGoalWaitLimitMinutes)
+	if err != nil {
+		return err
+	}
 	opts, changed, err := cm.writeGoal(ctx, func(o *db.ConversationOptions) bool {
 		if o.Goal == nil || o.Goal.Status != db.GoalPaused {
 			return false
 		}
 		o.Goal.Status, o.Goal.Reason, o.Goal.Evidence, o.Goal.Waiting, o.Goal.Turns = db.GoalActive, "", "", "", 0
+		o.Goal.WaitLimit = waitLimit
 		o.Goal.Generation++
 		return true
 	})
@@ -552,16 +562,25 @@ func (s *Server) afterGoalTurn(conversationID string) {
 	if cm.IsAgentWorking() || cm.loopWillRunTurn() {
 		return
 	}
+	g := cm.goal()
+	if g == nil || g.Status != db.GoalActive {
+		return
+	}
 	// Work the agent is waiting on wakes it again; check after that turn.
-	// The goal says what it waits for, since that can take long.
-	waiting, err := s.goalWaitingOn(ctx, conversationID)
+	// The goal says what it waits for, since that can take long, and with
+	// a wait limit it stops waiting on that work once the limit passes.
+	waiting, waitingIDs, err := s.goalWaitingOn(ctx, conversationID, g.WaitIgnored)
 	if err != nil {
 		cm.logger.Error("Failed to check delegated work for the goal", "error", err)
 		return
 	}
+	expired := ""
 	if waiting != "" {
-		s.setGoalWaiting(ctx, cm, waiting)
-		return
+		if g.WaitLimit <= 0 || g.Waiting == "" || time.Since(g.WaitingSince) < goalWaitLimit(g) {
+			s.setGoalWaiting(ctx, cm, waiting, waitingIDs)
+			return
+		}
+		expired = waiting
 	}
 	if !s.takeGoalArm(conversationID) {
 		return
@@ -572,10 +591,6 @@ func (s *Server) afterGoalTurn(conversationID string) {
 			s.endGoalStep(cm)
 		}
 	}()
-	g := cm.goal()
-	if g == nil || g.Status != db.GoalActive {
-		return
-	}
 	stop, err := s.goalTurnStop(ctx, conversationID)
 	if err != nil {
 		cm.logger.Error("Failed to read how the goal's turn ended", "error", err)
@@ -595,6 +610,10 @@ func (s *Server) afterGoalTurn(conversationID string) {
 		}
 		o.Goal.Turns++
 		o.Goal.Waiting = ""
+		if expired != "" {
+			o.Goal.WaitIgnored = append(o.Goal.WaitIgnored, waitingIDs...)
+			o.Goal.WaitExpired = expired
+		}
 		if o.Goal.Evidence != "" {
 			o.Goal.Status = db.GoalChecking
 			o.Goal.ReviewerModel = reviewer
@@ -614,11 +633,28 @@ func (s *Server) afterGoalTurn(conversationID string) {
 		s.startGoalCheck(cm, *g)
 	case g.Turns >= g.Limit:
 		s.pauseGoalAfterTurn(ctx, cm, g.Generation, fmt.Sprintf("turn limit, %d turns", g.Limit))
+	case expired != "":
+		after := goalWaitMinutes(g)
+		s.sendGoalNotice(ctx, cm, g.Generation, goalNoticeContinue,
+			fmt.Sprintf("[Goal: turn %d of %d] The goal stopped waiting on %s, which still runs after %s; it keeps running. Continue toward the goal without waiting for it. Call goal_done with the evidence when it is fully met.", g.Turns+1, g.Limit, expired, after),
+			fmt.Sprintf("Goal stopped waiting on %s after %s. Goal continues: turn %d of %d.", expired, after, g.Turns+1, g.Limit))
 	default:
 		s.sendGoalNotice(ctx, cm, g.Generation, goalNoticeContinue,
 			fmt.Sprintf("[Goal: turn %d of %d] Continue toward the goal. Call goal_done with the evidence when it is fully met.", g.Turns+1, g.Limit),
 			fmt.Sprintf("Goal continues: turn %d of %d.", g.Turns+1, g.Limit))
 	}
+}
+
+func goalWaitLimit(g *db.Goal) time.Duration {
+	return time.Duration(g.WaitLimit * float64(time.Minute))
+}
+
+// goalWaitMinutes is the goal's wait limit in words, such as "30 minutes".
+func goalWaitMinutes(g *db.Goal) string {
+	if g.WaitLimit == 1 {
+		return "1 minute"
+	}
+	return strconv.FormatFloat(g.WaitLimit, 'f', -1, 64) + " minutes"
 }
 
 // recheckGoal runs afterGoalTurn for the top-level conversation above
@@ -643,19 +679,54 @@ func (s *Server) recheckGoal(conversationID string) {
 	}
 }
 
-// goalWaitingOn names the delegated work conversationID waits on, or "".
-func (s *Server) goalWaitingOn(ctx context.Context, conversationID string) (string, error) {
+// goalWaitingOn names the delegated work conversationID waits on, or "",
+// and the IDs of its jobs and subagents. It does not wait on the jobs and
+// subagents in ignore.
+func (s *Server) goalWaitingOn(ctx context.Context, conversationID string, ignore []string) (string, []string, error) {
 	held, err := s.hasActiveDelegatedWork(ctx, conversationID)
 	if err != nil || !held {
-		return "", err
+		return "", nil, err
 	}
 	var jobs []generated.BackgroundJob
 	if err := s.db.Queries(ctx, func(q *generated.Queries) (err error) {
 		jobs, err = q.ListRunningBackgroundJobs(ctx, conversationID)
 		return err
 	}); err != nil {
-		return "", err
+		return "", nil, err
 	}
+	children, err := s.db.GetSubagents(ctx, conversationID)
+	if err != nil {
+		return "", nil, err
+	}
+	children = slices.DeleteFunc(children, func(c generated.Conversation) bool { return !isDelegatedSubagent(c) })
+	ignored := false
+	jobs = slices.DeleteFunc(jobs, func(j generated.BackgroundJob) bool {
+		skip := slices.Contains(ignore, j.JobID)
+		ignored = ignored || skip
+		return skip
+	})
+	children = slices.DeleteFunc(children, func(c generated.Conversation) bool {
+		skip := slices.Contains(ignore, c.ConversationID)
+		ignored = ignored || skip
+		return skip
+	})
+	var ids []string
+	for _, j := range jobs {
+		ids = append(ids, j.JobID)
+	}
+	for _, c := range children {
+		ids = append(ids, c.ConversationID)
+	}
+	what := goalWaitingWhat(jobs, children)
+	if what == "delegated work" && ignored {
+		return "", nil, nil // what holds it is work the goal stopped waiting on
+	}
+	return what, ids, nil
+}
+
+// goalWaitingWhat names the first of jobs, else of children, the work a
+// goal waits on.
+func goalWaitingWhat(jobs []generated.BackgroundJob, children []generated.Conversation) string {
 	if len(jobs) > 0 {
 		command := jobs[0].Command
 		if line, _, cut := strings.Cut(command, "\n"); cut {
@@ -665,15 +736,10 @@ func (s *Server) goalWaitingOn(ctx context.Context, conversationID string) (stri
 			command = command[:80] + "…"
 		}
 		if len(jobs) > 1 {
-			return fmt.Sprintf("%d background jobs, the first: %s", len(jobs), command), nil
+			return fmt.Sprintf("%d background jobs, the first: %s", len(jobs), command)
 		}
-		return "background job: " + command, nil
+		return "background job: " + command
 	}
-	children, err := s.db.GetSubagents(ctx, conversationID)
-	if err != nil {
-		return "", err
-	}
-	children = slices.DeleteFunc(children, func(c generated.Conversation) bool { return !isDelegatedSubagent(c) })
 	slices.SortStableFunc(children, func(a, b generated.Conversation) int {
 		switch {
 		case a.AgentWorking == b.AgentWorking:
@@ -684,21 +750,34 @@ func (s *Server) goalWaitingOn(ctx context.Context, conversationID string) (stri
 		return 1
 	})
 	if len(children) > 0 && children[0].Slug != nil {
-		return "subagent " + *children[0].Slug, nil
+		return "subagent " + *children[0].Slug
 	}
-	return "delegated work", nil
+	return "delegated work"
 }
 
-// setGoalWaiting records what the active goal waits on.
-func (s *Server) setGoalWaiting(ctx context.Context, cm *ConversationManager, waiting string) {
-	if _, _, err := cm.writeGoal(ctx, func(o *db.ConversationOptions) bool {
-		if o.Goal == nil || o.Goal.Status != db.GoalActive || o.Goal.Waiting == waiting {
+// setGoalWaiting records what the active goal waits on. When it starts
+// waiting with a wait limit, it checks the goal again once the limit passes.
+func (s *Server) setGoalWaiting(ctx context.Context, cm *ConversationManager, waiting string, ids []string) {
+	started := false
+	opts, _, err := cm.writeGoal(ctx, func(o *db.ConversationOptions) bool {
+		if o.Goal == nil || o.Goal.Status != db.GoalActive || (o.Goal.Waiting == waiting && slices.Equal(o.Goal.WaitingIDs, ids)) {
 			return false
 		}
-		o.Goal.Waiting = waiting
+		if o.Goal.Waiting == "" {
+			o.Goal.WaitingSince = time.Now()
+			started = true
+		}
+		o.Goal.Waiting, o.Goal.WaitingIDs = waiting, ids
 		return true
-	}); err != nil {
+	})
+	if err != nil {
 		cm.logger.Error("Failed to record what the goal waits on", "error", err)
+		return
+	}
+	if started && opts.Goal.WaitLimit > 0 {
+		// A later wait or a new goal makes this a no-op: afterGoalTurn
+		// reads the limit against the goal's own WaitingSince.
+		time.AfterFunc(goalWaitLimit(opts.Goal), func() { s.afterGoalTurn(cm.conversationID) })
 	}
 }
 

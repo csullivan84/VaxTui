@@ -11,6 +11,9 @@ export interface Goal {
   generation: number;
   // What an active goal is waiting for, such as "background job: npm run dev".
   waiting?: string;
+  // With a wait limit (minutes), the work the goal last stopped waiting on.
+  wait_limit_minutes?: number;
+  wait_expired?: string;
   // The background model a check runs on, when it is not the conversation's.
   reviewer_model?: string;
 }
@@ -54,7 +57,8 @@ function goalStatusLabel(goal: Goal): string {
 }
 
 // What to announce when a conversation's goal changes from prev to next: a
-// stop, a check, an acceptance, a rejection, a pause, a resume or a new wait.
+// stop, a check, an acceptance, a rejection, a pause, a resume, a new wait or
+// a wait given up at the wait limit.
 // Turn counts are not announced, and neither is a goal first seen (prev null),
 // as when a conversation loads.
 export function goalAnnouncement(prev: Goal | null, next: Goal | null): string | null {
@@ -69,6 +73,11 @@ export function goalAnnouncement(prev: Goal | null, next: Goal | null): string |
   if (prev.status === next.status) {
     if (sameGoal && next.status === "active" && !prev.waiting && next.waiting) {
       return `Goal waiting on ${next.waiting}.`;
+    }
+    if (sameGoal && next.wait_expired && next.wait_expired !== prev.wait_expired) {
+      const minutes =
+        next.wait_limit_minutes === 1 ? "1 minute" : `${next.wait_limit_minutes} minutes`;
+      return `Goal stopped waiting on ${next.wait_expired} after ${minutes}.`;
     }
     return null;
   }
