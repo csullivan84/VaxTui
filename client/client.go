@@ -451,14 +451,12 @@ func turnResult(cc *clientConfig, client *http.Client, baseURL, conversationID s
 }
 
 // lastSequenceID is the sequence id of the conversation's last row, 0 if it
-// has none.
+// has none. It reads the newest page only (?tail=1), whose max_sequence_id
+// covers any bookkeeping rows after the newest visible message.
 func lastSequenceID(cc *clientConfig, client *http.Client, baseURL, conversationID string) (int64, error) {
-	snapshot, err := fetchConversationSnapshot(cc, client, baseURL, conversationID)
-	var last int64
-	for _, msg := range snapshot.Messages {
-		last = max(last, msg.SequenceID)
-	}
-	return last, err
+	var page streamResponseWire
+	err := cc.doJSON(client, http.MethodGet, baseURL+"/api/conversation/"+conversationID+"?tail=1", nil, &page)
+	return page.MaxSequenceID, err
 }
 
 // goalCommandResult describes the reply a /goal command recorded after row
@@ -702,9 +700,10 @@ func cmdArchive(cc *clientConfig, args []string) {
 // --- Wire types for JSON parsing ---
 
 type streamResponseWire struct {
-	Messages     []messageWire   `json:"messages"`
-	Conversation json.RawMessage `json:"conversation"`
-	Heartbeat    bool            `json:"heartbeat"`
+	Messages      []messageWire   `json:"messages"`
+	Conversation  json.RawMessage `json:"conversation"`
+	Heartbeat     bool            `json:"heartbeat"`
+	MaxSequenceID int64           `json:"max_sequence_id"`
 }
 
 type messageWire struct {

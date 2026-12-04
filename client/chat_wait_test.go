@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"shelley.exe.dev/db"
+	"shelley.exe.dev/llm"
 )
 
 // chat -wait reports how the turn ended: its status, error type, the reply
@@ -103,5 +106,39 @@ func TestGoalCommandResultIsTheRecordedReply(t *testing.T) {
 	}
 	if result.Status != "done" || !strings.Contains(strings.ToLower(result.Reply), "goal") {
 		t.Fatalf("result = %+v, want the goal status reply", result)
+	}
+}
+
+// The row chat -c -wait counts from is the conversation's last, a
+// bookkeeping row after the newest reply included, and 0 before any row.
+func TestLastSequenceIDIsTheLastRow(t *testing.T) {
+	database, cc, httpClient, baseURL := newRealServer(t)
+	conv, err := database.CreateConversation(t.Context(), nil, true, nil, nil, db.ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last, err := lastSequenceID(cc, httpClient, baseURL, conv.ConversationID); err != nil || last != 0 {
+		t.Fatalf("empty conversation: last = %d, %v; want 0", last, err)
+	}
+
+	var resp map[string]any
+	body := buildChatRequestBody("echo: first", "predictable", t.TempDir(), true, "")
+	if err := cc.doJSON(httpClient, http.MethodPost, baseURL+"/api/conversations/new", body, &resp); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := resp["conversation_id"].(string)
+	if _, err := waitForEndOfTurn(cc, httpClient, baseURL, id, 0); err != nil {
+		t.Fatal(err)
+	}
+	slug, err := database.CreateSlugMessage(t.Context(), id, []llm.PurposedUsage{{Purpose: "slug", Usage: llm.Usage{InputTokens: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := lastSequenceID(cc, httpClient, baseURL, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last != slug.SequenceID {
+		t.Fatalf("last = %d, want the trailing slug row's %d", last, slug.SequenceID)
 	}
 }
