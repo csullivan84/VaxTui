@@ -502,6 +502,7 @@ test.describe("conversation drawer startup and app bar", () => {
     page,
   }) => {
     await setPageFeatureFlag(page, "ask-shelley-search", true);
+    const spoken = await captureAnnouncements(page);
     await page.setViewportSize({ width: 390, height: 844 });
     const match = conversation("needle-match");
     match.search_snippet = "Supporting passage";
@@ -544,6 +545,8 @@ test.describe("conversation drawer startup and app bar", () => {
     releaseChat();
     await expect(page).toHaveURL(/\/c\/ask-shelley-fixture$/);
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect.poll(spoken).toContain("Asking Shelley about needle.");
+    await expect(page.getByTestId("message-input")).toBeFocused();
     expect(searchPayload).toEqual({
       q: "needle",
       matches: [
