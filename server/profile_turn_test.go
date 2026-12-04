@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"shelley.exe.dev/db"
+	"shelley.exe.dev/db/generated"
 	"shelley.exe.dev/llm"
 )
 
@@ -269,6 +271,84 @@ func TestProfileMentionQueuedFailureIsVisible(t *testing.T) {
 	if len(queuedMessages(t, e.database, id)) != 0 ||
 		!userMessageRowExists(t, e.database, id, "ordinary followup") {
 		t.Fatal("cancelling the failed message must unblock the queue")
+	}
+}
+
+// A +Profile message queued behind a plain one is not set up until its own
+// turn boundary: a profile that cannot start is warned about once, when the
+// plain message's turn ends, not while that turn runs and again after it.
+func TestProfileMentionQueuedFailureWaitsForItsTurn(t *testing.T) {
+	e := newProfileEnv(t)
+	t.Cleanup(func() { stopActiveConversationLoops(e.srv) })
+	gate := &profileGate{Service: e.ps, started: make(chan struct{}), release: make(chan struct{})}
+	e.srv.llmManager.(*twoModelLLMManager).service = gate
+	e.want(201, "POST", "/api/profiles", `{"name":"Probe"}`)
+	e.want(201, "POST", "/api/profiles", `{"name":"Unavailable","model":"model-b"}`)
+	var created struct {
+		ConversationID string `json:"conversation_id"`
+	}
+	body := e.want(201, "POST", "/api/conversations/new", `{"message":"+Probe hold","cwd":"`+t.TempDir()+`"}`)
+	if err := json.Unmarshal([]byte(body), &created); err != nil {
+		t.Fatal(err)
+	}
+	id := created.ConversationID
+	select {
+	case <-gate.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("profile request did not start")
+	}
+	manager, err := e.srv.getOrCreateConversationManager(t.Context(), id, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.loopLifecycleMu.Lock()
+	resolve := manager.profileModelService
+	manager.profileModelService = func(model string) (llm.Service, error) {
+		if model == "model-b" {
+			return nil, fmt.Errorf("model-b is unavailable")
+		}
+		return resolve(model)
+	}
+	manager.loopLifecycleMu.Unlock()
+
+	path := "/api/conversation/" + id
+	e.want(202, "POST", path+"/chat", `{"message":"ordinary first","queue":true}`)
+	e.want(202, "POST", path+"/chat", `{"message":"+Unavailable hello","queue":true}`)
+	close(gate.release)
+
+	isWarning := func(row generated.Message) bool {
+		return row.Type == string(db.MessageTypeWarning) && row.UserData != nil &&
+			strings.Contains(*row.UserData, "model-b is unavailable")
+	}
+	// The plain message's turn runs and ends; then the blocked one warns.
+	waitFor(t, 10*time.Second, func() bool {
+		rows := listMessages(t, e.database, id)
+		ended := false
+		for _, row := range rows {
+			if row.Type == "agent" && row.LlmData != nil && strings.Contains(*row.LlmData, `"EndOfTurn":true`) &&
+				userMessageRowExists(t, e.database, id, "ordinary first") {
+				ended = true
+			}
+		}
+		return ended && slices.ContainsFunc(rows, isWarning) && !manager.IsAgentWorking()
+	})
+	e.srv.settleTurnEnds(id)
+	var lastEnd int64
+	var warnings []int64
+	for _, row := range listMessages(t, e.database, id) {
+		if row.Type == "agent" && row.LlmData != nil && strings.Contains(*row.LlmData, `"EndOfTurn":true`) {
+			lastEnd = row.SequenceID
+		}
+		if isWarning(row) {
+			warnings = append(warnings, row.SequenceID)
+		}
+	}
+	if len(warnings) != 1 || warnings[0] < lastEnd {
+		t.Fatalf("warnings at %v, last turn end at %d: want one, after the plain turn", warnings, lastEnd)
+	}
+	q := queuedMessages(t, e.database, id)
+	if len(q) != 1 || userMessageRowExists(t, e.database, id, "+Unavailable hello") {
+		t.Fatalf("the blocked message must stay queued: %+v", q)
 	}
 }
 

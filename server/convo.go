@@ -1935,6 +1935,12 @@ func (cm *ConversationManager) feedQueued(ctx context.Context, queued []db.Queue
 			return err
 		}
 		run, err := cm.prepareProfileTurn(ctx, raw, qm.UserData)
+		if err != nil && len(messages) > 0 {
+			// This batch would not feed it anyway: a message that fails to
+			// prepare is a +Profile one, with a turn of its own. It is tried,
+			// and its failure reported, when the turn ahead of it ends.
+			break
+		}
 		if err != nil {
 			warning := fmt.Sprintf("Queued message could not start: %v. Fix its profile or cancel the queued message to continue.", err)
 			return errors.Join(err, cm.recordWarning(ctx, warning))
