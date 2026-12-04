@@ -328,7 +328,7 @@ func (b *BashTool) makeBashCommand(command, wd string, log *os.File, exitPath st
 	env = append(env, b.Env.Environ(cmd.Dir)...)
 	cmd.Env = env
 	if b.ReadOnly {
-		return cmd, b.sandbox(cmd, wd)
+		return cmd, b.sandbox(cmd, wd, exitPath)
 	}
 	return cmd, nil
 }

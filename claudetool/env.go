@@ -35,6 +35,9 @@ type ShelleyEnv struct {
 	// Socket is the shelley server's Unix socket, exposed as SHELLEY_SOCKET
 	// so `shelley client` and `shelley mcp` reach this server.
 	Socket string
+	// WebSocket is the web UI's Unix socket when the server runs with
+	// -listen-unix. It is not exported; a read-only bash blocks it.
+	WebSocket string
 	// BinDir is the directory of the running shelley binary. It goes on
 	// PATH before the server's own, so `shelley secret`, `shelley client` and `shelley mcp` run
 	// this build, which a host may not have on PATH at all.

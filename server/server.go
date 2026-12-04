@@ -466,6 +466,7 @@ type Server struct {
 	// secrets holds the secrets taken out of user messages.
 	secrets     *secretStore
 	listenPort  int    // TCP port the server is listening on
+	webSocket   string // the web UI's Unix socket with -listen-unix
 	socketPath  string // Unix socket the server listens on, or ""
 	terminals   *TerminalSessions
 	mcp         *mcp.Manager
@@ -1238,6 +1239,7 @@ func (s *Server) getOrCreateConversationManager(ctx context.Context, conversatio
 		manager.userEmail = userEmail
 		manager.serverPort = s.listenPort
 		manager.serverSocket = s.socketPath
+		manager.serverWebSocket = s.webSocket
 		manager.keepRecentTokens = s.keepRecentTokens()
 		switch role {
 		case roleSubagent:
@@ -2348,6 +2350,9 @@ func (s *Server) StartWithListeners(tcpListener net.Listener, socketPath string)
 		listenURL = fmt.Sprintf("http://localhost:%d", actualPort)
 	}
 	s.listenPort = actualPort
+	if addr, ok := tcpListener.Addr().(*net.UnixAddr); ok {
+		s.webSocket = addr.Name
+	}
 
 	// Recover before requests or resumed turns can report the same jobs.
 	if err := s.recoverBackgroundJobs(context.Background()); err != nil {

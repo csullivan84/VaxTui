@@ -7,7 +7,7 @@ import (
 	"runtime"
 )
 
-func readOnlyArgv(argv []string, wd string, env ShelleyEnv) ([]string, error) {
+func readOnlyArgv(argv []string, wd, exitPath string, env ShelleyEnv) ([]string, error) {
 	return nil, fmt.Errorf("read-only bash has no write sandbox on %s", runtime.GOOS)
 }
 

@@ -137,6 +137,7 @@ type ConversationManager struct {
 	userEmail             string // exe.dev auth email, from X-ExeDev-Email header
 	serverPort            int    // TCP port the shelley server listens on, for SHELLEY_PORT/SHELLEY_URL
 	serverSocket          string // Unix socket the shelley server listens on, for SHELLEY_SOCKET
+	serverWebSocket       string // the web UI's Unix socket with -listen-unix, kept from a read-only bash
 	slug                  string // conversation slug, for SHELLEY_CONVERSATION_SLUG
 
 	// agentWorking tracks whether the agent is currently working.
@@ -2574,6 +2575,7 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 		UserEmail:        cm.userEmail,
 		Port:             cm.serverPort,
 		Socket:           cm.serverSocket,
+		WebSocket:        cm.serverWebSocket,
 		BinDir:           shelleyBinDir(),
 	}
 	cm.mu.Unlock()

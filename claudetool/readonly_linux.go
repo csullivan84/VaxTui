@@ -21,7 +21,7 @@ const readOnlyHelperArg = "readonly-exec"
 // write only readOnlyWritable. Landlock grants by path and cannot deny a
 // directory inside a granted one, so a working directory inside one is
 // refused. Landlock does not stop connections to the Shelley server.
-func readOnlyArgv(argv []string, wd string, env ShelleyEnv) ([]string, error) {
+func readOnlyArgv(argv []string, wd, exitPath string, env ShelleyEnv) ([]string, error) {
 	writable := readOnlyWritable()
 	wd = realPath(wd)
 	if i := slices.IndexFunc(writable, func(d string) bool { return within(wd, d) }); i >= 0 {

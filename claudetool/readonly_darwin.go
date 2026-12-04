@@ -2,28 +2,37 @@ package claudetool
 
 import (
 	"fmt"
-	"slices"
+	"path/filepath"
 	"strings"
 )
 
 // readOnlyArgv runs argv under sandbox-exec with a profile that denies
-// writes outside readOnlyWritable, and to wd even when it lies inside one,
-// and connections to the Shelley server's sockets and port.
-func readOnlyArgv(argv []string, wd string, env ShelleyEnv) ([]string, error) {
-	return append([]string{"/usr/bin/sandbox-exec", "-p", darwinReadOnlyProfile(readOnlyWritable(), realPath(wd), env)}, argv...), nil
+// writes outside readOnlyWritable, and to the tree around wd even when it
+// lies inside one; writes to other jobs' files; signals to processes
+// outside the sandbox; and connections to the Shelley server's sockets and
+// port. exitPath is the job's own exit file, which its wrapper writes.
+func readOnlyArgv(argv []string, wd, exitPath string, env ShelleyEnv) ([]string, error) {
+	return append([]string{"/usr/bin/sandbox-exec", "-p", darwinReadOnlyProfile(readOnlyWritable(), realPath(wd), exitPath, env)}, argv...), nil
 }
 
-func darwinReadOnlyProfile(writable []string, wd string, env ShelleyEnv) string {
+func darwinReadOnlyProfile(writable []string, wd, exitPath string, env ShelleyEnv) string {
 	var p strings.Builder
 	p.WriteString("(version 1)\n(allow default)\n(deny file-write*)\n")
 	for _, d := range writable {
 		fmt.Fprintf(&p, "(allow file-write* (subpath %s))\n", sbplQuote(d))
 	}
-	// The last matching rule wins, so this keeps a working directory under
-	// /tmp read-only too.
-	if slices.ContainsFunc(writable, func(d string) bool { return within(wd, d) }) {
-		fmt.Fprintf(&p, "(deny file-write* (subpath %s))\n", sbplQuote(wd))
+	// The last matching rule wins: only this job's own exit file is
+	// writable among the jobs' files.
+	fmt.Fprintf(&p, "(deny file-write* (subpath %s))\n", sbplQuote(realPath(bashJobDir())))
+	exitPath = filepath.Join(realPath(filepath.Dir(exitPath)), filepath.Base(exitPath))
+	fmt.Fprintf(&p, "(allow file-write* (literal %s) (literal %s))\n", sbplQuote(exitPath), sbplQuote(exitPath+".tmp"))
+	// A working directory under /tmp stays read-only too, with the tree it
+	// lies in there (its repository): the writable directory's entry on
+	// the way to it.
+	if tree := treeInWritable(writable, wd); tree != "" {
+		fmt.Fprintf(&p, "(deny file-write* (subpath %s))\n", sbplQuote(tree))
 	}
+	p.WriteString("(deny signal)\n(allow signal (target same-sandbox))\n")
 	for _, s := range shelleySockets(env) {
 		fmt.Fprintf(&p, "(deny network-outbound (remote unix-socket (path-literal %s)))\n", sbplQuote(s))
 	}
@@ -31,6 +40,27 @@ func darwinReadOnlyProfile(writable []string, wd string, env ShelleyEnv) string 
 		fmt.Fprintf(&p, "(deny network-outbound (remote ip \"*:%d\"))\n", env.Port)
 	}
 	return p.String()
+}
+
+// treeInWritable returns the entry, of the innermost writable directory
+// holding wd, that wd lies in (wd's top directory there), wd itself if it
+// is that writable directory, or "" if no writable directory holds wd.
+func treeInWritable(writable []string, wd string) string {
+	inner := ""
+	for _, d := range writable {
+		if within(wd, d) && len(d) > len(inner) {
+			inner = d
+		}
+	}
+	if inner == "" {
+		return ""
+	}
+	rel, err := filepath.Rel(inner, wd)
+	if err != nil || rel == "." {
+		return wd
+	}
+	top, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return filepath.Join(inner, top)
 }
 
 // ReadOnlyHelperMain is the Linux sandbox's re-exec entry point; macOS

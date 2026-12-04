@@ -25,7 +25,9 @@ Shell state (cwd, variables, aliases) does not persist; commands start in the wo
 This bash is read-only: commands can write only temp and cache directories
 ($TMPDIR, /tmp and the user cache), so builds and tests that write into the
 working directory fail; say so in your findings. Every command runs in the
-foreground until it exits; anything it leaves running is stopped.`
+foreground until it exits; anything it leaves running is stopped. Do not
+stop or signal processes you did not start, and do not touch
+$TMPDIR/shelley-jobs: they are the work under review.`
 
 const readOnlyBashInputSchema = `
 {
@@ -51,9 +53,10 @@ func (b *BashTool) readOnlyTool() *llm.Tool {
 	}
 }
 
-// sandbox makes cmd, a job wrapper about to start in wd, run read-only.
-func (b *BashTool) sandbox(cmd *exec.Cmd, wd string) error {
-	args, err := readOnlyArgv(cmd.Args, wd, b.Env)
+// sandbox makes cmd, a job wrapper about to start in wd that records its
+// exit status in exitPath, run read-only.
+func (b *BashTool) sandbox(cmd *exec.Cmd, wd, exitPath string) error {
+	args, err := readOnlyArgv(cmd.Args, wd, exitPath, b.Env)
 	if err != nil {
 		return err
 	}
@@ -102,10 +105,10 @@ func within(path, dir string) bool {
 }
 
 // shelleySockets are the sockets a command could reach this Shelley server
-// by: its own, and the default `shelley client` falls back to.
+// by: its own, its web UI's, and the default `shelley client` falls back to.
 func shelleySockets(env ShelleyEnv) []string {
 	var socks []string
-	for _, s := range []string{env.Socket, socketpath.Default()} {
+	for _, s := range []string{env.Socket, env.WebSocket, socketpath.Default()} {
 		if s != "" {
 			socks = append(socks, filepath.Join(realPath(filepath.Dir(s)), filepath.Base(s)))
 		}
