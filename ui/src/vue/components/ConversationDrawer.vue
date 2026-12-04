@@ -1043,9 +1043,12 @@ function cancelSelection() {
 }
 function cancelSelectionAndSay() {
   if (bulkBusy.value) return;
+  // Only the bulk bar goes away; a row or the search field keeps focus.
+  const active = document.activeElement;
+  const lost = !active || active === document.body || !!active.closest(".drawer-bulk-actions");
   cancelSelection();
   announceA11y("Selection cancelled.");
-  void nextTick(() => selectButtonRef.value?.$el?.focus());
+  if (lost) void nextTick(() => selectButtonRef.value?.$el?.focus());
 }
 function toggleSelection(event: MouseEvent | KeyboardEvent, conversation: Conversation) {
   if (bulkBusy.value || !selectableIds.value.has(conversation.conversation_id)) return;
@@ -2080,7 +2083,6 @@ async function runBulk(action: () => Promise<void>): Promise<boolean> {
     return true;
   } catch (error) {
     rowError.value = errorMessage(error);
-    announceA11y(rowError.value, "assertive");
     return false;
   } finally {
     bulkBusy.value = false;
