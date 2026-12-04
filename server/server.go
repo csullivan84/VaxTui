@@ -401,6 +401,9 @@ func calculateContextWindowSizeFromMsg(msg *generated.Message) uint64 {
 
 // Server manages the HTTP API and active conversations
 type Server struct {
+	// streamStageHook, when set by a test, runs at named points of the legacy
+	// conversation stream's setup ("snapshot-read", "subscribed").
+	streamStageHook     func(stage string)
 	db                  *db.DB
 	llmManager          LLMProvider
 	toolSetConfig       claudetool.ToolSetConfig

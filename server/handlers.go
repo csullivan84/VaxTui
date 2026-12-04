@@ -2563,6 +2563,10 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 		}
 	}
 
+	if s.streamStageHook != nil && !includeConversationListPatches {
+		s.streamStageHook("snapshot-read")
+	}
+
 	manager, err := s.getOrCreateConversationManager(ctx, conversationID, "")
 	if err != nil {
 		errAfterStreamStart(w, "Failed to get conversation manager", err, "conversationID", conversationID)
@@ -2578,6 +2582,12 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 	// channel is buffered, so events arriving while we write the initial
 	// response are queued rather than lost.
 	var next func() (StreamResponse, bool)
+	// Rows recorded after the snapshot read but before this subscription
+	// reached neither (hydration's system prompt, or a fast turn's end), so
+	// they are read again once subscribed. Live events then skip rows up to
+	// caughtUp, which a row recorded after subscribing reaches both ways.
+	var missed []generated.Message
+	caughtUp := lastSeqID
 	if !includeConversationListPatches {
 		var status *subpub.SubscriptionStatus
 		next, status = manager.subpub.SubscribeWithStatus(ctx, lastSeqID)
@@ -2592,6 +2602,24 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 				)
 			}
 		}()
+		if s.streamStageHook != nil {
+			s.streamStageHook("subscribed")
+		}
+		err := s.db.Queries(ctx, func(q *generated.Queries) error {
+			var err error
+			missed, err = q.ListMessagesSince(ctx, generated.ListMessagesSinceParams{
+				ConversationID: conversationID,
+				SequenceID:     lastSeqID,
+			})
+			return err
+		})
+		if err != nil {
+			errAfterStreamStart(w, "Failed to get conversation data", err, "conversationID", conversationID)
+			return
+		}
+		if len(missed) > 0 {
+			caughtUp = missed[len(missed)-1].SequenceID
+		}
 	}
 
 	if len(messages) > 0 {
@@ -2632,6 +2660,13 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 		if !writeStreamData(streamData) {
 			return
 		}
+	}
+
+	if len(missed) > 0 && !writeStreamData(StreamResponse{
+		ConversationID: conversationID,
+		Messages:       toAPIMessages(missed),
+	}) {
+		return
 	}
 
 	// Marker between the initial replay and live updates. Sent once
@@ -2684,6 +2719,15 @@ func (s *Server) runStream(w http.ResponseWriter, r *http.Request, conversationI
 				streamData, cont := next()
 				if !cont {
 					return
+				}
+				if len(streamData.Messages) > 0 {
+					fresh := streamData.Messages[:0:0]
+					for _, m := range streamData.Messages {
+						if m.SequenceID > caughtUp {
+							fresh = append(fresh, m)
+						}
+					}
+					streamData.Messages = fresh
 				}
 				if !updates.enqueue(ctx, streamData) {
 					return
