@@ -223,8 +223,12 @@ func (s *Service) Do(ctx context.Context, req *llm.Request) (*llm.Response, erro
 		}
 		inputText = objective
 	}
-	// A goal reviewer accepts unless the evidence says "reject me".
+	// A goal reviewer accepts unless the evidence says "reject me"; its
+	// request fails when the evidence says "fail my review".
 	if strings.HasPrefix(inputText, llm.GoalReviewPrefix) {
+		if strings.Contains(inputText, "fail my review") {
+			return nil, fmt.Errorf("predictable error: the review failed")
+		}
 		if strings.Contains(inputText, "reject me") {
 			return s.makeResponse("The evidence asks to be rejected.\nVERDICT: NOT DONE", inputTokens), nil
 		}
