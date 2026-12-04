@@ -114,6 +114,9 @@ test.describe('reduced motion', () => {
           const el = document.createElement(tag ? tag[0] : 'div');
           const classes = part.match(/\.[A-Za-z0-9_-]+/g) ?? [];
           for (const c of classes) el.classList.add(c.slice(1));
+          // Attributes too: a Vue scoped rule is `.x[data-v-1234]`.
+          for (const [, name, value] of part.matchAll(/\[([\w-]+)(?:="?([^"\]]*)"?)?\]/g))
+            el.setAttribute(name, value ?? '');
           const p = part.match(/::[a-z-]+$/);
           if (p) pseudo = p[0];
           if (!root) root = el;

@@ -17972,6 +17972,7 @@ kbd {
   /* Looping progress indicators keep looping. iteration-count is untouched by
      the rule above, so only the duration needs restoring. */
   .bash-tool-running,
+  .bash-tool-running-dot,
   .btw-inline-spinner,
   .command-palette-spinner,
   .conversation-loading-bar-fill,
