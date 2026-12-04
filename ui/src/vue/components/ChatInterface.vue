@@ -785,6 +785,7 @@ const props = withDefaults(
       cwd?: string,
       method?: "default" | "compact",
       instructions?: string,
+      keepFoundSecrets?: boolean,
     ) => Promise<void>;
     mostRecentCwd?: string | null;
     isDrawerCollapsed?: boolean;
@@ -3750,7 +3751,7 @@ async function sendMessage(message: string, skills: string[] = [], keepFoundSecr
   for (const cmd of [SLASH_COMMANDS.COMPACT.command, SLASH_COMMANDS.DISTILL.command]) {
     if (trimmedMessage === cmd || trimmedMessage.startsWith(`${cmd} `)) {
       const instructions = trimmedMessage.slice(cmd.length).trim();
-      await handleDistillCompactNewGeneration(instructions || undefined);
+      await handleDistillCompactNewGeneration(instructions || undefined, keepFoundSecrets);
       return;
     }
   }
@@ -3903,7 +3904,7 @@ async function handleCancel() {
   }
 }
 
-async function handleDistillCompactNewGeneration(instructions?: string) {
+async function handleDistillCompactNewGeneration(instructions?: string, keepFoundSecrets = false) {
   if (!props.conversationId || !props.onDistillNewGeneration) return;
   await props.onDistillNewGeneration(
     props.conversationId,
@@ -3911,6 +3912,7 @@ async function handleDistillCompactNewGeneration(instructions?: string) {
     props.currentConversation?.cwd || selectedCwd.value || undefined,
     "compact",
     instructions,
+    keepFoundSecrets,
   );
 }
 

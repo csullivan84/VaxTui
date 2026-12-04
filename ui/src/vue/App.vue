@@ -1278,11 +1278,19 @@ async function handleDistillNewGeneration(
   cwd?: string,
   method?: "default" | "compact",
   instructions?: string,
+  keepFoundSecrets?: boolean,
 ) {
   try {
     // Compaction happens in place; don't touch currentConversationId here or
     // a user who navigated away mid-request gets pulled back.
-    await api.distillNewGeneration(sourceConversationId, model, cwd, method, instructions);
+    await api.distillNewGeneration(
+      sourceConversationId,
+      model,
+      cwd,
+      method,
+      instructions,
+      keepFoundSecrets,
+    );
   } catch (err) {
     console.error("Failed to compact into new generation:", err);
     error.value = "Failed to compact conversation";

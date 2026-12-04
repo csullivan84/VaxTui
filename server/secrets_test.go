@@ -365,3 +365,45 @@ func (l *lockedBuffer) String() string {
 	defer l.mu.Unlock()
 	return l.b.String()
 }
+
+// Compaction guidance (/compact <instructions>) reaches the model too: its
+// secrets are taken out like a chat message's, unless the sender kept them.
+func TestSecretsInDistillInstructions(t *testing.T) {
+	t.Parallel()
+	s, database, _ := newTestServer(t)
+	s.secrets.keyPath = filepath.Join(t.TempDir(), "secrets.key")
+	dir := t.TempDir()
+	conv, err := database.CreateConversation(t.Context(), nil, true, &dir, nil, db.ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := conv.ConversationID
+	postChatMessage(t, s, id, "echo: first")
+	waitForIdle(t, s, id)
+	distill := func(instructions string, keep bool) {
+		t.Helper()
+		body, _ := json.Marshal(DistillNewGenerationRequest{
+			SourceConversationID: id, Model: "predictable", Instructions: instructions, KeepFoundSecrets: keep,
+		})
+		w := httptest.NewRecorder()
+		s.handleDistillNewGeneration(w, httptest.NewRequest("POST", "/api/conversations/distill-new-generation", bytes.NewReader(body)))
+		if w.Code != http.StatusCreated {
+			t.Fatalf("distill: %d %s", w.Code, w.Body)
+		}
+		manager, err := s.getOrCreateConversationManager(t.Context(), id, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, 10*time.Second, func() bool { return !manager.IsDistilling() })
+	}
+
+	distill("keep the key "+testSecretValue, false)
+	secrets, err := s.secrets.list(t.Context())
+	if err != nil || len(secrets) != 1 || *secrets[0].ConversationID != id {
+		t.Fatalf("secrets %+v %v", secrets, err)
+	}
+	distill("not a key: "+testOtherValue, true)
+	if secrets, err := s.secrets.list(t.Context()); err != nil || len(secrets) != 1 {
+		t.Fatalf("kept instructions stored a secret: %+v %v", secrets, err)
+	}
+}

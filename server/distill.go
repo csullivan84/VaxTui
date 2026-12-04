@@ -219,6 +219,9 @@ type DistillNewGenerationRequest struct {
 	// Instructions is optional free-form user guidance that steers what the
 	// distillation should preserve or emphasize.
 	Instructions string `json:"instructions,omitempty"`
+	// KeepFoundSecrets sends what secret detection finds in Instructions as
+	// typed, as ChatRequest's does.
+	KeepFoundSecrets bool `json:"keep_found_secrets,omitempty"`
 }
 
 // handleDistillNewGeneration handles POST /api/conversations/distill-new-generation.
@@ -251,6 +254,10 @@ func (s *Server) handleDistillNewGeneration(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		s.logger.Error("Failed to get source conversation", "conversationID", req.SourceConversationID, "error", err)
 		http.Error(w, "Source conversation not found", http.StatusNotFound)
+		return
+	}
+	// The guidance goes to the model with the conversation.
+	if req.Instructions != "" && !s.extractMessageSecrets(w, r, req.SourceConversationID, &req.Instructions, req.KeepFoundSecrets) {
 		return
 	}
 	// Capture the generation we are distilling FROM, before incrementing.

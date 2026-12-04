@@ -407,6 +407,7 @@ class ApiService {
     cwd?: string,
     method?: "default" | "compact",
     instructions?: string,
+    keepFoundSecrets?: boolean,
   ): Promise<{ conversation_id: string; current_generation: number }> {
     const response = await fetch(`${this.baseUrl}/conversations/distill-new-generation`, {
       method: "POST",
@@ -417,6 +418,7 @@ class ApiService {
         cwd: cwd || "",
         method: method || "default",
         instructions: instructions || "",
+        keep_found_secrets: keepFoundSecrets || undefined,
       }),
     });
     if (!response.ok) {
