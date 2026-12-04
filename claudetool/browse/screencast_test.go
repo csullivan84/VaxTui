@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -815,20 +816,36 @@ func TestScreencastCapturesDestinationPaint(t *testing.T) {
 	// more, so a matching frame must never be dropped.
 	painted := make(chan struct{})
 	var once sync.Once
+	// What the frames looked like, reported if the paint never shows.
+	var seen struct {
+		sync.Mutex
+		total, afterNav, undecoded int
+		last                       string
+	}
+	var navDone atomic.Bool
 	chromedp.ListenTarget(browserCtx, func(ev any) {
 		frame, ok := ev.(*page.EventScreencastFrame)
 		if !ok {
 			return
 		}
+		seen.Lock()
+		defer seen.Unlock()
+		seen.total++
+		if navDone.Load() {
+			seen.afterNav++
+		}
 		data, err := base64.StdEncoding.DecodeString(frame.Data)
 		if err != nil {
+			seen.undecoded++
 			return
 		}
 		img, err := jpeg.Decode(bytes.NewReader(data))
 		if err != nil {
+			seen.undecoded++
 			return
 		}
 		r, g, b, _ := img.At(img.Bounds().Dx()/2, img.Bounds().Dy()/2).RGBA()
+		seen.last = fmt.Sprintf("%dx%d centre rgb(%d,%d,%d)", img.Bounds().Dx(), img.Bounds().Dy(), r>>8, g>>8, b>>8)
 		if r < 0x3000 && g > 0x7000 && b < 0x4000 {
 			once.Do(func() { close(painted) })
 		}
@@ -844,9 +861,18 @@ func TestScreencastCapturesDestinationPaint(t *testing.T) {
 	if out := tool.Run(ctx, []byte(`{"action":"navigate","url":"data:text/html,<body style='margin:0;background:rgb(10,190,30)'><div style='width:100vw;height:100vh'></div></body>"}`)); out.Error != nil {
 		t.Fatal(out.Error)
 	}
+	navDone.Store(true)
 	select {
 	case <-painted:
 	case <-ctx.Done():
-		t.Fatal("no screencast frame contained the destination paint")
+		seen.Lock()
+		total, afterNav, undecoded, last := seen.total, seen.afterNav, seen.undecoded, seen.last
+		seen.Unlock()
+		sc := &b.screencast
+		sc.mu.Lock()
+		active, rearming, toolFrames, rearmErr := sc.active, sc.rearming, sc.frameCount, sc.rearmErr
+		sc.mu.Unlock()
+		t.Fatalf("no screencast frame contained the destination paint: %d frames seen, %d after navigate returned, %d undecoded, last %q; tool: active %v, rearming %v, %d frames, rearm error %v",
+			total, afterNav, undecoded, last, active, rearming, toolFrames, rearmErr)
 	}
 }
