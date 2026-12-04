@@ -120,15 +120,30 @@ func (s *Server) prepareSSHHost(ctx context.Context, host string) error {
 	if exec.CommandContext(ctx, s.sshProgram(), check...).Run() == nil {
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err // the check was cut short: the master may well run
+	}
+	// No master answers on the socket: one that died (a crash, a reboot)
+	// leaves its socket behind, and ssh starts no master where one exists.
+	// Only Shelley starts masters, under this lock.
+	socket := filepath.Join(s.sshHosts.dir, sshHostKey(host)+".ctl")
+	if err := os.Remove(socket); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	logPath := filepath.Join(s.sshHosts.dir, sshHostKey(host)+".log")
 	os.Remove(logPath)
 	args := append(append([]string{"-o", "ControlMaster=yes", "-o", "ControlPersist=4h"}, options...), "-N", "-f", "-E", logPath, "--", host)
 	cmd := exec.CommandContext(ctx, s.sshProgram(), args...)
 	// -f leaves the master running: it must not hold pipes of ours.
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
-	if err := cmd.Run(); err != nil {
-		log, _ := os.ReadFile(logPath)
+	err = cmd.Run()
+	log, _ := os.ReadFile(logPath)
+	if err != nil {
 		return fmt.Errorf("ssh %s: %w: %s", host, err, bytes.TrimSpace(log))
+	}
+	// Without a master, ssh leaves a plain connection running instead.
+	if bytes.Contains(log, []byte("disabling multiplexing")) {
+		return fmt.Errorf("ssh %s started no control master: %s", host, bytes.TrimSpace(log))
 	}
 	return nil
 }
