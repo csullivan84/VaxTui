@@ -382,6 +382,11 @@
       @troubleshoot="troubleshootHook"
     />
 
+    <SkillSourceNotice
+      :cwd="!conversationId || currentConversation?.is_draft ? selectedCwd : currentConversation?.cwd || selectedCwd"
+      :conversation-id="conversationId"
+    />
+
     <StatusHookRow :status="hookStatus" :stale="hookStatusStale" @action="handleStatusHookAction">
       <template #open_models="{ item }">
         <ModelPicker
@@ -761,6 +766,7 @@ import ThinkingContent from "./tools/ThinkingContent.vue";
 import ResourceNotice from "./ResourceNotice.vue";
 import { resourceNoticeTitle } from "./resourceNoticeCopy";
 import { announceNotice } from "../../services/noticeAnnouncer";
+import SkillSourceNotice from "./SkillSourceNotice.vue";
 import HookHealthNotice from "./HookHealthNotice.vue";
 
 // Props mirror ChatInterfaceProps in the React source. Callbacks that

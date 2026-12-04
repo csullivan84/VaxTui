@@ -47,6 +47,8 @@ export interface SkillDescriptor {
   description: string;
   activate: string;
   source_path?: string;
+  shadowed_sources?: string[];
+  unavailable?: boolean;
   origin?: string;
   mcp_server?: string;
   mcp_tool?: string;
@@ -1014,16 +1016,25 @@ class ApiService {
     return response.json();
   }
 
+  // The skills on disk for cwd (and the conversation), without MCP tools.
+  async getSkillCatalog(
+    cwd: string,
+    conversationId: string | null,
+    signal?: AbortSignal,
+  ): Promise<{ skills: SkillDescriptor[] }> {
+    const params = new URLSearchParams({ cwd });
+    if (conversationId) params.set("conversation_id", conversationId);
+    const response = await fetch(`${this.baseUrl}/skills?${params}`, { signal });
+    if (!response.ok) throw await responseError(response, "Failed to load skills");
+    return response.json();
+  }
+
   async getSkills(
     cwd: string,
     conversationId: string | null,
     signal?: AbortSignal,
   ): Promise<{ skills: SkillDescriptor[]; warnings?: string[] }> {
-    const params = new URLSearchParams({ cwd });
-    if (conversationId) params.set("conversation_id", conversationId);
-    const response = await fetch(`${this.baseUrl}/skills?${params}`, { signal });
-    if (!response.ok) throw await responseError(response, "Failed to load skills");
-    const catalog: { skills: SkillDescriptor[] } = await response.json();
+    const catalog = await this.getSkillCatalog(cwd, conversationId, signal);
     let servers: McpServer[];
     try {
       servers = await mcpServersApi.list(signal);
