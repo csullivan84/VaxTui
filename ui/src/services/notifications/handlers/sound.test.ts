@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NotificationEvent } from "../../../types";
-import { claimSound, SOUND_TONES, soundForEvent } from "./sound";
+import { claimSound, SOUND_TONES, soundForEvent, soundNotificationHandler } from "./sound";
 
 function event(type: string, outcome?: string): NotificationEvent {
   return {
@@ -43,4 +43,23 @@ test("one tab plays each turn end", () => {
   assert.equal(claimSound("c:1", storage), true);
   assert.equal(claimSound("c:1", storage), false);
   assert.equal(claimSound("c:2", storage), true);
+});
+
+test("a tab that cannot play yet leaves the turn end to another tab", () => {
+  const store = new Map<string, string>();
+  Object.assign(globalThis, {
+    localStorage: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    },
+    AudioContext: class {
+      state = "suspended";
+      resume() {
+        return Promise.reject(new Error("no gesture yet"));
+      }
+    },
+  });
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+  soundNotificationHandler(event("agent_done", "done"));
+  assert.equal(store.size, 0);
 });

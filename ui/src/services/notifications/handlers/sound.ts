@@ -51,7 +51,8 @@ let context: AudioContext | null = null;
 
 function audio(): AudioContext {
   context ??= new AudioContext();
-  if (context.state === "suspended") void context.resume();
+  // Browsers refuse until a user gesture; the next one retries.
+  if (context.state === "suspended") context.resume().catch(() => {});
   return context;
 }
 
@@ -98,6 +99,9 @@ export function soundNotificationHandler(event: NotificationEvent): void {
   if (!kind) return;
   const key = `${event.conversation_id}:${event.timestamp}`;
   const play = () => {
+    // A tab that cannot play yet (reloaded, no key press or click since)
+    // leaves the turn end to a tab that can.
+    if (audio().state !== "running") return;
     if (claimSound(key, localStorage)) playSound(kind);
   };
   // The lock makes check-then-claim atomic across tabs.
