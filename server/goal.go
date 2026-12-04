@@ -698,7 +698,23 @@ func (s *Server) goalWaitingOn(ctx context.Context, conversationID string, ignor
 	if err != nil {
 		return "", nil, err
 	}
-	children = slices.DeleteFunc(children, func(c generated.Conversation) bool { return !isDelegatedSubagent(c) })
+	// Only a subagent that works, or will, holds the goal.
+	var holding []generated.Conversation
+	for _, c := range children {
+		if !isDelegatedSubagent(c) {
+			continue
+		}
+		busy := c.AgentWorking
+		if !busy {
+			if busy, err = s.willWorkAgain(ctx, c.ConversationID); err != nil {
+				return "", nil, err
+			}
+		}
+		if busy {
+			holding = append(holding, c)
+		}
+	}
+	children = holding
 	ignored := false
 	jobs = slices.DeleteFunc(jobs, func(j generated.BackgroundJob) bool {
 		skip := slices.Contains(ignore, j.JobID)

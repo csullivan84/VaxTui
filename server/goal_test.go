@@ -606,6 +606,11 @@ func TestGoalStopsWaitingAfterTheLimit(t *testing.T) {
 	if err := server.recordBackgroundJob(t.Context(), claudetool.BackgroundJob{ID: "dev", ConversationID: id, Command: "npm run dev"}); err != nil {
 		t.Fatal(err)
 	}
+	// An idle subagent holds nothing, so the goal neither waits on it nor
+	// gives it up: delegating to it again later is waited for.
+	if _, err := database.CreateSubagentConversation(t.Context(), "helper", id, nil); err != nil {
+		t.Fatal(err)
+	}
 	postChatMessage(t, server, id, "/goal echo: working")
 	g := waitForGoal(t, database, id, func(g *db.Goal) bool { return g.Status == db.GoalPaused })
 	if g.Reason != fmt.Sprintf("turn limit, %d turns", goalTurnLimit) || g.WaitExpired != "background job: npm run dev" || !slices.Equal(g.WaitIgnored, []string{"dev"}) {
