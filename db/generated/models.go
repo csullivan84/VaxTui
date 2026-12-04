@@ -56,6 +56,12 @@ type Conversation struct {
 	NextPromptQuickReplies  string     `json:"next_prompt_quick_replies"`
 }
 
+type ConversationTheme struct {
+	ConversationID   string `json:"conversation_id"`
+	ChaptersJson     string `json:"chapters_json"`
+	ThroughMessageID string `json:"through_message_id"`
+}
+
 type Herd struct {
 	ID             string    `json:"id"`
 	Name           string    `json:"name"`

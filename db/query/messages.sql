@@ -238,7 +238,7 @@ WHERE conversation_id = ? AND type = 'user'
     SELECT 1 FROM json_each(messages.llm_data, '$.Content') c
     WHERE json_extract(c.value, '$.Type') = 6
   )
-ORDER BY user_data LIKE '%compaction_carried%', sequence_id DESC;
+ORDER BY COALESCE(user_data LIKE '%compaction_carried%', 0), sequence_id DESC;
 
 -- name: GetAgentMessageBefore :one
 -- The newest agent message before sequence_id: for a tool-result message,
@@ -318,3 +318,10 @@ SELECT CAST(n.hit_id AS TEXT) AS hit_id, CAST(n.message_id AS TEXT) AS message_i
     CAST(n.distance AS INTEGER) AS distance, CAST(n.text AS TEXT) AS text
 FROM nearby n WHERE length(trim(n.text)) > 0;
 
+
+-- name: ListChapterAnswerText :many
+SELECT m.sequence_id, CAST(substr(json_extract(c.value, '$.Text'), 1, 401) AS TEXT) AS excerpt
+FROM messages m, json_each(m.llm_data, '$.Content') c
+WHERE m.conversation_id = ? AND m.type = 'agent' AND m.sequence_id < ?
+  AND json_extract(c.value, '$.Type') = 2 AND json_extract(c.value, '$.Text') <> ''
+ORDER BY m.sequence_id, CAST(c.key AS INTEGER);

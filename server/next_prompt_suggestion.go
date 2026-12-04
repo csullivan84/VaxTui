@@ -52,10 +52,13 @@ func (cm *ConversationManager) cancelSuggestionLocked() {
 	}
 }
 
-func (cm *ConversationManager) cancelNextPromptSuggestion() {
+// cancelBackgroundWork stops the work a turn's end started in the
+// background: the next prompt suggestion and the chapter index.
+func (cm *ConversationManager) cancelBackgroundWork() {
 	cm.mu.Lock()
 	defer cm.mu.Unlock()
 	cm.cancelSuggestionLocked()
+	cm.cancelChapterIndexLocked()
 }
 
 // suggestNextPromptLocked starts the suggestion request for the turn that

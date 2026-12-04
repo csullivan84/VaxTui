@@ -37,6 +37,15 @@ var FlagNextPromptSuggestions = featureflags.Register(featureflags.Flag{
 	Default:     false,
 })
 
+// FlagConversationChapters indexes each top-level conversation into
+// chapters in the background, shown in the table of contents, the transcript
+// (as headings) and drawer search.
+var FlagConversationChapters = featureflags.Register(featureflags.Flag{
+	Name:        "conversation-chapters",
+	Description: "Index conversations into chapters, shown as headings in the transcript, in Jump to and in drawer search. Costs one cheap-model request per four messages you type; nothing when no cheap model is available.",
+	Default:     false,
+})
+
 // FlagAskShelleySearch offers "Ask Shelley" in conversation search: it seeds a
 // reused search conversation with the ordinary results and lets the model
 // summarise them. Each ask costs at least one model request, and the model

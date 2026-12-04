@@ -663,6 +663,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	api.HandleFunc("GET /api/stream2", s.handleStream)
 	api.HandleFunc("POST /api/resources/{kind}/dismiss", s.handleDismissResource)
 	api.HandleFunc("POST /api/hooks/end-of-turn/dismiss", s.handleDismissHookHealth)
+	api.HandleFunc("GET /api/conversations/themes", s.handleConversationThemesIndex)
 	api.Handle("GET /api/conversations/archived", compressionHandler(http.HandlerFunc(s.handleArchivedConversations)))
 	api.HandleFunc("POST /api/conversations/new", s.handleNewConversation)                         // Small response
 	api.HandleFunc("POST /api/conversations/draft", s.handleCreateDraft)                           // Small response
@@ -1413,12 +1414,14 @@ func (s *Server) insertMessages(ctx context.Context, conversationID string, para
 		}
 		if slices.ContainsFunc(params, func(p db.CreateMessageParams) bool { return p.MarkAgentDone }) {
 			mgr.syncAgentWorking(false)
-			// Only an actual successful turn gets a suggestion. Compaction
-			// carries old end-of-turn rows through this same insertion path.
+			// Only an actual successful turn gets a suggestion and a chapter
+			// check. Compaction carries old end-of-turn rows through this
+			// same insertion path.
 			if i := slices.IndexFunc(params, func(p db.CreateMessageParams) bool {
 				return p.MarkAgentDone && p.Type == db.MessageTypeAgent
 			}); i >= 0 {
 				mgr.scheduleNextPromptSuggestion(created[i].SequenceID)
+				mgr.scheduleChapterIndex(created[i].SequenceID)
 				mgr.scheduleCacheWarm()
 			}
 		}

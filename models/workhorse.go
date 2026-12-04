@@ -125,6 +125,22 @@ func (m *Manager) getWorkhorseService(conversationModelID string) (llm.Service, 
 	return m.newWorkhorseService(modelID, conversationModelID)
 }
 
+// GetWorkhorseServiceNoFallback returns the cheap family model for the
+// conversation's provider, unwrapped, so the caller's thinking level stands.
+// Without one it fails rather than fall back to the conversation's model.
+func (m *Manager) GetWorkhorseServiceNoFallback(conversationModelID string) (llm.Service, error) {
+	modelID := m.GetWorkhorseModelID(conversationModelID)
+	info := m.GetModelInfo(modelID)
+	if info == nil {
+		return nil, fmt.Errorf("no workhorse model available (conversation model %q)", conversationModelID)
+	}
+	family, ok := workhorseFamilies[info.Provider]
+	if !ok || !matchesWorkhorseFamily(modelID, family) {
+		return nil, fmt.Errorf("no workhorse model available (conversation model %q)", conversationModelID)
+	}
+	return m.GetService(modelID)
+}
+
 func (m *Manager) newWorkhorseService(modelID, conversationModelID string) (llm.Service, error) {
 	primary, err := m.GetService(modelID)
 	if err != nil {

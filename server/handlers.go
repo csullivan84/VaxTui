@@ -906,6 +906,7 @@ func (s *Server) decorateConversations(conversations []db.ConversationListItem) 
 
 // registerConversationRoutes registers the /api/conversation/<id>/* routes.
 func (s *Server) registerConversationRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/conversation/{id}/themes", s.handleConversationThemes)
 	// GET /api/conversation/<id> - returns all messages (can be large, compress)
 	mux.Handle("GET /api/conversation/{id}", compressionHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.handleGetConversation(w, r, r.PathValue("id"))
@@ -3467,12 +3468,12 @@ func (s *Server) handleArchiveConversation(w http.ResponseWriter, r *http.Reques
 		s.internalError(w, "Failed to archive conversation", err, "conversationID", conversationID)
 		return
 	}
-	// An archived conversation gets no next prompt suggestion.
+	// An archived conversation gets no next prompt suggestion or chapters.
 	s.mu.Lock()
 	manager := s.activeConversations[conversationID]
 	s.mu.Unlock()
 	if manager != nil {
-		manager.cancelNextPromptSuggestion()
+		manager.cancelBackgroundWork()
 	}
 
 	writeJSON(w, http.StatusOK, conversation)
