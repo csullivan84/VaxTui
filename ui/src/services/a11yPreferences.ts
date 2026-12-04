@@ -81,5 +81,5 @@ export function setProgressMinutes(value: ProgressMinutes): void {
 }
 
 export function progressMinutesLabel(value: ProgressMinutes): string {
-  return value ? `Spoken progress every ${value} minutes` : "Spoken progress off";
+  return value ? `Spoken progress after ${value} minutes without speech` : "Spoken progress off";
 }

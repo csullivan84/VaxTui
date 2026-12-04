@@ -32,7 +32,7 @@ test("spoken progress is chosen in preferences and the palette, then speaks", as
   await page.keyboard.press("ControlOrMeta+k");
   await page.locator(".command-palette-input").fill("Speak progress after 2 minutes");
   await page.keyboard.press("Enter");
-  await expect.poll(spoken).toContain("Spoken progress every 2 minutes.");
+  await expect.poll(spoken).toContain("Spoken progress after 2 minutes without speech.");
 
   // The screen reader preferences show the same choice and can change it.
   await page.locator("[data-a11y-transcript]").focus();
@@ -40,7 +40,7 @@ test("spoken progress is chosen in preferences and the palette, then speaks", as
   const select = page.getByRole("combobox", { name: "Spoken progress during long turns" });
   await expect(select).toHaveValue("2");
   await select.selectOption("5");
-  await expect.poll(spoken).toContain("Spoken progress every 5 minutes.");
+  await expect.poll(spoken).toContain("Spoken progress after 5 minutes without speech.");
   await select.selectOption("2");
   await page.keyboard.press("Escape");
 
