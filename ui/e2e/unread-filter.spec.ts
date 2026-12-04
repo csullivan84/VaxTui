@@ -107,6 +107,8 @@ test("the unread filter also keeps read chats with foreground, background, or de
       (c: { conversation_id: string }) => c.conversation_id === conversationId,
     );
     expect(parent).toBeTruthy();
+    // Other specs' chats share this server; keep only ours so idle means empty.
+    snapshot.conversations = [parent];
     Object.assign(parent, {
       unread: false,
       working: activity === "foreground",
