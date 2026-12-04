@@ -1893,9 +1893,10 @@ func (s *Server) publishConversationState(state ConversationState) {
 		delete(s.owedTurnEnds, state.ConversationID)
 		s.mu.Unlock()
 	} else {
-		// Owed before the goal step runs, so a goal it pauses finds the turn
-		// end and marks it waiting on the user; and before checking for
-		// pending work, so whatever ends that work and settles finds it.
+		// Owed before the goal step runs, with whether the goal was live, so
+		// a pause the step makes is read back as waiting on the user (see
+		// takeOwedTurnEnd); and before checking for pending work, so
+		// whatever ends that work and settles finds it.
 		owed := s.oweTurnEnd(state.ConversationID, state.Model)
 		go s.afterGoalTurn(state.ConversationID)
 		if owed {
@@ -2007,7 +2008,10 @@ func (s *Server) takeOwedTurnEnd(ctx context.Context, conversationID string) *no
 		return nil
 	}
 	// Read again: a goal paused after the read above is what made it idle.
-	if conv, err = s.db.GetConversationByID(ctx, conversationID); err != nil {
+	if conv, err = s.db.GetConversationByID(ctx, conversationID); errors.Is(err, sql.ErrNoRows) {
+		s.dropOwedTurnEnd(conversationID, owed) // deleted since
+		return nil
+	} else if err != nil {
 		s.logger.Error("Failed to load conversation for end-of-turn notification", "conversationID", conversationID, "error", err)
 		return nil
 	}
