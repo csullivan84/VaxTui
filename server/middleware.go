@@ -21,8 +21,9 @@ func LoggerMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 		ClientErrorLevel: slog.LevelInfo,
 		ServerErrorLevel: slog.LevelInfo,
 		WithRequestID:    false,
-		// The callback's query holds an authorization code.
-		Filters: []sloghttp.Filter{sloghttp.IgnorePath("/mcp/oauth/callback")},
+		// The callback's query holds an authorization code, and a terminal's
+		// its command, as typed: secrets included.
+		Filters: []sloghttp.Filter{sloghttp.IgnorePath("/mcp/oauth/callback", "/api/exec-ws")},
 	}
 	return sloghttp.NewWithConfig(logger, config)
 }

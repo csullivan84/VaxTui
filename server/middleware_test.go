@@ -5,8 +5,10 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -207,5 +209,18 @@ func TestCompressionHandler_SkipsWhenNoAcceptEncoding(t *testing.T) {
 
 	if !bytes.Contains(w.Body.Bytes(), []byte("hello")) {
 		t.Errorf("body doesn't contain expected content: %s", w.Body.String())
+	}
+}
+
+// A "!" terminal's command, in its websocket URL, isn't logged: it runs as
+// typed, so it may hold a secret.
+func TestLoggerMiddlewareLeavesOutTerminalCommands(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	handler := LoggerMiddleware(slog.New(slog.NewTextHandler(&logs, nil)))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/exec-ws?cmd=curl+-u+me%3Ahunter2", nil))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/conversations?q=kept", nil))
+	if got := logs.String(); strings.Contains(got, "hunter2") || !strings.Contains(got, "q=kept") {
+		t.Fatalf("logs:\n%s", got)
 	}
 }
