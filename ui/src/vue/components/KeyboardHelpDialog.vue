@@ -41,6 +41,18 @@
           <option value="modifier-enter">Control or Command+Enter</option>
         </select>
       </label>
+      <label class="a11y-preference-row">
+        Spoken progress during long turns
+        <select
+          :value="progressMinutes"
+          data-testid="progress-minutes"
+          @change="changeProgressMinutes(Number(($event.target as HTMLSelectElement).value))"
+        >
+          <option v-for="m in PROGRESS_MINUTES" :key="m" :value="m">
+            {{ m ? `After ${m} minutes without speech` : "Off" }}
+          </option>
+        </select>
+      </label>
       <fieldset v-if="tools.length" class="a11y-tool-preferences">
         <legend>Muted tool completion announcements</legend>
         <label class="a11y-preference-row">
@@ -82,6 +94,7 @@ import {
   getA11yStrict,
   getMutedToolAnnouncements,
   getSendKeystroke,
+  PROGRESS_MINUTES,
   setA11yStrict,
   setSendKeystroke,
   setToolAnnouncementMuted,
@@ -90,6 +103,7 @@ import {
 import { announceA11y } from "../../services/a11yAnnouncer";
 import { downloadA11yTrace } from "../../services/a11yTrace";
 import Modal from "./Modal.vue";
+import { useProgressMinutes } from "../composables/progressMinutes";
 
 const props = defineProps<{
   isOpen: boolean;
@@ -100,6 +114,7 @@ const emit = defineEmits<{ (e: "close"): void; (e: "export-tools"): void }>();
 const strict = ref(getA11yStrict());
 const muted = ref(new Set(getMutedToolAnnouncements()));
 const sendKeystroke = ref<SendKeystroke>(getSendKeystroke());
+const { progressMinutes, setProgressMinutes } = useProgressMinutes();
 const toolQuery = ref("");
 const filteredTools = computed(() => {
   const query = toolQuery.value.trim().toLowerCase();
@@ -166,6 +181,9 @@ watch(
     sendKeystroke.value = getSendKeystroke();
   },
 );
+function changeProgressMinutes(value: number) {
+  setProgressMinutes(PROGRESS_MINUTES.find((m) => m === value) ?? 0);
+}
 function setStrict(on: boolean) {
   strict.value = on;
   setA11yStrict(on);

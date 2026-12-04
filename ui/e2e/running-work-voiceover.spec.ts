@@ -43,9 +43,7 @@ test("running work is one named landmark that the palette focuses", async ({ pag
     await expect(announcer).toContainText("1 task still running.", { timeout: 30000 });
 
     // Idle with a task running: the status bar says so in words.
-    await expect(page.getByTestId("background-work-running")).toHaveText(
-      "Background work running",
-    );
+    await expect(page.getByTestId("background-work-running")).toHaveText("Background work running");
     await expect(page.getByTestId("agent-thinking")).toHaveAttribute("aria-hidden", "true");
 
     const strip = page.getByRole("region", { name: "Running work", exact: true });

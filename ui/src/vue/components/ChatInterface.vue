@@ -752,6 +752,9 @@ import RunningWorkStrip from "./RunningWorkStrip.vue";
 import { runningWorkCounts, runningWorkPhrase } from "../../utils/runningWork";
 import { watchRunningWorkEnd } from "../composables/runningWorkEnd";
 import { watchJobOutcomeSpeech } from "../composables/jobOutcomeSpeech";
+import { watchProgressSpeech } from "../composables/progressSpeech";
+import { progressAnnouncement } from "./turnProgress";
+import { toolHeadline } from "../../utils/toolMeta";
 import { BackgroundJobsKey, useBackgroundJobs } from "../composables/backgroundJobs";
 import { ConversationsListKey } from "../composables/subagentLive";
 import type { RecordingMode, RecordingPreparation } from "./recordingDestination";
@@ -2257,6 +2260,37 @@ const allCoalescedItems = computed(() => {
   coalescedByMessages.set(msgs, { interruptedGeneration, items });
   return items;
 });
+// Spoken progress during long turns: off unless chosen in screen reader
+// preferences (2, 5 or 10 minutes of silence). No model calls.
+watchProgressSpeech(
+  agentWorking,
+  // The turn began at the last user message, unless a turn ended after it
+  // (then the new message is not recorded yet, and it begins now).
+  () => {
+    const msgs = messages.value;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].end_of_turn) return null;
+      if (msgs[i].type === "user") return Date.parse(msgs[i].created_at);
+    }
+    return null;
+  },
+  (turnMs) => {
+    let running: CoalescedItem | undefined;
+    const items = allCoalescedItems.value;
+    for (let i = items.length - 1; i >= 0 && !running; i--) {
+      const item = items[i];
+      if (item.type === "tool" && !item.hasResult && !item.toolInterrupted) running = item;
+    }
+    const tool = running
+      ? {
+          headline: `${running.toolName === "bash" ? "command " : ""}${toolHeadline(running.toolName, running.toolInput)}`,
+          ms: running.toolInvokedAt ? Date.now() - Date.parse(running.toolInvokedAt) : 0,
+        }
+      : null;
+    return progressAnnouncement({ turnMs, tool, work: runningWork.value });
+  },
+);
+
 const coalescedItems = computed(() => {
   const items = allCoalescedItems.value;
   const mode = conversationViewMode.value;

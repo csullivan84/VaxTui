@@ -2,6 +2,7 @@ const SCREEN_READER_MODE_KEY = "shelley-screen-reader-mode";
 const A11Y_STRICT_KEY = "shelley-a11y-strict";
 const MUTED_TOOL_ANNOUNCEMENTS_KEY = "shelley-muted-tool-announcements";
 const SEND_KEYSTROKE_KEY = "shelley-send-keystroke";
+const PROGRESS_MINUTES_KEY = "shelley-a11y-progress-minutes";
 
 export type SendKeystroke = "enter" | "modifier-enter";
 
@@ -63,4 +64,22 @@ export function getSendKeystroke(): SendKeystroke {
 export function setSendKeystroke(value: SendKeystroke): void {
   localStorage.setItem(SEND_KEYSTROKE_KEY, value);
   window.dispatchEvent(new CustomEvent("shelley:send-keystroke-change", { detail: value }));
+}
+
+/** Spoken progress during long turns: minutes of silence before it speaks, 0 = off (the default). */
+export const PROGRESS_MINUTES = [0, 2, 5, 10] as const;
+export type ProgressMinutes = (typeof PROGRESS_MINUTES)[number];
+
+export function getProgressMinutes(): ProgressMinutes {
+  const value = Number(localStorage.getItem(PROGRESS_MINUTES_KEY));
+  return PROGRESS_MINUTES.find((m) => m === value) ?? 0;
+}
+
+export function setProgressMinutes(value: ProgressMinutes): void {
+  if (value) localStorage.setItem(PROGRESS_MINUTES_KEY, String(value));
+  else localStorage.removeItem(PROGRESS_MINUTES_KEY);
+}
+
+export function progressMinutesLabel(value: ProgressMinutes): string {
+  return value ? `Spoken progress every ${value} minutes` : "Spoken progress off";
 }

@@ -151,6 +151,8 @@ import { api } from "../../services/api";
 import { messageStore } from "../../services/messageStore";
 import { useMarkdownMode } from "../composables/markdownMode";
 import { useScreenReaderMode } from "../composables/screenReaderMode";
+import { useProgressMinutes } from "../composables/progressMinutes";
+import { PROGRESS_MINUTES, progressMinutesLabel } from "../../services/a11yPreferences";
 import { CONVERSATION_VIEW_LABELS, useConversationView } from "../composables/conversationView";
 import { usesMessageUserTool } from "../../utils/conversationView";
 import { useI18n } from "../composables/i18n";
@@ -218,6 +220,7 @@ const emit = defineEmits<{
 
 const { markdownMode, setMarkdownMode } = useMarkdownMode();
 const { screenReaderMode, setScreenReaderMode } = useScreenReaderMode();
+const { progressMinutes, setProgressMinutes } = useProgressMinutes();
 // Brevity (the conversation view toggle). Shares its state with the overflow
 // menu's Brevity control, ChatInterface's renderer, and the shortcut.
 const messageUserEnabled = computed(() =>
@@ -741,6 +744,24 @@ const actionItems = computed<CommandItem[]>(() => {
       emit("close");
     },
     keywords: ["markdown", "render", "format", "rich", "text", "plain"],
+  });
+
+  // Spoken progress during long turns: off, then 2, 5 and 10 minutes.
+  const progress = progressMinutes.value;
+  const nextProgress =
+    PROGRESS_MINUTES[(PROGRESS_MINUTES.indexOf(progress) + 1) % PROGRESS_MINUTES.length];
+  items.push({
+    id: "cycle-progress-speech",
+    type: "action",
+    title: nextProgress
+      ? `Speak progress after ${nextProgress} minutes without speech`
+      : "Turn spoken progress off",
+    subtitle: `Now: ${progressMinutesLabel(progress).toLowerCase()}. Says what a long turn runs, without model calls`,
+    action: () => {
+      setProgressMinutes(nextProgress);
+      emit("close");
+    },
+    keywords: ["spoken", "progress", "long", "turn", "minutes", "voiceover", "still working"],
   });
 
   // Screen reader mode (also in overflow menu; palette is easier under VO).

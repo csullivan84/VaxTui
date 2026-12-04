@@ -61,7 +61,11 @@ test("speaks each job outcome that arrives after the conversation opened, once",
   // A check-in for a running job is not an end.
   messages.value = [
     ...messages.value,
-    row(3, OPENED + 7_000, { background_job_id: "j2", background_job_check_in: true, command: "x" }),
+    row(3, OPENED + 7_000, {
+      background_job_id: "j2",
+      background_job_check_in: true,
+      command: "x",
+    }),
   ];
   await nextTick();
   messages.value = [...messages.value, row(4, OPENED + 8_000, outcome("j2", 0))];

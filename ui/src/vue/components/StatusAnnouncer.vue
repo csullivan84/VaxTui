@@ -96,10 +96,11 @@ function scheduleClear(version: number) {
   }, CLEAR_AFTER_MS);
 }
 
-function apply(announced: (Announcement & { hold?: boolean }) | null) {
+function apply(announced: (Announcement & { hold?: boolean; transient?: boolean }) | null) {
   if (!announced) return;
   if (suspended) {
-    pending = announced;
+    // Spoken progress is stale by the time reading ends: drop it.
+    if (!announced.transient) pending = announced;
     return;
   }
   // A held announcement (a goal change) is spoken ahead of the one that follows at once.
