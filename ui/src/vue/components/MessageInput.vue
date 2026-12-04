@@ -1043,6 +1043,7 @@ function setMessage(next: string | ((prev: string) => string), typed = false) {
 // Secrets (server/secrets.go): the server says which spans of the message
 // sending will capture; the draft is held back while it may hold one.
 const secretsOn = useFeatureFlag("secrets", true);
+const checkCommandOn = useFeatureFlag("check-command");
 const secretPreview = useSecretPreview(() => message.value, secretsOn);
 // The parent's draft, which seeds set too.
 let savedDraft = props.draftSeed?.saved ?? message.value;
@@ -1929,8 +1930,8 @@ const slashQuery = computed(() => {
 });
 const slashSuggestions = computed(() => {
   if (slashQuery.value === null) return [];
-  return slashCommandsForConversation(props.isChildConversation).filter((item) =>
-    item.command.slice(1).startsWith(slashQuery.value!),
+  return slashCommandsForConversation(props.isChildConversation, checkCommandOn.value).filter(
+    (item) => item.command.slice(1).startsWith(slashQuery.value!),
   );
 });
 const exactSlashCommand = computed(() =>

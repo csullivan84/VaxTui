@@ -116,6 +116,42 @@ func TestGoalCommandResultIsTheRecordedReply(t *testing.T) {
 	}
 }
 
+// chat -wait /check waits for the second reader's row and reports it.
+func TestCheckCommandResultIsTheCheckRow(t *testing.T) {
+	database, cc, httpClient, baseURL := newRealServer(t)
+	if err := database.SetFeatureFlagOverride(t.Context(), "check-command", "true"); err != nil {
+		t.Fatal(err)
+	}
+	var resp map[string]any
+	body := buildChatRequestBody("echo: the total is 42", "predictable", t.TempDir(), true, "")
+	if err := cc.doJSON(httpClient, http.MethodPost, baseURL+"/api/conversations/new", body, &resp); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := resp["conversation_id"].(string)
+	if _, err := waitForEndOfTurn(cc, httpClient, baseURL, id, 0); err != nil {
+		t.Fatal(err)
+	}
+	sentAfter, err := lastSequenceID(cc, httpClient, baseURL, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = buildChatRequestBody("/check", "predictable", "", true, id)
+	if err := cc.doJSON(httpClient, http.MethodPost, baseURL+"/api/conversation/"+id+"/chat", body, &resp); err != nil {
+		t.Fatal(err)
+	}
+	messageID, _ := resp["message_id"].(string)
+	if resp["status"] != "check-command" || messageID == "" {
+		t.Fatalf("chat answer = %v, want check-command with the row's id", resp)
+	}
+	result, err := checkCommandResult(cc, httpClient, baseURL, id, sentAfter, messageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != "done" || !strings.HasPrefix(result.Reply, "Check: ") {
+		t.Fatalf("result = %+v, want the check row", result)
+	}
+}
+
 // The row chat -c -wait counts from is the conversation's last, a
 // bookkeeping row after the newest reply included, and 0 before any row.
 func TestLastSequenceIDIsTheLastRow(t *testing.T) {

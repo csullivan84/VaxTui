@@ -223,6 +223,9 @@ func (s *Service) Do(ctx context.Context, req *llm.Request) (*llm.Response, erro
 		}
 		inputText = objective
 	}
+	if strings.HasPrefix(inputText, llm.CheckPrefix) {
+		return s.makeResponse("Check: the predictable reader found nothing to compare.", inputTokens), nil
+	}
 	// A goal reviewer accepts unless the evidence says "reject me"; its
 	// request fails when the evidence says "fail my review". Evidence with
 	// a line "reviewer runs: <command>" has it run the command first, and

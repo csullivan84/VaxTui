@@ -41,6 +41,9 @@
     :message="message"
   />
 
+  <!-- check: a /check second reader's reply -->
+  <CheckMessage v-else-if="message.type === 'check'" :message="message" />
+
   <!-- inplacecompaction -->
   <InPlaceCompactionMessage v-else-if="message.type === 'inplacecompaction'" :message="message" />
 
@@ -226,8 +229,7 @@
               </button>
             </div>
             <div v-if="distillationEditable" class="distillation-file-box-meta">
-              Shown from editable file <code>{{ distillationFile }}</code
-              >.
+              Shown from editable file <code>{{ distillationFile }}</code>.
             </div>
             <div class="distillation-file-box-content">
               <MarkdownContent
@@ -315,6 +317,7 @@ import EditableFileModal from "./EditableFileModal.vue";
 import GitInfoMessage from "./GitInfoMessage.vue";
 import WarningMessage from "./WarningMessage.vue";
 import ModelChangeMessage from "./ModelChangeMessage.vue";
+import CheckMessage from "./CheckMessage.vue";
 import InPlaceCompactionMessage from "./InPlaceCompactionMessage.vue";
 import DistillStatusMessage from "./DistillStatusMessage.vue";
 import CwdChangeMessage from "./CwdChangeMessage.vue";

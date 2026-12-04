@@ -1789,6 +1789,10 @@ const (
 	// It is a record rather than an edit because of the append-only invariant
 	// described on MessageType above: the original rows stay intact for the UI.
 	MessageTypeInPlaceCompaction MessageType = "inplacecompaction"
+	// MessageTypeCheck is a /check second reader's reply about the last
+	// answer. User-visible only, never sent to the LLM; other_usage_data
+	// carries the request's usage.
+	MessageTypeCheck MessageType = "check"
 )
 
 // CreateMessageParams contains parameters for creating a message

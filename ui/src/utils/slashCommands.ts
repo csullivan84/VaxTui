@@ -20,6 +20,11 @@ export const SLASH_COMMANDS = {
     description: "builds a guided commit tour",
     takesArgs: true,
   },
+  CHECK: {
+    command: "/check",
+    description: "has a second reader check the last answer against its tool output",
+    takesArgs: false,
+  },
   GOAL: {
     command: "/goal",
     description:
@@ -84,12 +89,17 @@ export const SLASH_COMMANDS = {
   },
 } as const satisfies Record<string, SlashCommand>;
 
-export function slashCommandsForConversation(isChildConversation: boolean): SlashCommand[] {
+// checkCommand: the check-command feature flag, which offers /check.
+export function slashCommandsForConversation(
+  isChildConversation: boolean,
+  checkCommand: boolean,
+): SlashCommand[] {
   return Object.values(SLASH_COMMANDS).filter(
     (item) =>
-      !isChildConversation ||
-      (item.command !== SLASH_COMMANDS.BTW.command &&
-        item.command !== SLASH_COMMANDS.TOUR.command &&
-        item.command !== SLASH_COMMANDS.GOAL.command),
+      (checkCommand || item.command !== SLASH_COMMANDS.CHECK.command) &&
+      (!isChildConversation ||
+        (item.command !== SLASH_COMMANDS.BTW.command &&
+          item.command !== SLASH_COMMANDS.TOUR.command &&
+          item.command !== SLASH_COMMANDS.GOAL.command)),
   );
 }

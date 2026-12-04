@@ -739,6 +739,7 @@ import {
   modelChangeData,
   routingNoticeAnnouncement,
 } from "../../utils/modelChange";
+import { checkAnnouncement } from "../../utils/checkMessage";
 import { conversationGoal, goalAnnouncement } from "../../utils/goalStatus";
 import { btwStore } from "../../services/btwStore";
 import { messageStore } from "../../services/messageStore";
@@ -4338,6 +4339,9 @@ watch(
       if (message.type === "modelchange" || message.type === "profileturn") {
         const text = modelChangeAnnouncement(modelChangeData(message));
         if (text) fresh.unshift({ text, urgent: false });
+      } else if (message.type === "check") {
+        const spoken = checkAnnouncement(message);
+        if (spoken) fresh.unshift(spoken);
       } else if (message.type === "warning") {
         const data = modelChangeData(message);
         // A notice in the transcript is not reliably spoken as it arrives.
@@ -4532,7 +4536,7 @@ async function sendMessage(
   // return immediately without starting a turn), so they must NOT flip the
   // agent-working state — otherwise "Agent working..." would stick on. Send
   // them like a normal message but skip the working indicator.
-  const syncCommand = ["/model", "/compact-debug"].find(
+  const syncCommand = ["/model", "/compact-debug", SLASH_COMMANDS.CHECK.command].find(
     (c) => trimmedMessage === c || trimmedMessage.startsWith(`${c} `),
   );
   if (syncCommand && props.conversationId) {
@@ -4543,6 +4547,8 @@ async function sendMessage(
         message: trimmedMessage,
         model: selectedModel.value,
       });
+      // Its reply arrives as a check row, spoken then.
+      if (syncCommand === SLASH_COMMANDS.CHECK.command) announceA11y("Checking the last answer.");
     } catch (err) {
       console.error(`Failed to run ${syncCommand}:`, err);
       error.value = err instanceof Error ? err.message : "Unknown error";

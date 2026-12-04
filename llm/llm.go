@@ -300,6 +300,9 @@ const (
 // reply with a line "VERDICT: DONE" or "VERDICT: NOT DONE".
 const GoalReviewPrefix = "You are reviewing whether a goal is met."
 
+// CheckPrefix starts the prompt of a /check second reader.
+const CheckPrefix = "You are a second reader checking an answer."
+
 // Message represents a message in the conversation.
 type Message struct {
 	Role      MessageRole `json:"Role"`

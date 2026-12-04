@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { SLASH_COMMANDS, slashCommandsForConversation } from "./slashCommands";
 
-function commands(child: boolean): string[] {
-  return slashCommandsForConversation(child).map((item) => item.command);
+function commands(child: boolean, check = false): string[] {
+  return slashCommandsForConversation(child, check).map((item) => item.command);
 }
 
 assert(commands(false).includes(SLASH_COMMANDS.BTW.command), "top-level conversations offer /btw");
@@ -29,3 +29,13 @@ assert(
 );
 assert(commands(true).includes(SLASH_COMMANDS.SKILLS.command), "child conversations offer /skills");
 assert(SLASH_COMMANDS.SKILLS.takesArgs, "/skills opens an argument picker instead of dispatching");
+
+// /check is offered only while its feature flag (check-command) is on.
+assert(
+  !commands(false).includes(SLASH_COMMANDS.CHECK.command),
+  "/check is hidden while its flag is off",
+);
+assert(
+  commands(false, true).includes(SLASH_COMMANDS.CHECK.command),
+  "/check is offered while its flag is on",
+);

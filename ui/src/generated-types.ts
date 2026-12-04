@@ -212,7 +212,8 @@ export type MessageType =
   | "modelchange"
   | "profileturn"
   | "slug"
-  | "inplacecompaction";
+  | "inplacecompaction"
+  | "check";
 
 export type ResourceKind = "disk" | "memory";
 

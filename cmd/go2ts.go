@@ -62,6 +62,7 @@ func TS() *go2ts.Go2TS {
 			db.MessageTypeProfileTurn,
 			db.MessageTypeSlug,
 			db.MessageTypeInPlaceCompaction,
+			db.MessageTypeCheck,
 		},
 	)
 

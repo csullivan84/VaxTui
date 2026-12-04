@@ -389,6 +389,26 @@ func cmdChat(cc *clientConfig, args []string) {
 		}
 		return
 	}
+	// /check answers with the id of the second reader's row to come.
+	if respBody["status"] == "check-command" {
+		messageID, _ := respBody["message_id"].(string)
+		var result chatResult
+		if *wait {
+			if result, err = checkCommandResult(cc, client, baseURL, cidStr, sentAfter, messageID); err != nil {
+				fatalf("Error: %v", err)
+			}
+			if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+				fatalf("Error writing result: %v", err)
+			}
+		}
+		if *ephemeral {
+			archiveConversation(cc, client, baseURL, cidStr)
+		}
+		if result.Status == "error" {
+			os.Exit(1)
+		}
+		return
+	}
 	// The chat API names the row that records our message; a new
 	// conversation has no earlier turn to mistake for ours.
 	var end messageWire
@@ -471,6 +491,43 @@ func goalCommandResult(cc *clientConfig, client *http.Client, baseURL, conversat
 		return chatResult{}, fmt.Errorf("the /goal command recorded no reply")
 	}
 	return turnResult(cc, client, baseURL, conversationID, snapshot.Messages[len(snapshot.Messages)-1])
+}
+
+// checkCommandResult streams the conversation from row sentAfter on until
+// /check records its row, messageID, and reports it; a check that could not
+// run is an error.
+func checkCommandResult(cc *clientConfig, client *http.Client, baseURL, conversationID string, sentAfter int64, messageID string) (chatResult, error) {
+	var row messageWire
+	url := fmt.Sprintf("%s/api/conversation/%s/stream?last_sequence_id=%d", baseURL, conversationID, sentAfter)
+	err := streamConversationURL(cc, client, url, func(sr streamResponseWire) bool {
+		for _, msg := range sr.Messages {
+			if msg.MessageID == messageID {
+				row = msg
+				return true
+			}
+		}
+		return false
+	})
+	if err == nil && row.SequenceID == 0 {
+		err = errStreamEndedEarly
+	}
+	if err != nil {
+		return chatResult{}, err
+	}
+	result, err := turnResult(cc, client, baseURL, conversationID, row)
+	if err != nil {
+		return chatResult{}, err
+	}
+	var data struct{ Failed bool }
+	if row.UserData != nil {
+		if err := json.Unmarshal([]byte(*row.UserData), &data); err != nil {
+			return chatResult{}, fmt.Errorf("check row user_data: %w", err)
+		}
+	}
+	if data.Failed {
+		result.Status = "error"
+	}
+	return result, nil
 }
 
 // waitForEndOfTurn streams the conversation until the agent's turn ends and

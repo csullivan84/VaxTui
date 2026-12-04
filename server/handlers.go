@@ -1562,6 +1562,9 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 	if s.handleGoalCommand(ctx, w, manager, llmService, modelID, req.Message, "") {
 		return
 	}
+	if s.handleCheckCommand(ctx, w, manager, llmService, req.Message) {
+		return
+	}
 
 	// Slash-command hook: if the message starts with /<name> and a matching
 	// executable exists at ~/.config/shelley/hooks/slash/<name>, run it and
