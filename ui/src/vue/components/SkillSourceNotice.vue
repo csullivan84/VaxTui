@@ -62,8 +62,10 @@ async function review() {
   busy.value = true;
   failure.value = "";
   try {
-    panel.value?.hide();
-    await openEditableDraft("Review these skill sources. Which overrides look intentional? Suggest changes only where useful; ask before editing.\n\n" + rows.value.map(s => `${s.name}: ${s.unavailable ? "unavailable" : "in use"}: ${s.source_path || "unknown"}; also found: ${(s.shadowed_sources || []).join(", ")}`).join("\n"), props.cwd || undefined);
+    await openEditableDraft("Review these skill sources. Which overrides look intentional? Suggest changes only where useful; ask before editing.\n\n" + rows.value.map(s => `${s.name}: ${s.unavailable ? "unavailable" : "in use"}: ${s.source_path || "unknown"}; also found: ${(s.shadowed_sources || []).join(", ")}`).join("\n"), {
+      cwd: props.cwd || undefined,
+      onCreated: () => panel.value?.hide(),
+    });
   } catch (e) { failure.value = String(e); }
   finally { busy.value = false; }
 }

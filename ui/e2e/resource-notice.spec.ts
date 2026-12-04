@@ -289,7 +289,16 @@ test.describe("Resource notices", () => {
       await expect(panel).toBeHidden();
       await expect(details).toBeFocused();
 
+      // A failed draft keeps the panel open with the reason in an alert.
       await details.click();
+      await page.route("**/api/conversations/draft", (route) =>
+        route.fulfill({ status: 500, contentType: "text/plain", body: "draft store offline" }),
+      );
+      await panel.getByRole("button", { name: "Investigate with Shelley" }).click();
+      await expect(panel.getByRole("alert")).toContainText("draft store offline");
+      await expect(panel).toBeVisible();
+      await page.unroute("**/api/conversations/draft");
+
       await panel.getByRole("button", { name: "Investigate with Shelley" }).click();
       const input = page.getByTestId("message-input");
       await expect(input).toHaveValue(/1\.2 GB of memory available\. Help me inspect memory/, {
@@ -299,7 +308,7 @@ test.describe("Resource notices", () => {
       await expect
         .poll(async () => (await spoken()).map((s) => s.text))
         .toContain("New draft opened with a message to edit. Nothing was sent.");
-      expect(posts).toEqual(["/api/conversations/draft"]);
+      expect(posts).toEqual(["/api/conversations/draft", "/api/conversations/draft"]);
     });
 
     test("keeps focus on the dismiss button when dismissing fails", async ({ page }) => {

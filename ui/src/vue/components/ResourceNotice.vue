@@ -116,9 +116,9 @@ async function act() {
   busy.value = true;
   feedback.value = "";
   try {
-    panel.value?.hide();
     await openEditableDraft(
       `${formatBytes(props.status.available_bytes)} of memory available. Help me inspect memory usage and identify what is using the most. Start read-only; ask before changing anything.`,
+      { onCreated: () => panel.value?.hide() },
     );
   } catch (error) {
     feedback.value = String(error);
