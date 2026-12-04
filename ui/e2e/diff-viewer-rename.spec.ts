@@ -40,6 +40,8 @@ test.describe("Diff viewer renames", () => {
   test("the linear diff says where a renamed file came from", async ({ page, request }) => {
     await withTempDir("shelley-diff-rename-text-", async (cwd) => {
       const overlay = await openRenameDiff(page, request, cwd);
+      // The commit message opens first; the renamed file is next.
+      await overlay.locator("select.diff-viewer-select").first().selectOption("new-name.txt");
       await expect(
         overlay.getByRole("region", {
           name: "Linear diff for new-name.txt, renamed from old-name.txt",

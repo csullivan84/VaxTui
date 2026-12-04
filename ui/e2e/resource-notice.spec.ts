@@ -227,7 +227,8 @@ test.describe("Resource notices", () => {
       timeout: 30000,
     });
     const escalated = connections.count;
-    await expect.poll(() => connections.count, { timeout: 30000 }).toBeGreaterThan(escalated);
+    // The reconnect backoff (1s, 2s, 5s, then 30s) may be at its 30s step.
+    await expect.poll(() => connections.count, { timeout: 45000 }).toBeGreaterThan(escalated);
     expect((await spoken()).filter((a) => a.text.startsWith("Disk space"))).toEqual([
       { text: "Disk space is low", politeness: "polite" },
       { text: "Disk space is critically low", politeness: "assertive" },

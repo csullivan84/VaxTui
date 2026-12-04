@@ -31,7 +31,7 @@ test.describe("Overflow menu (PrimeVue)", () => {
     await expect(popover).toBeVisible();
     await expect(directory).toBeVisible();
     await expect(directory.locator("xpath=preceding-sibling::*[1]")).toHaveAccessibleName(
-      /^Terminal\b/,
+      /^Move to another machine\b/,
     );
     await expect(directory.locator(".overflow-menu-cwd")).toHaveText(testWorkingDirectory());
     await expect(directory.locator(".overflow-menu-cwd")).toHaveAttribute(

@@ -284,7 +284,8 @@ test.describe('File Upload via Paste and Drag', () => {
   test('discards attachments from an abandoned new conversation', async ({ page, request }) => {
     const existing = await createConversationViaAPIWithDetails(request, 'attachment destination');
     await page.goto('/new');
-    await page.waitForLoadState('domcontentloaded');
+    // The drop goes to the composer, so wait for it rather than the document.
+    await expect(page.getByTestId('message-input')).toBeVisible();
 
     await page.evaluate(() => {
       const dataTransfer = new DataTransfer();

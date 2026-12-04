@@ -340,3 +340,20 @@ export async function captureAnnouncements(page: Page): Promise<() => Promise<st
   });
   return () => page.evaluate(() => (window as Window & { spoken?: string[] }).spoken ?? []);
 }
+
+/**
+ * Opens Manage Models from the model picker on /new, from the keyboard: with a
+ * Recent group the picker panel moves about 40px a moment after it opens,
+ * which takes "Manage models…" out from under a click made before then.
+ */
+export async function openManageModels(page: Page): Promise<Locator> {
+  await page.goto("/new");
+  await page.locator(".model-picker.p-select").click();
+  await page
+    .locator(".model-picker-panel")
+    .getByRole("button", { name: "Manage models…" })
+    .press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Manage Models" });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}

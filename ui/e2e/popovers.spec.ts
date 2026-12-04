@@ -911,12 +911,13 @@ test.describe("Context usage popup", () => {
     const popup = page.locator(".chat-context-popup");
     const advice = popup.getByText("This conversation is getting long.");
     const nudgesOff = { conversationOptions: { tool_overrides: { compact_in_place: "off" } } };
+    const nudgesOn = { conversationOptions: { tool_overrides: { compact_in_place: "on" } } };
     const cases = [
       { message: "cache: 170000 0", opts: nudgesOff, level: "high", advised: false },
       { message: "cache: 185000 0", opts: nudgesOff, level: "critical", advised: true },
-      // compact_in_place is on by default, and with it the nudges, which
-      // leave the count uncolored.
-      { message: "cache: 185000 0", opts: {}, level: "", advised: false },
+      // With compact_in_place on (off by default in this fork) come the
+      // nudges, which leave the count uncolored.
+      { message: "cache: 185000 0", opts: nudgesOn, level: "", advised: false },
     ];
     for (const { message, opts, level, advised } of cases) {
       const slug = await createConversationViaAPI(request, message, opts);
@@ -1244,7 +1245,8 @@ test.describe("Status readout controls", () => {
     const pill = pills.filter({ hasNotText: "auto" }).and(page.locator('[aria-checked="false"]'));
     const chosen = (await pill.first().textContent())?.trim();
     expect(chosen, "no unselected reasoning pill to click").toBeTruthy();
-    await pill.first().click();
+    // From the keyboard: the panel can move a moment after it opens.
+    await pill.first().press("Enter");
 
     // The switch is recorded in the log like a model switch is...
     await expect(page.locator('[data-testid="message-modelchange"]').last()).toContainText(chosen!);

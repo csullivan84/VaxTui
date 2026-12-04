@@ -1,5 +1,9 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { createConversationViaAPIWithDetails, testWorkingDirectory } from "./helpers";
+import {
+  createConversationViaAPIWithDetails,
+  selectWorkspace,
+  testWorkingDirectory,
+} from "./helpers";
 
 // Secrets (server/secrets.go): what VoiceOver hears of the composer's
 // "Captured on send" row, "Don't capture", and a pill's way into the
@@ -12,15 +16,17 @@ const token = (tag: string) =>
     36,
   );
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript((cwd) => {
-    localStorage.setItem("shelley_selected_cwd", cwd);
+test.beforeEach(async ({ page, request }) => {
+  // Another spec's workspace, its temp directory since removed, would
+  // otherwise be the newest and refuse every send.
+  await selectWorkspace(page, request, testWorkingDirectory());
+  await page.addInitScript(() => {
     const heard: string[] = [];
     (window as unknown as { heard: string[] }).heard = heard;
     window.addEventListener("shelley:a11y-announce", (e) =>
       heard.push((e as CustomEvent<{ text: string }>).detail.text),
     );
-  }, testWorkingDirectory());
+  });
 });
 
 function heard(page: Page): Promise<string[]> {

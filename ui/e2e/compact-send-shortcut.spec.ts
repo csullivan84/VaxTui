@@ -40,7 +40,7 @@ test.describe("compact-send-shortcut", () => {
     await expect.poll(compactRequests).toBe(1);
     await expect
       .poll(() => chatRequests)
-      .toEqual([{ message: "queued via shortcut", model: "predictable", queue: true }]);
+      .toEqual([{ message: "queued via shortcut", model: "predictable", queue: true, skills: [] }]);
     await expect(input).toHaveValue("");
   });
 
@@ -71,7 +71,7 @@ test.describe("compact-send-shortcut", () => {
     await expect.poll(compactRequests).toBe(1);
     await expect
       .poll(() => chatRequests)
-      .toEqual([{ message: "clicked via mod", model: "predictable", queue: true }]);
+      .toEqual([{ message: "clicked via mod", model: "predictable", queue: true, skills: [] }]);
   });
 
   test("menu shows the shortcut hint", async ({ page, request }) => {

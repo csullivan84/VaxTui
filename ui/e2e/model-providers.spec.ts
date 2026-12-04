@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { captureAnnouncements } from "./helpers";
+import { captureAnnouncements, openManageModels } from "./helpers";
 
 // What VoiceOver hears around saved provider accounts: the Connect form, its
 // endpoint presets, the provider groups in Manage Models, and picker options
@@ -31,9 +31,7 @@ async function stubProviders(page: Page, options: { holdCreate?: Promise<void> }
 }
 
 async function openAddModels(page: Page) {
-  await page.goto("/new");
-  await page.locator(".model-picker.p-select").click();
-  await page.locator(".model-picker-panel").getByRole("button", { name: "Manage models…" }).click();
+  await openManageModels(page);
   await page.getByRole("button", { name: "+ Add Models" }).click();
   await expect(page.getByTestId("model-provider-form")).toBeVisible();
 }
@@ -92,9 +90,7 @@ test("Escape while connecting says why the dialog stays open", async ({ page }) 
   // The button keeps focus while it is busy, so VoiceOver stays on it.
   await expect(page.getByRole("button", { name: "Saving…" })).toBeFocused();
   await page.keyboard.press("Escape");
-  await expect
-    .poll(spoken)
-    .toContain("Still connecting. The dialog can close when it finishes.");
+  await expect.poll(spoken).toContain("Still connecting. The dialog can close when it finishes.");
   await expect(page.getByTestId("model-provider-form")).toBeVisible();
   release();
   await expect(page.getByTestId("model-provider-form")).toBeHidden();

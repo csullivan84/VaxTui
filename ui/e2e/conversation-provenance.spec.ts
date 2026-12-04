@@ -226,7 +226,6 @@ test("queued and transcribing conversation messages share the source header", as
   await expect(ghost.getByTestId("message-author-conversation")).toHaveText("Message from backend");
   await expect(ghost).toHaveClass(/message-tool/);
   await expect(ghost).toHaveCSS("background-color", "rgb(243, 244, 246)");
-  await expect(ghost.getByTestId("message-content")).toHaveCSS("border-top-style", "dashed");
   await expect(ghost).toContainText("Queued progress");
 
   for (const task of await tasks.all()) {

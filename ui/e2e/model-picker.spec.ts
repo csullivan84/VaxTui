@@ -62,6 +62,7 @@ test.describe("Model picker (PrimeVue)", () => {
     await selectWorkspace(page, request, "/tmp");
     await page.setViewportSize({ width: 412, height: 915 });
     await page.goto("/new");
+    await expect(page.locator(".status-field-cwd")).toBeVisible();
 
     const fieldTops = () =>
       page.evaluate(() => ({
@@ -72,7 +73,10 @@ test.describe("Model picker (PrimeVue)", () => {
     let tops = await fieldTops();
     expect(Math.abs(tops.model - tops.cwd)).toBeLessThan(2);
 
-    await page.setViewportSize({ width: 320, height: 700 });
+    // The test's long temp path does not fit beside the model at this width.
+    await selectWorkspace(page, request, testWorkingDirectory());
+    await page.goto("/new");
+    await expect(page.locator(".status-field-cwd")).toContainText(/\/cwd$/);
     tops = await fieldTops();
     expect(Math.abs(tops.model - tops.cwd)).toBeGreaterThan(2);
   });

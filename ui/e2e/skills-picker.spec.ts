@@ -98,8 +98,11 @@ test.describe("desktop", () => {
     await withTempDir("shelley-skills-", async (cwd) => {
       await openConversation(page, request, cwd);
       const sent: string[] = [];
+      // Messages only: opening the conversation also posts that it was read.
       page.on("request", (req) => {
-        if (req.method() === "POST") sent.push(req.url());
+        if (req.method() === "POST" && new URL(req.url()).pathname.endsWith("/chat")) {
+          sent.push(req.url());
+        }
       });
       const input = await pickSkill(page);
       await expect(input).toHaveValue("");

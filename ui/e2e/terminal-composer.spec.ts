@@ -1,4 +1,4 @@
-import { expect, test, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -8,6 +8,11 @@ import {
 } from "./helpers";
 
 test.use({ viewport: { width: 1280, height: 720 }, isMobile: false, hasTouch: false });
+
+// Chat and Workbench are tabs: a launched terminal and a reload's restored
+// ones show in the Workbench, and "Insert all output" returns to the Chat.
+const showPane = (page: Page, name: "Chat" | "Workbench") =>
+  page.getByRole("tab", { name, exact: true }).click();
 
 test("opens terminals for bare shell commands", async ({ page, request }) => {
   await selectWorkspace(page, request, testWorkingDirectory());
@@ -60,6 +65,7 @@ for (const command of ["!", "/shell", "!bash", "!/bin/bash -i"]) {
         return input.inputValue();
       })
       .toMatch(/shell-ready\r?\n/);
+    await showPane(page, "Workbench");
     await terminalInput.press("Control+d");
 
     await expect(page.locator(".terminal-panel-tab")).toHaveCount(0);
@@ -89,6 +95,7 @@ test("shell exit closes only its own tab, keeping command output", async ({ page
   await page.getByTestId("send-button").click();
   await expect(page.locator(".terminal-panel-tab-success")).toHaveCount(1);
 
+  await showPane(page, "Chat");
   await input.fill("!");
   await page.getByTestId("send-button").click();
   await expect(page.locator(".terminal-panel-tab-running")).toHaveCount(1);
@@ -132,6 +139,7 @@ test("restores each terminal's explicit exit policy after reload", async ({ page
   const input = page.getByTestId("message-input");
   const heldCommand = "bash -c 'read -r answer; echo \"$answer\"'";
   for (const command of [`!${heldCommand}`, "!bash"]) {
+    await showPane(page, "Chat");
     await input.fill(command);
     await page.getByTestId("send-button").click();
   }
@@ -148,6 +156,7 @@ test("restores each terminal's explicit exit policy after reload", async ({ page
     .toEqual([false, true]);
 
   await page.reload();
+  await showPane(page, "Workbench");
   await expect(page.locator(".terminal-panel-tab-running")).toHaveCount(2);
   const terminalInput = page.getByRole("textbox", { name: "Terminal input", exact: true });
   await terminalInput.pressSequentially("exit 7");
@@ -235,6 +244,7 @@ test("does not treat a disconnected socket as a shell exit", async ({ page, requ
   await expect(page.locator(".terminal-panel-tab-error")).toHaveCount(1);
 
   await page.reload();
+  await showPane(page, "Workbench");
   await expect(page.locator(".terminal-panel-tab-running")).toHaveCount(1);
   const terminalInput = page.getByRole("textbox", { name: "Terminal input", exact: true });
   await terminalInput.pressSequentially("exit");

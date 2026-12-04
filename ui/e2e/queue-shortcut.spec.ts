@@ -75,19 +75,21 @@ test.describe("queue-shortcut", () => {
     await expect(page.getByText("queued via click", { exact: true })).toHaveCount(1);
   });
 
-  test("Ctrl+Alt does not arm or invoke queueing", async ({ page, request }) => {
+  // AltGr reports Ctrl+Alt. Ctrl is the compact-and-send modifier, so Ctrl+Alt
+  // previews that and never queueing.
+  test("Ctrl+Alt arms compact and send, not queueing", async ({ page, request }) => {
     const messageInput = await openConversation(page, request);
     await sendAndWaitForWorking(page, "delay: 60");
-    await messageInput.fill("sent with control");
+    await messageInput.fill("held with control");
+    const sendButton = page.getByTestId("send-button");
     await page.keyboard.down("Control");
     await page.keyboard.down("Alt");
-    await expect(page.getByTestId("send-button")).toHaveAttribute("aria-label", "Send message");
-    await page.keyboard.press("Enter");
+    await expect(sendButton).toHaveAttribute("aria-label", "Compact and send");
     await page.keyboard.up("Alt");
     await page.keyboard.up("Control");
-    await expect(messageInput).toHaveValue("");
+    await expect(sendButton).toHaveAttribute("aria-label", "Send message");
+    await expect(messageInput).toHaveValue("held with control");
     await expect(page.getByTestId("queued-badge")).toHaveCount(0);
-    await expect(page.getByText("sent with control", { exact: true })).toHaveCount(1);
   });
 
   test("Alt+Enter preserves a pending upload and queues it once ready", async ({ page, request }) => {

@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import { randomUUID } from "node:crypto";
 import type { InPlaceCompaction } from "../src/generated-types";
 import type { LLMMessage, Message } from "../src/types";
-import { createConversationViaAPIWithDetails } from "./helpers";
+import { createConversationViaAPIWithDetails, disableScreenReaderMode } from "./helpers";
 
 const index = "## Index\n#4–#12  earlier exploration\n#15–#20  implementation";
 const fullSummary = "Kept the decisions and current work.\nOriginal messages are still visible.";
@@ -129,6 +129,8 @@ for (const width of [390, 1280]) {
 
 test("compaction notices open their index and audit table directly", async ({ page, request }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
+  // A sighted reader's collapsed tool card; screen reader mode keeps it open.
+  await disableScreenReaderMode(page);
   await replayCompaction(page, request);
   const nudge = page.getByTestId("message-context-nudge");
   const notice = nudge.locator(":scope > summary");

@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { openManageModels } from "./helpers";
 
 // A control that its own action makes busy stays focused (v-aria-disabled):
 // `disabled` on the focused control would drop VoiceOver focus to the page
@@ -24,11 +25,7 @@ const focusIsOnBody = (page: Page) => page.evaluate(() => document.activeElement
 
 test("a busy button keeps focus and ignores a second press", async ({ page }) => {
   const refresh = await hold(page, "**/api/models/refresh");
-  await page.goto("/new");
-  await page.locator(".model-picker.p-select").click();
-  await page.locator(".model-picker-panel").getByRole("button", { name: "Manage models…" }).click();
-
-  const dialog = page.getByRole("dialog", { name: "Manage Models" });
+  const dialog = await openManageModels(page);
   const button = dialog.getByRole("button", { name: "Refresh", exact: true });
   await button.focus();
   await page.keyboard.press("Enter");

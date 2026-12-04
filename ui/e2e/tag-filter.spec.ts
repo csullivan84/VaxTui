@@ -321,7 +321,13 @@ test.describe("Tag filter", () => {
 
     const menu = await openRowActions(page, conversationRow);
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
-    await expect(menu.getByRole("menuitem")).toHaveText(["Archive", "Rename", "Edit tags"]);
+    // The open conversation is read, so it can be marked unread.
+    await expect(menu.getByRole("menuitem")).toHaveText([
+      "Archive",
+      "Rename",
+      "Edit tags",
+      "Mark as unread",
+    ]);
     const menuList = menu.getByRole("menu");
     await expect(menuList).toBeFocused();
     await page.keyboard.press("ArrowDown");

@@ -44,7 +44,9 @@ test.describe("compact-send-thresholds", () => {
     await expect.poll(() => compactRequests).toBe(1);
     await expect
       .poll(() => chatRequests)
-      .toEqual([{ message: "queued after compaction", model: "predictable", queue: true }]);
+      .toEqual([
+        { message: "queued after compaction", model: "predictable", queue: true, skills: [] },
+      ]);
   });
 
   test("Send remains selected within the current threshold", async ({ page, request }) => {
@@ -107,9 +109,9 @@ test.describe("compact-send-thresholds", () => {
     await input.fill("/model predictable");
     await expect(sendButton).toHaveAttribute("aria-label", "Send message");
     await input.press("Enter");
-    await expect.poll(() => chatRequests).toEqual([
-      { message: "/model predictable", model: "predictable" },
-    ]);
+    await expect
+      .poll(() => chatRequests)
+      .toEqual([{ message: "/model predictable", model: "predictable" }]);
 
     await input.fill("!printf compact-send-shell");
     await expect(sendButton).toHaveAttribute("aria-label", "Send message");

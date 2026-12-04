@@ -95,11 +95,21 @@ test("keyboard focus stays in the row when its command is stopped", async ({ pag
     await expect(toggle).toBeFocused();
     await page.keyboard.press("Enter");
     const stop = strip.getByRole("button", { name: "Stop command: echo ready; sleep 600" });
+    // Hold the stop request so the button's busy state can be seen: a stop
+    // that answers at once takes the button away before it can be checked.
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/background-jobs/*/kill", async (route) => {
+      await released;
+      await route.continue();
+    });
     await stop.focus();
     await page.keyboard.press("Enter");
     // Stopping keeps focus on the button; once it leaves, focus is on the
     // row's heading, not the page.
+    await expect(stop).toHaveAttribute("aria-disabled", "true");
     await expect(stop).toBeFocused();
+    release();
     const row = strip.getByTestId("background-job");
     await expect(row.locator(".running-command-time")).toHaveText("Finished", { timeout: 15000 });
     await expect(stop).toHaveCount(0);

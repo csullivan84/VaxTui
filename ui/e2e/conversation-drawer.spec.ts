@@ -3,6 +3,7 @@ import {
   clearConversationQuery,
   createConversationViaAPIWithDetails,
   setPageFeatureFlag,
+  testWorkingDirectory,
 } from "./helpers";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { ConversationWithState } from "../src/types";
@@ -16,6 +17,12 @@ test.use({
 for (const width of [390, 1280]) {
   test(`drawer header starts a new conversation at ${width}px`, async ({ page, request }) => {
     await page.setViewportSize({ width, height: 800 });
+    // A new conversation opens at its workspace's address; with no saved
+    // workspace the page takes the most recently touched one.
+    const workspace = await request.post("/api/workspaces", {
+      data: { path: testWorkingDirectory() },
+    });
+    const { slug: workspaceSlug } = (await workspace.json()) as { slug: string };
     const { slug } = await createConversationViaAPIWithDetails(request, "echo: drawer new");
     await page.goto(`/c/${slug}`);
     if (width < 768) {
@@ -35,7 +42,7 @@ for (const width of [390, 1280]) {
       await expect(buttons.nth(index)).toHaveAccessibleName(label);
     }
     await actions.getByRole("button", { name: "New Conversation", exact: true }).click();
-    await expect(page).toHaveURL(/\/new$/);
+    await expect(page).toHaveURL(new RegExp(`/${workspaceSlug}$`));
     await expect(page.getByTestId("message-input")).toBeEmpty();
     if (width < 768) await expect(page.locator(".drawer")).not.toHaveClass(/\bopen\b/);
   });
@@ -70,10 +77,12 @@ test("right-clicking a conversation row opens its actions at the pointer", async
   await expect(secondRow).toBeInViewport({ ratio: 1 });
 
   // The menu opens where the pointer is, in place of the browser's own.
-  const box = (await secondRow.locator(".conversation-preview").boundingBox())!;
+  const box = (await secondRow.locator(".conversation-title").boundingBox())!;
   await page.mouse.click(box.x + 20, box.y + 5, { button: "right" });
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("menuitem")).toHaveText(["Archive", "Rename", "Edit tags"]);
+  // The menu scales in; measure it once it has settled.
+  await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
   const menuBox = (await menu.boundingBox())!;
   expect(Math.abs(menuBox.x - (box.x + 20))).toBeLessThan(4);
   expect(Math.abs(menuBox.y - (box.y + 5))).toBeLessThan(4);
@@ -592,7 +601,11 @@ test.describe("conversation drawer startup and app bar", () => {
     await page.goto("/new");
     await page.keyboard.press("ControlOrMeta+k");
     const input = page.locator(".command-palette-input");
-    const titles = page.locator(".command-palette-item-title");
+    // Conversation rows only: an action can fuzzy-match "needle" through its
+    // subtitle, such as the test server's random home directory path.
+    const titles = page.locator(
+      ".command-palette-item:not(:has(.command-palette-item-badge, .command-palette-item-shortcut)) .command-palette-item-title",
+    );
     await expect(titles.filter({ hasText: "recent" })).toBeVisible();
 
     const slowRequest = page.waitForRequest(

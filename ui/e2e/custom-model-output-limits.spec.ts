@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openManageModels } from "./helpers";
 
 const customModel = (overrides: Record<string, unknown> = {}) => ({
   model_id: "custom-1",
@@ -17,6 +18,10 @@ const customModel = (overrides: Record<string, unknown> = {}) => ({
   supports_images: true,
   ...overrides,
 });
+
+// On a phone the Models table's sticky source header covers the row a
+// click scrolls to; the form itself is the same at any width.
+test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
 
 test.describe("custom model output token limit", () => {
   test("preserves, tests, saves, and blanks max output tokens", async ({ page }) => {
@@ -43,10 +48,9 @@ test.describe("custom model output token limit", () => {
       await route.fulfill({ json: { success: true, message: "ok" } });
     });
 
-    await page.goto("/new");
-    await page.locator(".model-picker").click();
-    await page.getByRole("button", { name: "Manage Models" }).click();
-    await page.getByRole("button", { name: "Edit Model" }).click();
+    await openManageModels(page);
+    const editModel = page.getByRole("button", { name: "Edit Model" });
+    await editModel.click();
 
     const form = page.getByRole("dialog").last();
     const apiKey = form.locator('input[type="password"]');
@@ -67,7 +71,7 @@ test.describe("custom model output token limit", () => {
     await expect.poll(() => updateBody?.max_tokens).toBe(200000);
     expect(updateBody?.api_key).toBe("");
 
-    await page.getByRole("button", { name: "Edit Model" }).click();
+    await editModel.click();
     const reopenedForm = page.getByRole("dialog").last();
     const reopenedMaxTokens = reopenedForm
       .locator(".form-group")
@@ -86,7 +90,7 @@ test.describe("custom model output token limit", () => {
 
     // Blank saves as 0 (provider default) and reopens blank, with the
     // placeholder naming what blank resolves to for this provider.
-    await page.getByRole("button", { name: "Edit Model" }).click();
+    await editModel.click();
     const blankForm = page.getByRole("dialog").last();
     const blankMaxTokens = blankForm
       .locator(".form-group")
@@ -98,7 +102,7 @@ test.describe("custom model output token limit", () => {
     await blankForm.getByRole("button", { name: "Save" }).click();
     await expect.poll(() => updateBody?.max_tokens).toBe(0);
 
-    await page.getByRole("button", { name: "Edit Model" }).click();
+    await editModel.click();
     const zeroMaxTokens = page
       .getByRole("dialog")
       .last()
@@ -113,7 +117,7 @@ test.describe("custom model output token limit", () => {
     await replacementForm.locator('input[type="password"]').fill("replacement-key");
     await replacementForm.getByRole("button", { name: "Save" }).click();
     await expect.poll(() => updateBody?.api_key).toBe("replacement-key");
-    await page.getByRole("button", { name: "Edit Model" }).click();
+    await editModel.click();
     await expect(page.getByRole("dialog").last().locator('input[type="password"]')).toHaveValue("");
   });
 });

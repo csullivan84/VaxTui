@@ -68,6 +68,8 @@ test("macOS Cmd+V reaches the browser when an app asks for the kitty keyboard pr
       })
       .toMatch(/kitty-ready/);
     await input.fill("");
+    // Inserting output returned to the Chat; the terminal is in the Workbench.
+    await page.getByRole("tab", { name: "Workbench", exact: true }).click();
 
     const terminalInput = page.getByRole("textbox", { name: "Terminal input", exact: true });
     await terminalInput.press("Meta+v");
