@@ -192,7 +192,7 @@ func TestSendTurnEndUpdatesHookHealthFromLocalHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, _, _, _ := s.subscribeStream(t.Context())
-	s.sendTurnEnd(t.Context(), conv, "predictable")
+	s.sendTurnEnd(t.Context(), conv, "predictable", false)
 	event, ok := next()
 	if !ok || event.HookHealth == nil || !event.HookHealth.Active || event.HookHealth.ConversationID != conv.ConversationID {
 		t.Fatalf("hook execution health event: %+v, ok=%v", event, ok)

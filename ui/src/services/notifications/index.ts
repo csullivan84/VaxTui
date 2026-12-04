@@ -1,6 +1,7 @@
 import { initializeFavicon } from "../favicon";
 import { registerHandler } from "./handlers";
 import { browserNotificationHandler } from "./handlers/browser";
+import { soundNotificationHandler, unlockSoundsOnGesture } from "./handlers/sound";
 import { setChannelEnabled } from "./preferences";
 
 export { handleNotificationEvent } from "./handlers";
@@ -10,6 +11,8 @@ export { getQuietHours, isChannelEnabled, setChannelEnabled, setQuietHours } fro
 export function initializeNotifications(): void {
   initializeFavicon();
   registerHandler("browser", browserNotificationHandler);
+  registerHandler("sound", soundNotificationHandler);
+  unlockSoundsOnGesture();
 }
 
 export type BrowserNotificationState = "unsupported" | "granted" | "denied" | "default";

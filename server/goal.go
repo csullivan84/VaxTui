@@ -481,7 +481,7 @@ func (s *Server) pauseGoalForStop(ctx context.Context, conversationID string) {
 		return
 	}
 	if g := cm.goal(); g.Live() {
-		s.pauseGoal(ctx, cm, g.Generation, "stopped by you")
+		s.pauseGoal(ctx, cm, g.Generation, goalStoppedByYou)
 	}
 }
 
@@ -501,11 +501,18 @@ func (s *Server) pauseGoal(ctx context.Context, cm *ConversationManager, generat
 	}
 	if changed {
 		s.disarmGoal(cm.conversationID)
-		// A turn end held back for the goal is announced now.
+		// A turn end held back for the goal is announced now, as waiting on
+		// the user unless the user stopped it.
+		if reason != goalStoppedByYou {
+			s.markTurnEndWaiting(cm.conversationID)
+		}
 		s.announceSettledTurnEnds(cm.conversationID)
 	}
 	return changed
 }
+
+// goalStoppedByYou is the pause reason when the user pressed Stop.
+const goalStoppedByYou = "stopped by you"
 
 // pauseGoalAfterTurn pauses the goal at a turn end and tells the agent why.
 // pauseGoal announces the turn end first: the notification quotes the

@@ -1819,6 +1819,8 @@ func (s *Server) willWorkAgain(ctx context.Context, conversationID string) (bool
 type owedTurnEnd struct {
 	model string
 	seq   uint64 // tells apart turns of one conversation
+	// waiting: a goal paused for the user while this turn end was owed.
+	waiting bool
 }
 
 // publishConversationState broadcasts a conversation state update to ALL active
@@ -1942,7 +1944,18 @@ func (s *Server) takeOwedTurnEnd(ctx context.Context, conversationID string) *no
 	if busy || err != nil || !s.dropOwedTurnEnd(conversationID, owed) {
 		return nil
 	}
-	return s.sendTurnEnd(ctx, conv, owed.model)
+	return s.sendTurnEnd(ctx, conv, owed.model, owed.waiting)
+}
+
+// markTurnEndWaiting makes conversationID's owed turn end, if any, say the
+// turn left the user something to do (a paused goal).
+func (s *Server) markTurnEndWaiting(conversationID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if owed, ok := s.owedTurnEnds[conversationID]; ok {
+		owed.waiting = true
+		s.owedTurnEnds[conversationID] = owed
+	}
 }
 
 // dropOwedTurnEnd forgets owed and reports whether it was still owed: it
@@ -1959,7 +1972,7 @@ func (s *Server) dropOwedTurnEnd(conversationID string, owed owedTurnEnd) bool {
 
 // sendTurnEnd sends conv's end-of-turn notifications: to notification
 // channels, end-of-turn hooks, and the hooks directory. It returns the event.
-func (s *Server) sendTurnEnd(ctx context.Context, conv *generated.Conversation, model string) *notifications.Event {
+func (s *Server) sendTurnEnd(ctx context.Context, conv *generated.Conversation, model string, waiting bool) *notifications.Event {
 	// From conv, not the manager: an owed turn end may settle after the
 	// manager was cleaned up.
 	hooks := db.ParseConversationOptions(conv.ConversationOptions).EndOfTurnHooks
@@ -1979,6 +1992,16 @@ func (s *Server) sendTurnEnd(ctx context.Context, conv *generated.Conversation, 
 		ConversationTitle: slug,
 		ConversationURL:   s.conversationURL(slug),
 		VMName:            strings.TrimSuffix(hostname, ".exe.xyz"),
+		Outcome:           notifications.OutcomeDone,
+	}
+	if waiting {
+		payload.Outcome = notifications.OutcomeWaiting
+	}
+	// An error wins: a goal paused because the model request failed failed.
+	if typ, _, err := s.db.LatestTurnEnd(ctx, conv.ConversationID); err != nil {
+		s.logger.Error("Failed to read how the turn ended", "conversationID", conv.ConversationID, "error", err)
+	} else if typ == db.MessageTypeError {
+		payload.Outcome = notifications.OutcomeError
 	}
 	// The literal latest agent message is often a tool-only turn (e.g.
 	// agent ended on `git status`), which produces a useless "Agent

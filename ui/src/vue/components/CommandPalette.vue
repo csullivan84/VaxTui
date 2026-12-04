@@ -152,6 +152,7 @@ import { messageStore } from "../../services/messageStore";
 import { useMarkdownMode } from "../composables/markdownMode";
 import { useScreenReaderMode } from "../composables/screenReaderMode";
 import { useProgressMinutes } from "../composables/progressMinutes";
+import { useSounds } from "../composables/sounds";
 import { PROGRESS_MINUTES, progressMinutesLabel } from "../../services/a11yPreferences";
 import { CONVERSATION_VIEW_LABELS, useConversationView } from "../composables/conversationView";
 import { usesMessageUserTool } from "../../utils/conversationView";
@@ -221,6 +222,7 @@ const emit = defineEmits<{
 const { markdownMode, setMarkdownMode } = useMarkdownMode();
 const { screenReaderMode, setScreenReaderMode } = useScreenReaderMode();
 const { progressMinutes, setProgressMinutes } = useProgressMinutes();
+const { soundsEnabled, setSoundsEnabled } = useSounds();
 // Brevity (the conversation view toggle). Shares its state with the overflow
 // menu's Brevity control, ChatInterface's renderer, and the shortcut.
 const messageUserEnabled = computed(() =>
@@ -744,6 +746,19 @@ const actionItems = computed<CommandItem[]>(() => {
       emit("close");
     },
     keywords: ["markdown", "render", "format", "rich", "text", "plain"],
+  });
+
+  // Sounds for a turn's end (a notification channel, off by default).
+  items.push({
+    id: "toggle-sounds",
+    type: "action",
+    title: soundsEnabled.value ? "Turn sounds off" : "Turn sounds on",
+    subtitle: "A short tone when a turn ends: done, error, or waiting on you",
+    action: () => {
+      setSoundsEnabled(!soundsEnabled.value);
+      emit("close");
+    },
+    keywords: ["sound", "sounds", "audio", "tone", "beep", "chime", "done", "error", "waiting"],
   });
 
   // Spoken progress during long turns: off, then 2, 5 and 10 minutes.

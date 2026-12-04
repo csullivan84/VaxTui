@@ -43,7 +43,17 @@ type AgentDonePayload struct {
 	ConversationURL   string `json:"conversation_url,omitempty"`
 	VMName            string `json:"vm_name,omitempty"`
 	FinalResponse     string `json:"final_response,omitempty"`
+	// Outcome says how the turn ended: OutcomeDone, OutcomeError (its last
+	// row is an error), or OutcomeWaiting (it left a goal paused for the
+	// user). The web UI plays a different sound for each.
+	Outcome string `json:"outcome"`
 }
+
+const (
+	OutcomeDone    = "done"
+	OutcomeError   = "error"
+	OutcomeWaiting = "waiting"
+)
 
 // AgentErrorPayload is the payload for EventAgentError.
 type AgentErrorPayload struct {

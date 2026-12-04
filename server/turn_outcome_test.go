@@ -1,0 +1,62 @@
+package server
+
+import (
+	"encoding/json"
+	"testing"
+
+	"shelley.exe.dev/db"
+	"shelley.exe.dev/server/notifications"
+)
+
+// outcome is how a turn-end notification says the turn ended, for sounds.
+func outcome(t *testing.T, event notifications.Event) string {
+	t.Helper()
+	raw, err := json.Marshal(event.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload notifications.AgentDonePayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	return payload.Outcome
+}
+
+// A turn end says whether the turn finished, failed, or left a goal paused
+// for the user; a goal paused by Stop, or merely left paused, is not waiting.
+func TestTurnEndOutcome(t *testing.T) {
+	t.Parallel()
+	server, database, _ := newTestServer(t)
+	turnEnds := recordTurnEnds(t, server)
+	nth := func(n int) string {
+		t.Helper()
+		waitFor(t, 20e9, func() bool { return turnEnds.count() >= n })
+		return outcome(t, turnEnds.events[n-1])
+	}
+
+	done := newGoalConversation(t, database)
+	postChatMessage(t, server, done, "echo: hi")
+	if got := nth(1); got != "done" {
+		t.Errorf("plain reply: outcome %q, want done", got)
+	}
+
+	failed := newGoalConversation(t, database)
+	postChatMessage(t, server, failed, "fail the model broke")
+	if got := nth(2); got != "error" {
+		t.Errorf("failed request: outcome %q, want error", got)
+	}
+
+	blocked := newGoalConversation(t, database)
+	postChatMessage(t, server, blocked, "/goal echo: BLOCKED: need an API key")
+	waitForGoal(t, database, blocked, func(g *db.Goal) bool { return g.Status == db.GoalPaused })
+	if got := nth(3); got != "waiting" {
+		t.Errorf("blocked goal: outcome %q, want waiting", got)
+	}
+	// The goal stays paused; the next ordinary reply is just done.
+	waitForGoalSettled(t, server, blocked)
+	waitForIdle(t, server, blocked)
+	postChatMessage(t, server, blocked, "echo: still there")
+	if got := nth(4); got != "done" {
+		t.Errorf("reply under a paused goal: outcome %q, want done", got)
+	}
+}

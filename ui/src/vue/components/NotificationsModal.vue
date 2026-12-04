@@ -161,6 +161,37 @@
         />
       </div>
 
+      <!-- Sounds: a turn's end as a short tone (off by default) -->
+      <div class="model-card notifications-card" data-testid="sounds-card">
+        <div>
+          <div id="sounds-card-title" class="notifications-card-title">Sounds</div>
+          <div class="notifications-card-description">
+            A short tone when a turn ends: rising when done, falling when it failed, a double tap
+            when a goal waits on you. Played by one tab.
+          </div>
+        </div>
+        <div class="notifications-card-actions">
+          <Button
+            size="small"
+            :severity="soundsEnabled ? undefined : 'secondary'"
+            :label="soundsEnabled ? t('on') : t('off')"
+            aria-labelledby="sounds-card-title"
+            :aria-pressed="soundsEnabled"
+            @click="setSoundsEnabled(!soundsEnabled)"
+          />
+          <template v-if="soundsEnabled">
+            <Button
+              v-for="kind in SOUND_KINDS"
+              :key="kind"
+              size="small"
+              severity="secondary"
+              :label="`Play ${SOUND_NAMES[kind].toLowerCase()}`"
+              @click="testSound(kind)"
+            />
+          </template>
+        </div>
+      </div>
+
       <fieldset class="model-card notifications-card">
         <legend class="notifications-card-title">Quiet hours</legend>
         <label class="a11y-preference-row">
@@ -227,6 +258,8 @@
 </template>
 
 <script setup lang="ts">
+import { useSounds } from "../composables/sounds";
+import { SOUND_NAMES, type SoundKind } from "../../services/notifications/handlers/sound";
 import { computed, reactive, ref, watch } from "vue";
 import Modal from "./Modal.vue";
 import Button from "primevue/button";
@@ -277,6 +310,8 @@ const loading = ref(true);
 const error = ref<string | null>(null);
 
 const browserEnabled = ref(isChannelEnabled("browser"));
+const { soundsEnabled, setSoundsEnabled, testSound } = useSounds();
+const SOUND_KINDS: SoundKind[] = ["done", "error", "waiting"];
 const faviconEnabled = ref(isChannelEnabled("favicon"));
 const browserPermission = ref(getBrowserNotificationState());
 const quietHours = reactive(getQuietHours());
