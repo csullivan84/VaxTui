@@ -381,7 +381,6 @@
       @dismiss="dismissHookHealth"
       @troubleshoot="troubleshootHook"
     />
-
     <SkillSourceNotice
       :cwd="!conversationId || currentConversation?.is_draft ? selectedCwd : currentConversation?.cwd || selectedCwd"
       :conversation-id="conversationId"

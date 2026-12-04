@@ -5204,6 +5204,9 @@ select:disabled {
   font-size: var(--font-size-13);
   opacity: 0.75;
 }
+.notice-external > span {
+  border-bottom: 1px solid currentColor;
+}
 
 .resource-notice-link {
   margin-left: auto;
@@ -12262,7 +12265,8 @@ kbd {
   text-decoration: underline;
 }
 
-.markdown-content a:hover {
+.markdown-content a:hover,
+.resource-notice-link.notice-external {
   text-decoration: none;
 }
 
