@@ -15,6 +15,7 @@ echo ""
 echo "==> Running TypeScript type check..."
 cd ui
 pnpm run type-check
+pnpm run type-check:vue
 cd ..
 
 echo ""
@@ -24,10 +25,20 @@ pnpm run lint
 cd ..
 
 echo ""
+echo "==> Running UI unit tests..."
+cd ui
+pnpm test
+cd ..
+
+echo ""
 echo "==> Building UI..."
 cd ui
 pnpm run build
 cd ..
+
+echo ""
+echo "==> Preparing embedded assets..."
+make exe-scroll templates
 
 echo ""
 echo "==> Running Go tests..."

@@ -94,7 +94,7 @@ test-go: exe-scroll ui templates
 	go test -v ./...
 
 # Run end-to-end tests
-test-e2e: ui
+test-e2e: exe-scroll ui templates
 	@echo "Running E2E tests..."
 	$(PNPM) run test:e2e
 
@@ -112,12 +112,12 @@ test-e2e-ui: ui
 test: test-go test-e2e
 
 # Serve Shelley with predictable model for testing
-serve-test: ui
+serve-test: exe-scroll ui templates
 	@echo "Starting Shelley with predictable model..."
 	go run ./cmd/shelley --predictable-only --db test.db serve
 
 # Serve Shelley normally
-serve: ui
+serve: exe-scroll ui templates
 	@echo "Starting Shelley..."
 	go run ./cmd/shelley serve
 

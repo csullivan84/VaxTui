@@ -49,9 +49,21 @@ jobs:
           pnpm install --frozen-lockfile
 
       - name: Install Playwright browsers
+        if: false
         run: |
           cd ui
           npx playwright install --with-deps chromium
+
+      - name: Type-check UI
+        run: |
+          cd ui
+          pnpm run type-check
+          pnpm run type-check:vue
+
+      - name: Lint UI
+        run: |
+          cd ui
+          pnpm run lint
 
       - name: Run unit tests
         run: |
