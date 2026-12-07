@@ -2167,6 +2167,7 @@ func (s *Server) sendTurnEnd(ctx context.Context, conv *generated.Conversation, 
 		ConversationURL: payload.ConversationURL,
 		VMName:          payload.VMName,
 		FinalResponse:   payload.FinalResponse,
+		Outcome:         payload.Outcome,
 	}
 	go func() {
 		err := RunEndOfTurnHookIn(s.hooksDir, input)

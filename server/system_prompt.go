@@ -574,6 +574,9 @@ type EndOfTurnHookInput struct {
 	ConversationURL string `json:"conversation_url,omitempty"`
 	VMName          string `json:"vm_name,omitempty"`
 	FinalResponse   string `json:"final_response,omitempty"`
+	// Outcome is how the turn ended: done, waiting (a goal paused for
+	// the user) or error.
+	Outcome string `json:"outcome"`
 }
 
 // RunEndOfTurnHookIn runs the end-of-turn hook from an explicit hooks

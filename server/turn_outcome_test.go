@@ -2,6 +2,8 @@ package server
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -105,6 +107,43 @@ func TestTurnEndOutcomeAfterStop(t *testing.T) {
 		}
 		if got := outcome(t, event); got != "done" {
 			t.Errorf("stopped goal: outcome %q, want done", got)
+		}
+	}
+}
+
+// The end-of-turn hook hears the same outcome as the notifications, so a
+// local hook can tell a finished turn from one waiting on the user.
+func TestEndOfTurnHookInputCarriesOutcome(t *testing.T) {
+	t.Parallel()
+	s, database, _ := newTestServer(t)
+	s.hooksDir = t.TempDir()
+	dumps := t.TempDir()
+	script := "#!/bin/sh\ncat > " + dumps + "/$$.tmp\nmv " + dumps + "/$$.tmp " + dumps + "/$$.json\n"
+	if err := os.WriteFile(filepath.Join(s.hooksDir, hookEndOfTurn), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		waiting bool
+		want    string
+	}{{false, "done"}, {true, "waiting"}} {
+		conv, err := database.CreateConversation(t.Context(), nil, true, nil, nil, db.ConversationOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.sendTurnEnd(t.Context(), conv, "predictable", tc.waiting)
+		var input EndOfTurnHookInput
+		waitFor(t, 20e9, func() bool {
+			files, _ := filepath.Glob(filepath.Join(dumps, "*.json"))
+			for _, f := range files {
+				data, err := os.ReadFile(f)
+				if err == nil && json.Unmarshal(data, &input) == nil && input.ConversationID == conv.ConversationID {
+					return true
+				}
+			}
+			return false
+		})
+		if input.Outcome != tc.want {
+			t.Errorf("waiting=%v: hook input outcome %q, want %q", tc.waiting, input.Outcome, tc.want)
 		}
 	}
 }
