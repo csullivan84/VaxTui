@@ -3,15 +3,23 @@ package mcp
 import (
 	"cmp"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,7 +30,99 @@ import (
 	"shelley.exe.dev/db/generated"
 )
 
-const loginTimeout = 10 * time.Minute
+const (
+	loginTimeout   = 10 * time.Minute
+	oauthEncPrefix = "enc:v1:"
+)
+
+func (m *Manager) oauthKeyPath() (string, error) {
+	if m.db == nil || m.db.Path() == "" {
+		return "", errors.New("mcp oauth key: database path unavailable")
+	}
+	return filepath.Join(filepath.Dir(m.db.Path()), "mcp-oauth.key"), nil
+}
+
+func (m *Manager) oauthCipher(create bool) (cipher.AEAD, error) {
+	keyPath, err := m.oauthKeyPath()
+	if err != nil {
+		return nil, err
+	}
+	key, err := os.ReadFile(keyPath)
+	if errors.Is(err, fs.ErrNotExist) && create {
+		key = make([]byte, 32)
+		if _, err = rand.Read(key); err != nil {
+			return nil, fmt.Errorf("mcp oauth key: %w", err)
+		}
+		if err = os.MkdirAll(filepath.Dir(keyPath), 0o700); err == nil {
+			err = writeNewKeyFile(keyPath, key)
+			if errors.Is(err, fs.ErrExist) {
+				key, err = os.ReadFile(keyPath)
+			}
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("mcp oauth key: %w", err)
+	}
+	if len(key) != 32 {
+		return nil, fmt.Errorf("mcp oauth key %s: %d bytes, want 32", keyPath, len(key))
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+func writeNewKeyFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func (m *Manager) sealOAuthField(aad string, plain []byte) (string, error) {
+	aead, err := m.oauthCipher(true)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", err
+	}
+	sealed := aead.Seal(nonce, nonce, plain, []byte(aad))
+	return oauthEncPrefix + base64.StdEncoding.EncodeToString(sealed), nil
+}
+
+// openOAuthField decrypts an encrypted mcp_oauth column, or returns legacy
+// plaintext JSON rows unchanged.
+func (m *Manager) openOAuthField(aad, stored string) ([]byte, error) {
+	encoded, ok := strings.CutPrefix(stored, oauthEncPrefix)
+	if !ok {
+		return []byte(stored), nil
+	}
+	sealed, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, fmt.Errorf("decode sealed oauth %s: %w", aad, err)
+	}
+	aead, err := m.oauthCipher(false)
+	if err != nil {
+		return nil, err
+	}
+	n := aead.NonceSize()
+	if len(sealed) < n {
+		return nil, fmt.Errorf("sealed oauth %s too short", aad)
+	}
+	plain, err := aead.Open(nil, sealed[:n], sealed[n:], []byte(aad))
+	if err != nil {
+		return nil, fmt.Errorf("decrypt oauth %s: %w", aad, err)
+	}
+	return plain, nil
+}
 
 // LoginRequiredError means the user has to log in to Server in a browser.
 type LoginRequiredError struct{ Server, URL string }
@@ -79,8 +179,16 @@ func (m *Manager) storedLogin(ctx context.Context, server string) (*oauth2.Confi
 	if err != nil {
 		return nil, nil, err
 	}
+	clientBytes, err := m.openOAuthField(server+":client", row.Client)
+	if err != nil {
+		return nil, nil, fmt.Errorf("stored login for %q: %w", server, err)
+	}
+	tokBytes, err := m.openOAuthField(server+":token", row.Token)
+	if err != nil {
+		return nil, nil, fmt.Errorf("stored login for %q: %w", server, err)
+	}
 	client, tok := &oauth2.Config{}, &oauth2.Token{}
-	if err := errors.Join(json.Unmarshal([]byte(row.Client), client), json.Unmarshal([]byte(row.Token), tok)); err != nil {
+	if err := errors.Join(json.Unmarshal(clientBytes, client), json.Unmarshal(tokBytes, tok)); err != nil {
 		return nil, nil, fmt.Errorf("stored login for %q: %w", server, err)
 	}
 	return client, tok, nil
@@ -149,10 +257,24 @@ func (m *Manager) save(server string, l *login, client *oauth2.Config, tok *oaut
 	if l != nil && m.logins[server] != l {
 		return nil
 	}
-	c, _ := json.Marshal(client)
-	t, _ := json.Marshal(tok)
-	err := m.db.QueriesTx(m.authCtx, func(q *generated.Queries) error {
-		return q.UpsertMCPOAuth(m.authCtx, generated.UpsertMCPOAuthParams{ServerName: server, Client: string(c), Token: string(t)})
+	c, err := json.Marshal(client)
+	if err != nil {
+		return err
+	}
+	t, err := json.Marshal(tok)
+	if err != nil {
+		return err
+	}
+	sealedClient, err := m.sealOAuthField(server+":client", c)
+	if err != nil {
+		return err
+	}
+	sealedToken, err := m.sealOAuthField(server+":token", t)
+	if err != nil {
+		return err
+	}
+	err = m.db.QueriesTx(m.authCtx, func(q *generated.Queries) error {
+		return q.UpsertMCPOAuth(m.authCtx, generated.UpsertMCPOAuthParams{ServerName: server, Client: sealedClient, Token: sealedToken})
 	})
 	if err == nil && l == nil {
 		m.logins[server] = m.newLogin(server, client, tok)

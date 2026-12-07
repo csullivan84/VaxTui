@@ -537,6 +537,8 @@ type Server struct {
 	// independent DBs don't share state.
 	cacheMasterSecretMu    sync.Mutex
 	cacheMasterSecretCache []byte
+
+	lastTempPrune time.Time // guarded by mu; throttles periodic temp pruning in Cleanup
 }
 
 // NewServer creates a new server instance
@@ -639,6 +641,7 @@ func NewServer(database *db.DB, llmManager LLMProvider, toolSetConfig claudetool
 	// Set up subagent support
 	subagentRunner := NewSubagentRunner(s)
 	s.toolSetConfig.SubagentRunner = subagentRunner
+	s.toolSetConfig.SubagentController = subagentRunner
 	s.toolSetConfig.SubagentDB = &db.SubagentDBAdapter{DB: database}
 	s.toolSetConfig.ParentMessenger = subagentRunner
 	s.toolSetConfig.DBPath = DBPath
@@ -2271,6 +2274,11 @@ func (s *Server) Cleanup() {
 			delete(s.activeConversations, id)
 		}
 	}
+	const tempPruneInterval = time.Hour
+	shouldPruneTemp := s.lastTempPrune.IsZero() || now.Sub(s.lastTempPrune) >= tempPruneInterval
+	if shouldPruneTemp {
+		s.lastTempPrune = now
+	}
 	s.mu.Unlock()
 
 	// Stop loops outside the lock to avoid blocking other requests.
@@ -2279,6 +2287,12 @@ func (s *Server) Cleanup() {
 		s.logger.Debug("Cleaned up inactive conversation", "conversationID", toCleanupIDs[i])
 		// Nothing drains its queue now.
 		s.settleTurnEnds(toCleanupIDs[i])
+	}
+
+	if shouldPruneTemp {
+		if removed := claudetool.PruneStaleTempFiles(now); removed > 0 {
+			s.logger.Debug("Pruned stale temp files", "removed", removed)
+		}
 	}
 }
 

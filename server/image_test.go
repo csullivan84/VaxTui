@@ -262,8 +262,14 @@ func TestHandleMessageImage(t *testing.T) {
 	if resp.Header.Get("Content-Type") != "image/png" {
 		t.Errorf("expected Content-Type image/png, got %q", resp.Header.Get("Content-Type"))
 	}
-	if resp.Header.Get("Cache-Control") != "public, max-age=1209600" {
-		t.Errorf("expected 2-week Cache-Control, got %q", resp.Header.Get("Cache-Control"))
+	if resp.Header.Get("Cache-Control") != "private, max-age=1209600" {
+		t.Errorf("expected private 2-week Cache-Control, got %q", resp.Header.Get("Cache-Control"))
+	}
+	if got := resp.Header.Get("Content-Security-Policy"); got != "default-src 'none'; style-src 'unsafe-inline'; sandbox" {
+		t.Errorf("expected sandbox CSP, got %q", got)
+	}
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("expected X-Content-Type-Options nosniff, got %q", got)
 	}
 
 	body, _ := io.ReadAll(resp.Body)
@@ -316,6 +322,56 @@ func TestHandleMessageImage(t *testing.T) {
 	resp3.Body.Close()
 	if resp3.StatusCode != http.StatusNotFound {
 		t.Errorf("expected 404 for nonexistent message, got %d", resp3.StatusCode)
+	}
+}
+
+func TestHandleMessageImage_SVGSecurityHeaders(t *testing.T) {
+	t.Parallel()
+	server, database, _ := newTestServer(t)
+
+	conversation, err := database.CreateConversation(t.Context(), nil, true, nil, nil, db.ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)
+	msg := llm.Message{
+		Role: llm.MessageRoleUser,
+		Content: []llm.Content{
+			{Type: llm.ContentTypeText, MediaType: "image/svg+xml", Data: base64.StdEncoding.EncodeToString(svg)},
+		},
+	}
+	createdMsg, err := database.CreateMessage(t.Context(), db.CreateMessageParams{
+		ConversationID: conversation.ConversationID,
+		Type:           db.MessageTypeUser,
+		LLMData:        msg,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	server.RegisterRoutes(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/message/"+createdMsg.MessageID+"/image/0/-1", nil))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	if got := w.Header().Get("Content-Type"); got != "image/svg+xml" {
+		t.Errorf("Content-Type = %q, want image/svg+xml", got)
+	}
+	if got := w.Header().Get("Content-Security-Policy"); got != "default-src 'none'; style-src 'unsafe-inline'; sandbox" {
+		t.Errorf("Content-Security-Policy = %q", got)
+	}
+	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "private, max-age=1209600" {
+		t.Errorf("Cache-Control = %q, want private, max-age=1209600", got)
+	}
+	if !bytes.Equal(w.Body.Bytes(), svg) {
+		t.Errorf("body mismatch: got %q", w.Body.String())
 	}
 }
 

@@ -111,6 +111,35 @@ type McpServerStatusEvent struct {
 	Previous string `json:"previous"`
 }
 
+const mcpMaskedHeaderValue = "********"
+
+func maskMCPHeaders(headers map[string]string) map[string]string {
+	masked := make(map[string]string, len(headers))
+	for k := range headers {
+		masked[k] = mcpMaskedHeaderValue
+	}
+	return masked
+}
+
+// mergePreservedMCPHeaders keeps existing stored header values when an update
+// resubmits a header with the masked placeholder or an empty value.
+func mergePreservedMCPHeaders(dst, existing map[string]string) {
+	if len(dst) == 0 || len(existing) == 0 {
+		return
+	}
+	byCanonical := make(map[string]string, len(existing))
+	for k, v := range existing {
+		byCanonical[http.CanonicalHeaderKey(k)] = v
+	}
+	for k, v := range dst {
+		if v == "" || v == mcpMaskedHeaderValue {
+			if prev, ok := byCanonical[http.CanonicalHeaderKey(k)]; ok {
+				dst[k] = prev
+			}
+		}
+	}
+}
+
 func (s *Server) mcpServerJSON(ctx context.Context, row generated.McpServer) (mcpServerJSON, error) {
 	srv, err := mcpServerFromRow(row)
 	if err != nil {
@@ -121,8 +150,10 @@ func (s *Server) mcpServerJSON(ctx context.Context, row generated.McpServer) (mc
 		return mcpServerJSON{}, err
 	}
 	status := s.mcp.Status(srv.Name)
+	oauthCapable := srv.OAuthCapable()
+	srv.Headers = maskMCPHeaders(srv.Headers)
 	v := mcpServerJSON{Server: srv, Auth: st.Auth, Status: status.State, StatusMessage: status.Message}
-	if srv.OAuthCapable() {
+	if oauthCapable {
 		v.LoginURL = s.mcpLoginURL(srv.Name)
 	}
 	return v, nil
@@ -338,10 +369,19 @@ func (s *Server) handleUpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	headers, _ := json.Marshal(srv.Headers)
 	var old, row generated.McpServer
+	var headers []byte
 	err = s.db.QueriesTx(r.Context(), func(q *generated.Queries) (err error) {
 		if old, err = q.GetMCPServer(r.Context(), srv.Name); err != nil {
+			return err
+		}
+		oldSrv, err := mcpServerFromRow(old)
+		if err != nil {
+			return err
+		}
+		mergePreservedMCPHeaders(srv.Headers, oldSrv.Headers)
+		headers, err = json.Marshal(srv.Headers)
+		if err != nil {
 			return err
 		}
 		row, err = q.UpdateMCPServer(r.Context(), generated.UpdateMCPServerParams{Name: srv.Name, Url: srv.URL, Description: srv.Description, Headers: string(headers)})

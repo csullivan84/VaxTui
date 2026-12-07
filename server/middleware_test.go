@@ -79,6 +79,82 @@ func TestRequireHeaderMiddleware_AllowsVersionEndpointWithoutHeader(t *testing.T
 	}
 }
 
+func TestRequireHeaderMiddleware_ProtectsPrivilegedEndpoints(t *testing.T) {
+	t.Parallel()
+	handler := RequireHeaderMiddleware("X-Exedev-Userid")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	blocked := []struct{ method, path string }{
+		{"POST", "/exit"},
+		{"POST", "/upgrade"},
+		{"POST", "/upgrade-headless-shell"},
+		{"GET", "/settings"},
+		{"POST", "/settings"},
+		{"GET", "/feature-flags"},
+		{"POST", "/feature-flags"},
+		{"DELETE", "/feature-flags"},
+		{"GET", "/version-check"},
+		{"GET", "/version-changelog"},
+		{"GET", "/debug/"},
+		{"GET", "/debug/index.html"},
+		{"GET", "/debug/pprof/"},
+		{"GET", "/debug/pprof/cmdline"},
+		{"GET", "/debug/conversation-stream"},
+		{"GET", "/debug/stylebook"},
+		{"GET", "/debug/histograms"},
+		{"GET", "/debug/mcp"},
+		{"POST", "/debug/loremipsum"},
+		{"GET", "/mcp/login/linear"},
+		{"HEAD", "/mcp/login/linear"},
+		{"GET", "/mcp/oauth/callback"},
+		{"GET", "/api/conversations"},
+		{"POST", "/api/conversations/new"},
+		{"POST", "/version"},
+		{"POST", "/"},
+		{"GET", "/assets/../settings"},
+		{"GET", "/unknown-dynamic-endpoint"},
+	}
+	for _, tc := range blocked {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s %s without header: got %d, want 403", tc.method, tc.path, w.Code)
+		}
+
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req.Header.Set("X-Exedev-Userid", "user123")
+		w = httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Errorf("%s %s with header: got %d, want 200", tc.method, tc.path, w.Code)
+		}
+	}
+
+	allowed := []struct{ method, path string }{
+		{"GET", "/version"},
+		{"HEAD", "/version"},
+		{"GET", "/"},
+		{"GET", "/index.html"},
+		{"GET", "/assets/app-123.js"},
+		{"GET", "/static/icon.png"},
+		{"GET", "/main.js"},
+		{"GET", "/styles.css"},
+		{"GET", "/manifest.json"},
+		{"GET", "/icon-192.png"},
+		{"GET", "/c/my-convo"},
+		{"GET", "/new"},
+		{"GET", "/herds"},
+	}
+	for _, tc := range allowed {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, nil))
+		if w.Code != http.StatusOK {
+			t.Errorf("%s %s without header: got %d, want 200", tc.method, tc.path, w.Code)
+		}
+	}
+}
+
 func TestCompressionHandler_CompressesResponse(t *testing.T) {
 	t.Parallel()
 	handler := compressionHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

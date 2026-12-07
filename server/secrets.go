@@ -240,30 +240,50 @@ func (st *secretStore) delete(ctx context.Context, id string) error {
 // its JSON-escaped form, with the secret's marker, longest first.
 func (st *secretStore) Redact(ctx context.Context, s string) (string, error) {
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	if err := st.loadLocked(ctx); err != nil {
+	err := st.loadLocked(ctx)
+	replacer := st.replacer // replaced, never changed, by a reload
+	st.mu.Unlock()
+	if err != nil {
 		return "", err
 	}
-	return st.replacer.Replace(s), nil
+	return replacer.Replace(s), nil
 }
 
 // loadLocked loads the stored values into replacer and ids, unless they
 // are loaded and none has expired since.
 func (st *secretStore) loadLocked(ctx context.Context) error {
-	if st.replacer != nil && time.Now().Before(st.replacerExpiry) {
+	now := time.Now()
+	if st.replacer != nil && now.Before(st.replacerExpiry) {
 		return nil
 	}
 	var rows []generated.ListSealedSecretsRow
-	err := st.db.QueriesTx(ctx, func(q *generated.Queries) error {
-		if _, err := q.DeleteExpiredSecrets(ctx); err != nil {
-			return err
-		}
+	err := st.db.Queries(ctx, func(q *generated.Queries) error {
 		var err error
 		rows, err = q.ListSealedSecrets(ctx)
 		return err
 	})
 	if err != nil {
 		return err
+	}
+	hasExpired := false
+	for _, row := range rows {
+		if !row.ExpiresAt.After(now) {
+			hasExpired = true
+			break
+		}
+	}
+	if hasExpired {
+		err = st.db.QueriesTx(ctx, func(q *generated.Queries) error {
+			if _, err := q.DeleteExpiredSecrets(ctx); err != nil {
+				return err
+			}
+			var err error
+			rows, err = q.ListSealedSecrets(ctx)
+			return err
+		})
+		if err != nil {
+			return err
+		}
 	}
 	type pair struct{ old, new string }
 	var pairs []pair
@@ -429,16 +449,34 @@ type Secret struct {
 
 func (st *secretStore) list(ctx context.Context) ([]Secret, error) {
 	var rows []generated.ListSecretsRow
-	err := st.db.QueriesTx(ctx, func(q *generated.Queries) error {
-		if _, err := q.DeleteExpiredSecrets(ctx); err != nil {
-			return err
-		}
+	err := st.db.Queries(ctx, func(q *generated.Queries) error {
 		var err error
 		rows, err = q.ListSecrets(ctx)
 		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	now := time.Now()
+	hasExpired := false
+	for _, r := range rows {
+		if !r.ExpiresAt.After(now) {
+			hasExpired = true
+			break
+		}
+	}
+	if hasExpired {
+		err = st.db.QueriesTx(ctx, func(q *generated.Queries) error {
+			if _, err := q.DeleteExpiredSecrets(ctx); err != nil {
+				return err
+			}
+			var err error
+			rows, err = q.ListSecrets(ctx)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	out := make([]Secret, len(rows))
 	for i, r := range rows {

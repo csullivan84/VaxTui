@@ -84,9 +84,12 @@ func (s *Server) handleMessageImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Serve with aggressive caching — message images are immutable
+	// Serve with aggressive private caching — message images are immutable,
+	// and sandboxed CSP prevents SVG script execution on direct navigation.
 	w.Header().Set("Content-Type", imageContent.MediaType)
-	w.Header().Set("Cache-Control", "public, max-age=1209600")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=1209600")
 	w.Header().Set("Content-Length", strconv.Itoa(len(imageBytes)))
 	w.Write(imageBytes)
 }

@@ -423,3 +423,32 @@ func TestSecretsInDistillInstructions(t *testing.T) {
 		t.Fatal("the kept guidance didn't reach the model as typed")
 	}
 }
+
+func TestSecretsRedactConcurrent(t *testing.T) {
+	t.Parallel()
+	s, _, _ := newTestServer(t)
+	s.secrets.keyPath = filepath.Join(t.TempDir(), "secrets.key")
+	if err := s.secrets.create(t.Context(), newSecret{
+		ID: "conc-key", Name: "conc-key", Kind: "secret", Value: testSecretValue,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 20 {
+				got, err := s.secrets.Redact(t.Context(), "token="+testSecretValue)
+				if err != nil {
+					t.Errorf("Redact: %v", err)
+					return
+				}
+				if strings.Contains(got, testSecretValue) || !strings.Contains(got, secretdetect.Marker("conc-key")) {
+					t.Errorf("Redact = %q", got)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}

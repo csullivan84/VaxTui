@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,22 +29,44 @@ func LoggerMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 	return sloghttp.NewWithConfig(logger, config)
 }
 
-// RequireHeaderMiddleware requires a specific header to be present on API
-// requests and the MCP login and debug pages. This is used to ensure requests
-// come through an authenticated proxy.
+// RequireHeaderMiddleware requires a specific header to be present on all
+// privileged/dynamic endpoints (default-deny). Only read-only requests for
+// /version, the SPA shell, and embedded static UI assets may proceed without
+// the header. This is used to ensure requests come through an authenticated
+// proxy.
 func RequireHeaderMiddleware(headerName string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			p := r.URL.Path
-			if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/mcp/") || p == "/debug/mcp" {
-				if r.Header.Get(headerName) == "" {
-					http.Error(w, "missing required header: "+headerName, http.StatusForbidden)
-					return
-				}
+			if !isPublicWithoutHeader(r) && r.Header.Get(headerName) == "" {
+				http.Error(w, "missing required header: "+headerName, http.StatusForbidden)
+				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func isPublicWithoutHeader(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	p := path.Clean(r.URL.Path)
+	if p == "/version" || p == "/" || p == "/index.html" {
+		return true
+	}
+	if strings.HasPrefix(p, "/assets/") || strings.HasPrefix(p, "/static/") {
+		return true
+	}
+	if isConversationSlugPath(p) || isSPARoute(p) {
+		return true
+	}
+	if strings.Count(p, "/") == 1 {
+		switch strings.ToLower(path.Ext(p)) {
+		case ".js", ".css", ".map", ".png", ".svg", ".ico", ".json", ".woff", ".woff2", ".ttf", ".eot", ".webmanifest":
+			return true
+		}
+	}
+	return false
 }
 
 // compressedResponseWriter compresses non-streaming HTTP responses.

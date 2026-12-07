@@ -113,8 +113,8 @@ func (s *Server) handleRead(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	// Reasonable short-term caching for assets, allow quick refresh during sessions
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	// Reasonable short-term private caching for assets, allow quick refresh during sessions
+	w.Header().Set("Cache-Control", "private, max-age=300")
 	io.Copy(w, f)
 }
 
@@ -169,11 +169,17 @@ func (s *Server) handleUserAgentsMd(w http.ResponseWriter, r *http.Request) {
 
 // handleWriteFile writes content to a file (for diff viewer edit mode)
 func (s *Server) handleWriteFile(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxEditableFileBytes+64*1024)
 	var req struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			http.Error(w, "file too large to write", http.StatusRequestEntityTooLarge)
+			return
+		}
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -248,13 +254,34 @@ func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "path is a directory", http.StatusBadRequest)
 		return
 	}
+	if !info.Mode().IsRegular() {
+		http.Error(w, "path is not a regular file", http.StatusBadRequest)
+		return
+	}
 	if info.Size() > maxEditableFileBytes {
 		http.Error(w, "file too large to edit", http.StatusRequestEntityTooLarge)
 		return
 	}
-	b, err := os.ReadFile(clean)
+	f, err := os.Open(clean)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("failed to read file: %v", err), http.StatusInternalServerError)
+		return
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		http.Error(w, fmt.Sprintf("failed to stat file: %v", err), http.StatusInternalServerError)
+		return
+	} else if !fi.Mode().IsRegular() {
+		http.Error(w, "path is not a regular file", http.StatusBadRequest)
+		return
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxEditableFileBytes+1))
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to read file: %v", err), http.StatusInternalServerError)
+		return
+	}
+	if len(b) > maxEditableFileBytes {
+		http.Error(w, "file too large to edit", http.StatusRequestEntityTooLarge)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"path": clean, "content": string(b)})
@@ -1372,6 +1399,7 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 			Cwd:            derefString(existing.Cwd),
 			Model:          modelID,
 			UserEmail:      userEmail,
+			HooksDir:       s.hooksDir,
 		})
 		if result.Err != nil {
 			s.logger.Error("slash-command hook failed", "conversationID", conversationID, "error", result.Err)
@@ -1570,8 +1598,8 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 
 	// Slash-command hook: if the message starts with /<name> and a matching
 	// executable exists at ~/.config/shelley/hooks/slash/<name>, run it and
-	// use its stdout as the replacement message text. Empty stdout leaves
-	// the original message unchanged.
+	// use its stdout as the replacement message text. Empty stdout means the
+	// hook handled the command completely and no agent turn should run.
 	slashResult := SlashCommandHookResult{}
 	if btwSlashResult != nil {
 		slashResult = *btwSlashResult
@@ -1582,6 +1610,7 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 			Cwd:            manager.cwd,
 			Model:          modelID,
 			UserEmail:      userEmail,
+			HooksDir:       s.hooksDir,
 		})
 	}
 	if slashResult.Err != nil {
@@ -1589,7 +1618,11 @@ func (s *Server) handleChatConversation(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, fmt.Sprintf("slash command failed: %v", slashResult.Err), http.StatusBadRequest)
 		return
 	}
-	if slashResult.Handled && slashResult.Message != "" {
+	if slashResult.Handled {
+		if slashResult.Message == "" {
+			writeJSON(w, http.StatusAccepted, map[string]string{"status": "handled"})
+			return
+		}
 		req.Message = slashResult.Message
 	}
 
@@ -1871,13 +1904,21 @@ func (s *Server) handleNewConversation(w http.ResponseWriter, r *http.Request) {
 		Cwd:               hookResult.Cwd,
 		Model:             modelID,
 		UserEmail:         userEmail,
+		HooksDir:          s.hooksDir,
 	})
 	if slashResult.Err != nil {
 		s.logger.Error("slash-command hook failed", "conversationID", conversationID, "error", slashResult.Err)
 		http.Error(w, fmt.Sprintf("slash command failed: %v", slashResult.Err), http.StatusBadRequest)
 		return
 	}
-	if slashResult.Handled && slashResult.Message != "" {
+	if slashResult.Handled {
+		if slashResult.Message == "" {
+			writeJSON(w, http.StatusCreated, map[string]any{
+				"status":          "handled",
+				"conversation_id": conversationID,
+			})
+			return
+		}
 		req.Message = slashResult.Message
 	}
 
@@ -4023,7 +4064,18 @@ func (s *Server) handleExit(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
-// handleGetSettings retrieves all settings
+// publicSettingKeys is the explicit allowlist of user-facing settings
+// exposed by GET /settings and writable via POST /settings. Internal keys
+// such as cache_session_master_secret are never returned or writable.
+var publicSettingKeys = map[string]bool{
+	"auto_upgrade":                   true,
+	exeNotifySettingKey:              true,
+	onboardingSettingKey:             true,
+	models.BackgroundModelSettingKey: true,
+	models.DailySpendLimitSettingKey: true,
+}
+
+// handleGetSettings retrieves allowed user-facing settings
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	settings, err := s.db.GetAllSettings(r.Context())
 	if err != nil {
@@ -4032,7 +4084,13 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, settings)
+	filtered := make(map[string]string, len(publicSettingKeys))
+	for k, v := range settings {
+		if publicSettingKeys[k] {
+			filtered[k] = v
+		}
+	}
+	writeJSON(w, http.StatusOK, filtered)
 }
 
 // handleSetSetting sets a single setting
@@ -4053,14 +4111,7 @@ func (s *Server) handleSetSetting(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Only allow known setting keys
-	allowedKeys := map[string]bool{
-		"auto_upgrade":                   true,
-		exeNotifySettingKey:              true,
-		onboardingSettingKey:             true,
-		models.BackgroundModelSettingKey: true,
-		models.DailySpendLimitSettingKey: true,
-	}
-	if !allowedKeys[req.Key] {
+	if !publicSettingKeys[req.Key] {
 		http.Error(w, fmt.Sprintf("Invalid setting key: %s", req.Key), http.StatusBadRequest)
 		return
 	}

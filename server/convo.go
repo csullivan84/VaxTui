@@ -2176,6 +2176,9 @@ func (cm *ConversationManager) renderSystemPrompt(ctx context.Context, opts db.C
 	if cm.userEmail != "" {
 		promptOpts = append(promptOpts, WithUserEmail(cm.userEmail))
 	}
+	if cm.server != nil && cm.server.hooksDir != "" {
+		promptOpts = append(promptOpts, WithHooksDir(cm.server.hooksDir))
+	}
 	if servers, err := cm.mcpServerInfos(ctx); err != nil {
 		cm.logger.Warn("failed to list MCP servers for system prompt", "error", err)
 	} else if len(servers) > 0 {

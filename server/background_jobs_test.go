@@ -410,3 +410,71 @@ func TestKillBackgroundJobWithReusedPID(t *testing.T) {
 		t.Fatalf("notices = %+v, want one stopped notice", notices)
 	}
 }
+
+func TestDeliverBackgroundJobNoticeRedactsCommand(t *testing.T) {
+	t.Parallel()
+	srv, database, llmSvc := newTestServer(t)
+	defer stopActiveConversationLoops(srv)
+	srv.secrets.keyPath = filepath.Join(t.TempDir(), "secrets.key")
+
+	conv, err := database.CreateConversation(t.Context(), nil, true, nil, nil, db.ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := conv.ConversationID
+
+	// Store a secret so s.secrets.Redact replaces it with its marker.
+	if err := srv.secrets.create(t.Context(), newSecret{
+		ID: "bg-token", Name: "bg-token", Kind: "secret", Value: testSecretValue, ConversationID: id,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "job.log")
+	exitPath := filepath.Join(tmp, "job.exit")
+	if err := os.WriteFile(logPath, []byte("output "+testSecretValue+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exitPath, []byte("0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	job := claudetool.BackgroundJob{
+		ID:             "bg-secret-cmd",
+		ConversationID: id,
+		Command:        "curl -H 'Authorization: Bearer " + testSecretValue + "' https://example.test",
+		LogPath:        logPath,
+		ExitPath:       exitPath,
+		StartedAt:      time.Now().Add(-time.Second),
+	}
+	if err := srv.deliverBackgroundJobNotice(t.Context(), job); err != nil {
+		t.Fatalf("deliverBackgroundJobNotice: %v", err)
+	}
+	waitFor(t, 10*time.Second, func() bool { return len(backgroundJobNotices(t, database, id)) > 0 })
+	waitForIdle(t, srv, id)
+
+	notices := backgroundJobNotices(t, database, id)
+	if len(notices) != 1 {
+		t.Fatalf("got %d notices, want 1", len(notices))
+	}
+	notice := notices[0]
+	if strings.Contains(notice.Text, testSecretValue) {
+		t.Errorf("notice.Text leaked secret: %q", notice.Text)
+	}
+	if strings.Contains(notice.Command, testSecretValue) {
+		t.Errorf("notice.Command leaked secret: %q", notice.Command)
+	}
+	if strings.Contains(notice.Tail, testSecretValue) {
+		t.Errorf("notice.Tail leaked secret: %q", notice.Tail)
+	}
+	if !strings.Contains(notice.Text, "bg-token") || !strings.Contains(notice.Command, "bg-token") {
+		t.Errorf("expected secret marker in notice: text=%q command=%q", notice.Text, notice.Command)
+	}
+	for _, req := range llmSvc.GetRecentRequests() {
+		raw, _ := json.Marshal(req)
+		if strings.Contains(string(raw), testSecretValue) {
+			t.Errorf("LLM request leaked secret: %s", raw)
+		}
+	}
+}

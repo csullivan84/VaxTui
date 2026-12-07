@@ -5,6 +5,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"text/template"
 	"time"
 	"unicode/utf8"
@@ -45,6 +47,7 @@ type SystemPromptData struct {
 	MCPServers       []MCPServerInfo // Registered MCP servers, for the mcp skill
 
 	template string // the template to render, "" for the built-in one
+	hooksDir string // hooks directory override, "" uses defaultHooksDir()
 }
 
 // SystemPromptVariable documents a field of SystemPromptData for people
@@ -266,6 +269,14 @@ func WithMCPServers(servers []MCPServerInfo) SystemPromptOption {
 	}
 }
 
+// WithHooksDir overrides the hooks directory searched for the system-prompt
+// hook; "" keeps defaultHooksDir().
+func WithHooksDir(dir string) SystemPromptOption {
+	return func(d *SystemPromptData) {
+		d.hooksDir = dir
+	}
+}
+
 // GenerateSystemPrompt generates the system prompt using the embedded template.
 // If workingDir is empty, it uses the current working directory.
 func GenerateSystemPrompt(workingDir string, opts ...SystemPromptOption) (string, error) {
@@ -291,7 +302,11 @@ func generateSystemPromptWithIntegrationSkills(workingDir string, integrationSki
 	if err != nil {
 		return "", nil, err
 	}
-	prompt, err = runHook(hookSystemPrompt, prompt)
+	hooksDir := data.hooksDir
+	if hooksDir == "" {
+		hooksDir = defaultHooksDir()
+	}
+	prompt, err = runHookIn(hooksDir, hookSystemPrompt, prompt)
 	if err != nil {
 		return "", nil, err
 	}
@@ -314,7 +329,62 @@ const (
 	hookEndOfTurn       = "end-of-turn"
 	hookChatMessage     = "chat-message"
 	hookStatusBar       = "status-bar"
+
+	lifecycleHookTimeout   = 30 * time.Second
+	lifecycleHookMaxStdout = 1 << 20  // 1 MiB
+	lifecycleHookMaxStderr = 64 << 10 // 64 KiB
 )
+
+var (
+	hookTimeout   = lifecycleHookTimeout
+	hookMaxStdout = lifecycleHookMaxStdout
+	hookMaxStderr = lifecycleHookMaxStderr
+)
+
+// runHookCommand executes a lifecycle hook in its own process group with a
+// bounded runtime and capped stdout/stderr buffers, cleaning up the entire
+// process group on timeout or failure.
+func runHookCommand(hookPath string, stdin []byte, extraEnv []string, ignoreStdout bool) (string, error) {
+	timeout := hookTimeout
+	maxStdout := hookMaxStdout
+	maxStderr := hookMaxStderr
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, hookPath)
+	cmd.Stdin = bytes.NewReader(stdin)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
+	}
+	stdout := &cappedBuffer{max: maxStdout}
+	stderr := &cappedBuffer{max: maxStderr}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = time.Second
+
+	err := cmd.Run()
+	if err == nil && !ignoreStdout && stdout.over {
+		err = fmt.Errorf("output exceeds %d bytes", maxStdout)
+	}
+	if err != nil {
+		if cmd.Process != nil {
+			stopProcessGroup(cmd.Process.Pid)
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("timed out after %v", timeout)
+		} else if errors.Is(err, exec.ErrWaitDelay) {
+			err = errors.New("a background process kept its output open")
+		}
+		if msg := strings.TrimSpace(stderr.buf.String()); msg != "" {
+			return "", fmt.Errorf("%w (stderr: %s)", err, msg)
+		}
+		return "", err
+	}
+	return stdout.buf.String(), nil
+}
 
 // HookHeaders converts an http.Header to a sorted list of [name, value]
 // pairs used in hook JSON payloads, stripping headers that routinely carry
@@ -439,20 +509,12 @@ func RunNewConversationHookIn(hooksDir string, input NewConversationHookInput) (
 		return original, fmt.Errorf("new-conversation hook: marshal input: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, hookPath)
-	cmd.Stdin = strings.NewReader(string(inputJSON))
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		return original, fmt.Errorf("new-conversation hook %s failed: %w (stderr: %s)", hookPath, err, stderr.String())
+	rawOut, err := runHookCommand(hookPath, inputJSON, nil, false)
+	if err != nil {
+		return original, fmt.Errorf("new-conversation hook %s failed: %w", hookPath, err)
 	}
 
-	output := strings.TrimSpace(stdout.String())
+	output := strings.TrimSpace(rawOut)
 	if output == "" {
 		// Empty output is fine — hook ran but has no overrides.
 		return original, nil
@@ -532,17 +594,8 @@ func RunEndOfTurnHookIn(hooksDir string, input EndOfTurnHookInput) error {
 		return fmt.Errorf("end-of-turn hook: marshal input: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, hookPath)
-	cmd.Stdin = strings.NewReader(string(inputJSON))
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("end-of-turn hook %s failed: %w (stderr: %s)", hookPath, err, stderr.String())
+	if _, err := runHookCommand(hookPath, inputJSON, nil, true); err != nil {
+		return fmt.Errorf("end-of-turn hook %s failed: %w", hookPath, err)
 	}
 	slog.Info("end-of-turn hook applied", "hook", hookPath, "conversationID", input.ConversationID)
 	return nil
@@ -590,20 +643,12 @@ func RunChatMessageHookIn(hooksDir string, input ChatMessageHookInput) (string, 
 		return input.Message, fmt.Errorf("chat-message hook: marshal input: %w", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, hookPath)
-	cmd.Stdin = strings.NewReader(string(inputJSON))
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		return input.Message, fmt.Errorf("chat-message hook %s failed: %w (stderr: %s)", hookPath, err, stderr.String())
+	rawOut, err := runHookCommand(hookPath, inputJSON, nil, false)
+	if err != nil {
+		return input.Message, fmt.Errorf("chat-message hook %s failed: %w", hookPath, err)
 	}
 
-	output := strings.TrimSpace(stdout.String())
+	output := strings.TrimSpace(rawOut)
 	if output == "" {
 		return input.Message, nil
 	}
@@ -636,6 +681,7 @@ type SlashCommandHookInput struct {
 	Cwd               string `json:"cwd,omitempty"`
 	Model             string `json:"model,omitempty"`
 	UserEmail         string `json:"user_email,omitempty"`
+	HooksDir          string `json:"-"`
 }
 
 // SlashCommandHookResult describes the effect of a slash-command hook.
@@ -677,7 +723,11 @@ func RunSlashCommandHook(input SlashCommandHookInput) SlashCommandHookResult {
 		return SlashCommandHookResult{}
 	}
 
-	hookPath, err := findHook("slash/" + cmd)
+	hooksDir := input.HooksDir
+	if hooksDir == "" {
+		hooksDir = defaultHooksDir()
+	}
+	hookPath, err := findHookIn(hooksDir, "slash/"+cmd)
 	if err != nil {
 		slog.Error("slash-command hook: findHook failed", "command", cmd, "error", err)
 		return SlashCommandHookResult{}
@@ -694,32 +744,23 @@ func RunSlashCommandHook(input SlashCommandHookInput) SlashCommandHookResult {
 		return SlashCommandHookResult{Handled: true, Err: fmt.Errorf("marshal slash hook input: %w", err)}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	cmdRun := exec.CommandContext(ctx, hookPath)
-	cmdRun.Stdin = bytes.NewReader(inputJSON)
-	var stdout, stderr bytes.Buffer
-	cmdRun.Stdout = &stdout
-	cmdRun.Stderr = &stderr
 	// Surface useful context via environment too, for hooks that prefer env
 	// over parsing JSON. The JSON on stdin remains the source of truth.
-	cmdRun.Env = append(
-		os.Environ(),
-		"SHELLEY_SLASH_COMMAND="+cmd,
-		"SHELLEY_SLASH_ARGS="+args,
-		"SHELLEY_CONVERSATION_ID="+input.ConversationID,
-		"SHELLEY_CWD="+input.Cwd,
-		"SHELLEY_MODEL="+input.Model,
-		"SHELLEY_USER_EMAIL="+input.UserEmail,
-	)
-
-	if err := cmdRun.Run(); err != nil {
-		slog.Error("slash-command hook failed", "hook", hookPath, "error", err, "stderr", stderr.String())
-		return SlashCommandHookResult{Handled: true, Err: fmt.Errorf("slash hook %s failed: %w (stderr: %s)", cmd, err, strings.TrimSpace(stderr.String()))}
+	extraEnv := []string{
+		"SHELLEY_SLASH_COMMAND=" + cmd,
+		"SHELLEY_SLASH_ARGS=" + args,
+		"SHELLEY_CONVERSATION_ID=" + input.ConversationID,
+		"SHELLEY_CWD=" + input.Cwd,
+		"SHELLEY_MODEL=" + input.Model,
+		"SHELLEY_USER_EMAIL=" + input.UserEmail,
 	}
 
-	out := stdout.String()
+	out, err := runHookCommand(hookPath, inputJSON, extraEnv, false)
+	if err != nil {
+		slog.Error("slash-command hook failed", "hook", hookPath, "error", err)
+		return SlashCommandHookResult{Handled: true, Err: fmt.Errorf("slash hook %s failed: %w", cmd, err)}
+	}
+
 	slog.Info("slash-command hook applied", "command", cmd, "hook", hookPath, "argsLen", len(args), "replyLen", len(out))
 	return SlashCommandHookResult{Handled: true, Message: out}
 }
@@ -792,20 +833,10 @@ func runHookIn(hooksDir, name, prompt string) (string, error) {
 		return prompt, nil // no hook
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, hookPath)
-	cmd.Stdin = strings.NewReader(prompt)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("hook %s failed: %w (stderr: %s)", hookPath, err, stderr.String())
+	result, err := runHookCommand(hookPath, []byte(prompt), nil, false)
+	if err != nil {
+		return "", fmt.Errorf("hook %s failed: %w", hookPath, err)
 	}
-
-	result := stdout.String()
 	if result == "" {
 		return "", fmt.Errorf("hook %s returned empty output", hookPath)
 	}

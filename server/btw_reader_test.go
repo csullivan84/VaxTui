@@ -302,7 +302,7 @@ func requireBtwStreamOpen(t *testing.T, server *Server, conversationID string) {
 func TestBtwSlashHookRouting(t *testing.T) {
 	t.Run("hook precedes built-in", func(t *testing.T) {
 		server, database, _, parent := newBtwTest(t)
-		writeSlashHook(t, "btw", "#!/bin/sh\nprintf 'echo: custom hook won'\n")
+		writeSlashHook(t, server.hooksDir, "btw", "#!/bin/sh\nprintf 'echo: custom hook won'\n")
 		w := postBtwChat(t, server, parent.ConversationID,
 			ChatRequest{Message: " \t/btw ignored", Model: "predictable"})
 		requireBtwStatus(t, w, http.StatusAccepted)
@@ -316,7 +316,7 @@ func TestBtwSlashHookRouting(t *testing.T) {
 	})
 	t.Run("empty hook fully handles command", func(t *testing.T) {
 		server, database, _, parent := newBtwTest(t)
-		writeSlashHook(t, "btw", "#!/bin/sh\ncat >/dev/null\n")
+		writeSlashHook(t, server.hooksDir, "btw", "#!/bin/sh\ncat >/dev/null\n")
 		requireBtwStatus(t, postBtwChat(t, server, parent.ConversationID,
 			ChatRequest{Message: "/btw echo: must not run", Model: "predictable"}), http.StatusAccepted)
 		if readers, err := database.ListBtwReaders(t.Context(), parent.ConversationID); err != nil || len(readers) != 0 {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -8,7 +9,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"shelley.exe.dev/exeenv"
 	"shelley.exe.dev/skills"
@@ -1400,5 +1403,129 @@ func TestHooksDirFromEnvironment(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	if got, want := defaultHooksDir(), filepath.Join(os.Getenv("HOME"), ".config", "shelley", "hooks"); got != want {
 		t.Fatalf("without SHELLEY_HOOKS_DIR the hooks dir is %q, want %q", got, want)
+	}
+}
+
+func TestSystemPromptLifecycleHooksProcessGroupTimeoutCleanup(t *testing.T) {
+	oldTimeout := hookTimeout
+	hookTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { hookTimeout = oldTimeout })
+
+	dir := t.TempDir()
+	blockFifo := filepath.Join(dir, "block")
+	if err := syscall.Mkfifo(blockFifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	childPIDFile := filepath.Join(dir, "child.pid")
+	hookScript := "#!/bin/sh\nsh -c 'exec cat \"$1\"' _ " + strconv.Quote(blockFifo) + " &\necho $! > " + strconv.Quote(childPIDFile) + "\nwait\n"
+
+	hooksDir := t.TempDir()
+	hookPath := filepath.Join(hooksDir, "new-conversation")
+	if err := os.WriteFile(hookPath, []byte(hookScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := RunNewConversationHookIn(hooksDir, NewConversationHookInput{Prompt: "hi"})
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("err = %v, want timeout error", err)
+	}
+
+	rawPID, err := os.ReadFile(childPIDFile)
+	if err != nil {
+		t.Fatalf("read child pid: %v", err)
+	}
+	childPID, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
+	if err != nil || childPID <= 0 {
+		t.Fatalf("invalid child pid %q: %v", rawPID, err)
+	}
+	if err := syscall.Kill(childPID, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("child pid %d survived hook timeout (kill 0 err=%v)", childPID, err)
+	}
+}
+
+func TestSystemPromptLifecycleHooksCapStdout(t *testing.T) {
+	oldMax := hookMaxStdout
+	hookMaxStdout = 256
+	t.Cleanup(func() { hookMaxStdout = oldMax })
+
+	hooksDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(hooksDir, "slash"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	noisy := "#!/bin/sh\nhead -c 1024 /dev/zero | tr '\\0' a\n"
+	for _, name := range []string{"new-conversation", "end-of-turn", "chat-message", "system-prompt", filepath.Join("slash", "noisy")} {
+		if err := os.WriteFile(filepath.Join(hooksDir, name), []byte(noisy), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := RunNewConversationHookIn(hooksDir, NewConversationHookInput{Prompt: "hi"}); err == nil || !strings.Contains(err.Error(), "output exceeds 256 bytes") {
+		t.Fatalf("new-conversation err = %v, want output cap error", err)
+	}
+	if _, err := RunChatMessageHookIn(hooksDir, ChatMessageHookInput{Message: "hi"}); err == nil || !strings.Contains(err.Error(), "output exceeds 256 bytes") {
+		t.Fatalf("chat-message err = %v, want output cap error", err)
+	}
+	if res := RunSlashCommandHook(SlashCommandHookInput{RawMessage: "/noisy", HooksDir: hooksDir}); !res.Handled || res.Err == nil || !strings.Contains(res.Err.Error(), "output exceeds 256 bytes") {
+		t.Fatalf("slash err = %+v, want output cap error", res)
+	}
+	if _, err := GenerateSystemPrompt(t.TempDir(), WithHooksDir(hooksDir)); err == nil || !strings.Contains(err.Error(), "output exceeds 256 bytes") {
+		t.Fatalf("system-prompt err = %v, want output cap error", err)
+	}
+	// end-of-turn ignores stdout, so a noisy hook is still capped in memory without failing.
+	if err := RunEndOfTurnHookIn(hooksDir, EndOfTurnHookInput{ConversationID: "c1"}); err != nil {
+		t.Fatalf("end-of-turn unexpected err = %v", err)
+	}
+}
+
+func TestSystemPromptAndSlashHooksDirOverride(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SHELLEY_HOOKS_DIR", "")
+	homeHooks := filepath.Join(home, ".config", "shelley", "hooks")
+	if err := os.MkdirAll(filepath.Join(homeHooks, "slash"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(homeHooks, "system-prompt"), []byte("#!/bin/sh\necho FROM_HOME\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(homeHooks, "slash", "hello"), []byte("#!/bin/sh\necho HOME_SLASH\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	customDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(customDir, "slash"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(customDir, "system-prompt"), []byte("#!/bin/sh\necho FROM_CUSTOM\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dumpFile := filepath.Join(t.TempDir(), "slash-in.json")
+	slashScript := "#!/bin/sh\ncat > " + strconv.Quote(dumpFile) + "\nprintf 'CUSTOM_SLASH:%s' \"$SHELLEY_SLASH_ARGS\"\n"
+	if err := os.WriteFile(filepath.Join(customDir, "slash", "hello"), []byte(slashScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	prompt, err := GenerateSystemPrompt(t.TempDir(), WithHooksDir(customDir))
+	if err != nil {
+		t.Fatalf("GenerateSystemPrompt(WithHooksDir): %v", err)
+	}
+	if strings.TrimSpace(prompt) != "FROM_CUSTOM" {
+		t.Fatalf("prompt = %q, want FROM_CUSTOM", prompt)
+	}
+
+	res := RunSlashCommandHook(SlashCommandHookInput{
+		RawMessage:     "/hello world",
+		ConversationID: "conv-1",
+		HooksDir:       customDir,
+	})
+	if !res.Handled || res.Err != nil || res.Message != "CUSTOM_SLASH:world" {
+		t.Fatalf("RunSlashCommandHook = %+v, want Handled=true Message=CUSTOM_SLASH:world", res)
+	}
+	stdinData, err := os.ReadFile(dumpFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(stdinData), "HooksDir") || strings.Contains(string(stdinData), customDir) {
+		t.Fatalf("HooksDir leaked into slash hook stdin JSON: %s", stdinData)
 	}
 }

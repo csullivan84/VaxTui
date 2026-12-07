@@ -227,7 +227,12 @@ func (s *Server) notifyBackgroundJobExit(job claudetool.BackgroundJob) {
 // at its next LLM request; an idle one starts a turn.
 func (s *Server) deliverBackgroundJobNotice(ctx context.Context, job claudetool.BackgroundJob) error {
 	outcome := job.Outcome()
-	// The notice carries the job's output to the model.
+	// The notice carries the job's command and output to the model.
+	command, err := s.secrets.Redact(ctx, outcome.Job.Command)
+	if err != nil {
+		return err
+	}
+	outcome.Job.Command = command
 	tail, err := s.secrets.Redact(ctx, outcome.Tail)
 	if err != nil {
 		return err
@@ -236,7 +241,7 @@ func (s *Server) deliverBackgroundJobNotice(ctx context.Context, job claudetool.
 	text := outcome.Notice()
 	data := backgroundJobUserData{
 		BackgroundJobID: job.ID,
-		Command:         job.Command,
+		Command:         command,
 		ExitCode:        outcome.ExitCode,
 		LogPath:         job.LogPath,
 		Tail:            outcome.Tail,

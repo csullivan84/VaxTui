@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/oauth2"
-
 	"shelley.exe.dev/claudetool"
 	"shelley.exe.dev/db/generated"
 	"shelley.exe.dev/llm/predictable"
@@ -283,9 +281,8 @@ func TestDebugMCP(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var tok oauth2.Token
-	if err := json.Unmarshal([]byte(row.Token), &tok); err != nil {
-		t.Fatal(err)
+	if !strings.HasPrefix(row.Token, "enc:v1:") {
+		t.Fatalf("expected encrypted oauth token in DB, got %q", row.Token)
 	}
 	page := e.want(200, "GET", "/debug/mcp", "", "")
 	for _, want := range []string{"keyed", "Authorization", "linear", "X-Test", "logged_in", "conv1", "connected", "login_completed"} {
@@ -293,7 +290,7 @@ func TestDebugMCP(t *testing.T) {
 			t.Errorf("no %q", want)
 		}
 	}
-	for _, secret := range []string{"s3cr3t", "the-argument", tok.AccessToken, tok.RefreshToken} {
+	for _, secret := range []string{"s3cr3t", "the-argument", row.Token} {
 		if strings.Contains(page, secret) {
 			t.Errorf("shows %q", secret)
 		}

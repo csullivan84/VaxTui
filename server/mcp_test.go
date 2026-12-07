@@ -135,6 +135,69 @@ func TestMCPServersAPI(t *testing.T) {
 	e.want(404, "GET", "/api/mcp/servers/open/tools", "", "")
 }
 
+func TestMCPHeaderMaskingAndPreservation(t *testing.T) {
+	e := newMCPEnv(t, "")
+	f := mcptest.NewServer(t)
+
+	// POST masks header values in its response.
+	created := e.want(200, "POST", "/api/mcp/servers", "", fmt.Sprintf(
+		`{"name":"sec","url":%q,"description":"v1","headers":{"Authorization":"Bearer topsecret","X-Custom":"secret-val"}}`, f.URL))
+	if strings.Contains(created, "topsecret") || strings.Contains(created, "secret-val") {
+		t.Fatalf("POST leaked raw header values: %s", created)
+	}
+	var createdObj struct {
+		Headers map[string]string `json:"headers"`
+	}
+	if err := json.Unmarshal([]byte(created), &createdObj); err != nil {
+		t.Fatal(err)
+	}
+	if createdObj.Headers["Authorization"] != mcpMaskedHeaderValue || createdObj.Headers["X-Custom"] != mcpMaskedHeaderValue {
+		t.Fatalf("POST headers = %+v, want masked", createdObj.Headers)
+	}
+
+	// GET masks header values too.
+	listed := e.want(200, "GET", "/api/mcp/servers", "", "")
+	if strings.Contains(listed, "topsecret") || strings.Contains(listed, "secret-val") {
+		t.Fatalf("GET leaked raw header values: %s", listed)
+	}
+
+	// The real header values are sent to the MCP server.
+	if got := e.call("sec", "s1", "header", `{"name":"Authorization"}`); got != "Bearer topsecret" {
+		t.Fatalf("initial Authorization header = %q", got)
+	}
+	if got := e.call("sec", "s1", "header", `{"name":"X-Custom"}`); got != "secret-val" {
+		t.Fatalf("initial X-Custom header = %q", got)
+	}
+	origSession := e.call("sec", "s1", "session", "{}")
+
+	// PUT with masked placeholder and empty string preserves existing stored
+	// values, and a description-only edit keeps the session alive.
+	updated := e.want(200, "PUT", "/api/mcp/servers/sec", "", fmt.Sprintf(
+		`{"url":%q,"description":"v2","headers":{"Authorization":%q,"X-Custom":""}}`, f.URL, mcpMaskedHeaderValue))
+	if strings.Contains(updated, "topsecret") || strings.Contains(updated, "secret-val") {
+		t.Fatalf("PUT leaked raw header values: %s", updated)
+	}
+	if got := e.call("sec", "s1", "session", "{}"); got != origSession {
+		t.Errorf("description-only edit with masked headers dropped session: %q != %q", got, origSession)
+	}
+	if got := e.call("sec", "s1", "header", `{"name":"Authorization"}`); got != "Bearer topsecret" {
+		t.Fatalf("preserved Authorization header = %q", got)
+	}
+	if got := e.call("sec", "s1", "header", `{"name":"X-Custom"}`); got != "secret-val" {
+		t.Fatalf("preserved X-Custom header = %q", got)
+	}
+
+	// PUT with a new value replaces it, and omitting a header removes it.
+	e.want(200, "PUT", "/api/mcp/servers/sec", "", fmt.Sprintf(
+		`{"url":%q,"description":"v3","headers":{"X-Custom":"updated-val"}}`, f.URL))
+	if got := e.call("sec", "s1", "header", `{"name":"X-Custom"}`); got != "updated-val" {
+		t.Fatalf("updated X-Custom header = %q", got)
+	}
+	if got := e.call("sec", "s1", "header", `{"name":"Authorization"}`); got != "" {
+		t.Fatalf("removed Authorization header still sent: %q", got)
+	}
+}
+
 func TestMCPIntegrations(t *testing.T) {
 	env, err := exeenv.New("https", "example.test")
 	if err != nil {

@@ -14,11 +14,9 @@ import (
 	"shelley.exe.dev/db/generated"
 )
 
-func writeSlashHook(t *testing.T, name, script string) {
+func writeSlashHook(t *testing.T, hooksDir, name, script string) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	dir := filepath.Join(home, ".config", "shelley", "hooks", "slash")
+	dir := filepath.Join(hooksDir, "slash")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -28,16 +26,16 @@ func writeSlashHook(t *testing.T, name, script string) {
 }
 
 // TestChatSlashCommandHookReplacesMessage verifies that posting a message of
-// the form "/<cmd> args..." invokes ~/.config/shelley/hooks/slash/<cmd>, and
+// the form "/<cmd> args..." invokes <hooksDir>/slash/<cmd>, and
 // the hook's stdout becomes the recorded user-message text.
 func TestChatSlashCommandHookReplacesMessage(t *testing.T) {
-	writeSlashHook(t, "shout", `#!/bin/sh
+	server, database, _ := newTestServer(t)
+	writeSlashHook(t, server.hooksDir, "shout", `#!/bin/sh
 read line
 # Uppercase the args via tr.
 printf 'SHOUT: %s' "$SHELLEY_SLASH_ARGS" | tr a-z A-Z
 `)
 
-	server, database, _ := newTestServer(t)
 	conv, err := database.CreateConversation(t.Context(), nil, true, nil, nil, db.ConversationOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -90,9 +88,8 @@ printf 'SHOUT: %s' "$SHELLEY_SLASH_ARGS" | tr a-z A-Z
 // TestChatSlashCommandHookErrorReturns400 verifies that a failing slash hook
 // surfaces a client error and does not record any message.
 func TestChatSlashCommandHookErrorReturns400(t *testing.T) {
-	writeSlashHook(t, "boom", "#!/bin/sh\necho boom 1>&2\nexit 2\n")
-
 	server, database, _ := newTestServer(t)
+	writeSlashHook(t, server.hooksDir, "boom", "#!/bin/sh\necho boom 1>&2\nexit 2\n")
 	conv, err := database.CreateConversation(t.Context(), nil, true, nil, nil, db.ConversationOptions{})
 	if err != nil {
 		t.Fatal(err)
