@@ -3,15 +3,18 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/josharian/sockpath"
 	"shelley.exe.dev/db"
 	"shelley.exe.dev/dtach"
 	"shelley.exe.dev/llm"
@@ -444,5 +447,90 @@ func TestHerdWatcherKeepsAnOpenThatLandsDuringAPass(t *testing.T) {
 	_, transitions := mustCheck(t, w, t0.Add(2*time.Second))
 	if len(transitions) != 1 || transitions[0].Kind != "exited" || *transitions[0].ExitCode != 5 {
 		t.Fatalf("an exit right after an open during a pass is still an exit: %+v", transitions)
+	}
+}
+
+func TestHerdWatcherAndRecentOutputWithExeScroll(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	w := manualHerdWatch(srv)
+	herdID := createTestHerd(t, srv, "exescroll-herd")
+
+	// Listen on a real unix socket so Alive() reports the session live.
+	sock := filepath.Join(sockpath.TempDir(t), "texescroll.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+
+	var mu sync.Mutex
+	screen := []byte("\x1bc\x1b[3J\x1b[?25hBuilding\r\n\x1b[32mContinue? [y/N] \x1b[0m")
+	srv.terminals.exeScrollSnapshot = func(socket string) ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]byte(nil), screen...), nil
+	}
+
+	sess := &TerminalSession{
+		ID:        "texescroll",
+		Command:   "deploy",
+		Cwd:       t.TempDir(),
+		Socket:    sock,
+		Engine:    terminalEngineExeScroll,
+		CreatedAt: time.Now().UTC(),
+	}
+	if err := os.MkdirAll(srv.terminals.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.terminals.writeSession(sess); err != nil {
+		t.Fatal(err)
+	}
+
+	addBody, _ := json.Marshal(map[string]any{"terminal_id": sess.ID, "label": "deploy"})
+	req := httptest.NewRequest("POST", "/api/herds/"+herdID+"/members", bytes.NewReader(addBody))
+	req.SetPathValue("herd_id", herdID)
+	rec := httptest.NewRecorder()
+	srv.handleAddMemberRoute(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("add member: %d %s", rec.Code, rec.Body.String())
+	}
+
+	got := getTestMember(t, srv, herdID)
+	if got.RecentOutput != "Continue? [y/N]" {
+		t.Fatalf("RecentOutput = %q, want %q", got.RecentOutput, "Continue? [y/N]")
+	}
+
+	w.quiet = 15 * time.Second
+	t0 := time.Now()
+	mustCheck(t, w, t0)
+	if _, transitions := mustCheck(t, w, t0.Add(10*time.Second)); len(transitions) != 0 {
+		t.Fatalf("not quiet long enough yet: %+v", transitions)
+	}
+	_, transitions := mustCheck(t, w, t0.Add(16*time.Second))
+	if len(transitions) != 1 || transitions[0].Kind != "waiting" {
+		t.Fatalf("want waiting on exe-scroll prompt, got %+v", transitions)
+	}
+
+	mu.Lock()
+	screen = []byte("\x1bc\x1b[3JBuilding\r\nContinue? [y/N] y\r\nDeploying 3/9\r\n")
+	mu.Unlock()
+	if _, transitions := mustCheck(t, w, t0.Add(17*time.Second)); len(transitions) != 0 {
+		t.Fatalf("resuming is not an event: %+v", transitions)
+	}
+	if status := w.snapshot(); len(status.Items) != 0 {
+		t.Fatalf("waiting mark did not clear after exe-scroll output resumed: %+v", status)
+	}
+	got = getTestMember(t, srv, herdID)
+	if got.RecentOutput != "Deploying 3/9" {
+		t.Fatalf("updated RecentOutput = %q, want %q", got.RecentOutput, "Deploying 3/9")
 	}
 }

@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/josharian/sockpath"
 	"shelley.exe.dev/committour"
@@ -2058,5 +2060,228 @@ func TestHandleGitFileDiff_RenamedFile(t *testing.T) {
 		if diff.NewContent != renamed {
 			t.Errorf("to=%s: new side = %q, want %q", to, diff.NewContent, renamed)
 		}
+	}
+}
+
+func runGitTest(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	cmd.Env = append(
+		os.Environ(),
+		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func TestGitCreateWorktreeResolvesRemoteDefaultBranch(t *testing.T) {
+	t.Parallel()
+	h := NewTestHarness(t)
+	root := t.TempDir()
+
+	// Create a bare origin whose default branch is "trunk".
+	originDir := filepath.Join(root, "origin.git")
+	runGitTest(t, root, "init", "--bare", "--initial-branch=trunk", originDir)
+
+	seedDir := filepath.Join(root, "seed")
+	runGitTest(t, root, "clone", originDir, seedDir)
+	if err := os.WriteFile(filepath.Join(seedDir, "f.txt"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, seedDir, "add", "f.txt")
+	runGitTest(t, seedDir, "commit", "-m", "v1")
+	runGitTest(t, seedDir, "push", "-u", "origin", "trunk")
+
+	// Clone into the working repo; refs/remotes/origin/HEAD points to origin/trunk.
+	workDir := filepath.Join(root, "myrepo")
+	runGitTest(t, root, "clone", originDir, workDir)
+	// Switch workDir to a different local branch with a diverging commit.
+	runGitTest(t, workDir, "checkout", "-b", "wip")
+	if err := os.WriteFile(filepath.Join(workDir, "wip.txt"), []byte("wip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workDir, "add", "wip.txt")
+	runGitTest(t, workDir, "commit", "-m", "wip commit")
+
+	// Push a newer commit to origin/trunk so we also verify fetch ran.
+	if err := os.WriteFile(filepath.Join(seedDir, "f.txt"), []byte("v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, seedDir, "commit", "-am", "v2")
+	runGitTest(t, seedDir, "push", "origin", "trunk")
+	wantCommit := runGitTest(t, seedDir, "rev-parse", "HEAD")
+
+	body, _ := json.Marshal(map[string]string{"cwd": workDir})
+	req := httptest.NewRequest(http.MethodPost, "/api/git/create-worktree", strings.NewReader(string(body)))
+	w := httptest.NewRecorder()
+	h.server.handleGitCreateWorktree(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("create-worktree: %d %s", w.Code, w.Body.String())
+	}
+	var resp map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	wtCommit := runGitTest(t, resp["path"], "rev-parse", "HEAD")
+	if wtCommit != wantCommit {
+		t.Fatalf("worktree HEAD = %s, want origin/trunk %s", wtCommit, wantCommit)
+	}
+}
+
+func TestGitCreateWorktreeSkipsExistingBranchAndFallsBackToOriginMaster(t *testing.T) {
+	t.Parallel()
+	h := NewTestHarness(t)
+	root := t.TempDir()
+
+	originDir := filepath.Join(root, "origin.git")
+	runGitTest(t, root, "init", "--bare", "--initial-branch=master", originDir)
+
+	workDir := filepath.Join(root, "app")
+	runGitTest(t, root, "clone", originDir, workDir)
+	if err := os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("master\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workDir, "add", "a.txt")
+	runGitTest(t, workDir, "commit", "-m", "master commit")
+	runGitTest(t, workDir, "push", "-u", "origin", "master")
+	masterCommit := runGitTest(t, workDir, "rev-parse", "HEAD")
+
+	// Remove origin/HEAD symbolic ref so fallback to origin/master is exercised.
+	_ = exec.Command("git", "-C", workDir, "remote", "set-head", "origin", "-d").Run()
+
+	// Move HEAD to a side branch and pre-create the first candidate branch name
+	// without creating a sibling directory.
+	runGitTest(t, workDir, "checkout", "-b", "side")
+	if err := os.WriteFile(filepath.Join(workDir, "side.txt"), []byte("side\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workDir, "add", "side.txt")
+	runGitTest(t, workDir, "commit", "-m", "side commit")
+
+	firstName := "app-" + time.Now().Format("2006-01-02")
+	runGitTest(t, workDir, "branch", firstName)
+
+	body, _ := json.Marshal(map[string]string{"cwd": workDir})
+	req := httptest.NewRequest(http.MethodPost, "/api/git/create-worktree", strings.NewReader(string(body)))
+	w := httptest.NewRecorder()
+	h.server.handleGitCreateWorktree(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("create-worktree: %d %s", w.Code, w.Body.String())
+	}
+	var resp map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	wantName := firstName + "-2"
+	if filepath.Base(resp["path"]) != wantName || resp["branch"] != wantName {
+		t.Fatalf("got path=%q branch=%q, want suffix %q", resp["path"], resp["branch"], wantName)
+	}
+	if got := runGitTest(t, resp["path"], "rev-parse", "HEAD"); got != masterCommit {
+		t.Fatalf("worktree HEAD = %s, want origin/master %s", got, masterCommit)
+	}
+}
+
+func TestGitCreateWorktreeCustomBranchAndBase(t *testing.T) {
+	t.Parallel()
+	h := NewTestHarness(t)
+	root := t.TempDir()
+	workDir := filepath.Join(root, "repo")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workDir, "init", "--initial-branch=main")
+	if err := os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workDir, "add", "a.txt")
+	runGitTest(t, workDir, "commit", "-m", "c1")
+	c1 := runGitTest(t, workDir, "rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workDir, "commit", "-am", "c2")
+
+	// Explicit branch + base commit.
+	body, _ := json.Marshal(map[string]string{"cwd": workDir, "branch": "feat/custom", "base": c1})
+	req := httptest.NewRequest(http.MethodPost, "/api/git/create-worktree", strings.NewReader(string(body)))
+	w := httptest.NewRecorder()
+	h.server.handleGitCreateWorktree(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("custom worktree: %d %s", w.Code, w.Body.String())
+	}
+	var resp map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["branch"] != "feat/custom" {
+		t.Fatalf("branch = %q, want feat/custom", resp["branch"])
+	}
+	if got := runGitTest(t, resp["path"], "rev-parse", "HEAD"); got != c1 {
+		t.Fatalf("worktree HEAD = %s, want %s", got, c1)
+	}
+
+	// Duplicate branch is rejected with 409.
+	w = httptest.NewRecorder()
+	h.server.handleGitCreateWorktree(w, httptest.NewRequest(http.MethodPost, "/api/git/create-worktree", strings.NewReader(string(body))))
+	if w.Code != http.StatusConflict {
+		t.Fatalf("duplicate branch status = %d, want 409: %s", w.Code, w.Body.String())
+	}
+
+	// Invalid base ref is rejected with 400.
+	badBody, _ := json.Marshal(map[string]string{"cwd": workDir, "base": "nonexistent-ref"})
+	w = httptest.NewRecorder()
+	h.server.handleGitCreateWorktree(w, httptest.NewRequest(http.MethodPost, "/api/git/create-worktree", strings.NewReader(string(badBody))))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid base status = %d, want 400: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestGitCreateWorktreeFetchTimeoutBounded(t *testing.T) {
+	oldTimeout := gitFetchWorktreeTimeout
+	gitFetchWorktreeTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { gitFetchWorktreeTimeout = oldTimeout })
+
+	h := NewTestHarness(t)
+	root := t.TempDir()
+	workDir := filepath.Join(root, "repo")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workDir, "init", "--initial-branch=main")
+	if err := os.WriteFile(filepath.Join(workDir, "a.txt"), []byte("1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workDir, "add", "a.txt")
+	runGitTest(t, workDir, "commit", "-m", "c1")
+
+	// Point origin at a hanging upload-pack script blocked on a FIFO (no sleep).
+	fifo := filepath.Join(root, "hang")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hangScript := filepath.Join(root, "hang-upload-pack.sh")
+	if err := os.WriteFile(hangScript, []byte("#!/bin/sh\nexec cat "+fifo+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, workDir, "remote", "add", "origin", workDir)
+	runGitTest(t, workDir, "config", "remote.origin.uploadpack", hangScript)
+
+	start := time.Now()
+	body, _ := json.Marshal(map[string]string{"cwd": workDir})
+	req := httptest.NewRequest(http.MethodPost, "/api/git/create-worktree", strings.NewReader(string(body)))
+	w := httptest.NewRecorder()
+	h.server.handleGitCreateWorktree(w, req)
+	elapsed := time.Since(start)
+	if w.Code != http.StatusOK {
+		t.Fatalf("create-worktree after fetch timeout: %d %s", w.Code, w.Body.String())
+	}
+	if elapsed > 5*time.Second {
+		t.Fatalf("create-worktree took %v; fetch was not bounded", elapsed)
 	}
 }

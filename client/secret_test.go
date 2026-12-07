@@ -72,4 +72,37 @@ func TestSecretCommand(t *testing.T) {
 	if code := runSecret(nil, &stdout, &stderr); code != 2 {
 		t.Fatalf("no ID: exit %d", code)
 	}
+
+	// `shelley secret ls` lists stored secret metadata (never values).
+	stdout.Reset()
+	stderr.Reset()
+	if code := runSecret([]string{"ls"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("ls exit %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), secrets[0].ID) || strings.Contains(stdout.String(), value) {
+		t.Fatalf("ls stdout = %q", stdout.String())
+	}
+	if code := runSecret([]string{"ls", "extra"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("ls extra arg: exit %d, want 2", code)
+	}
+
+	// `shelley secret rm ID` deletes the secret.
+	stdout.Reset()
+	stderr.Reset()
+	if code := runSecret([]string{"rm"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("rm without ID: exit %d, want 2", code)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := runSecret([]string{"rm", secrets[0].ID}, &stdout, &stderr); code != 0 {
+		t.Fatalf("rm exit %d: %s", code, stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := runSecret([]string{"ls"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("ls after rm exit %d: %s", code, stderr.String())
+	}
+	if strings.TrimSpace(stdout.String()) != "" {
+		t.Fatalf("expected empty ls after rm, got %q", stdout.String())
+	}
 }

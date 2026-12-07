@@ -104,6 +104,7 @@ func (s *Service) buildGeminiRequest(req *llm.Request) (*gemini.Request, error) 
 	}
 
 	toolNamesByID := make(map[string]string)
+	debug := slog.Default().Enabled(context.Background(), slog.LevelDebug)
 
 	// Convert messages to Gemini content format
 	for _, msg := range req.Messages {
@@ -193,11 +194,13 @@ func (s *Service) buildGeminiRequest(req *llm.Request) (*gemini.Request, error) 
 
 				toolNamesByID[c.ID] = c.ToolName
 
-				slog.DebugContext(context.Background(), "gemini_preparing_tool_use",
-					"tool_name", c.ToolName,
-					"tool_id", c.ID,
-					"input", string(c.ToolInput),
-					"thought_signature", c.Signature)
+				if debug {
+					slog.DebugContext(context.Background(), "gemini_preparing_tool_use",
+						"tool_name", c.ToolName,
+						"tool_id", c.ID,
+						"input", string(c.ToolInput),
+						"thought_signature", c.Signature)
+				}
 
 				content.Parts = append(content.Parts, gemini.Part{
 					FunctionCall: &gemini.FunctionCall{
@@ -238,10 +241,12 @@ func (s *Service) buildGeminiRequest(req *llm.Request) (*gemini.Request, error) 
 					return nil, fmt.Errorf("missing tool name for result %q", c.ToolUseID)
 				}
 
-				slog.DebugContext(context.Background(), "gemini_preparing_tool_result",
-					"tool_use_id", c.ToolUseID,
-					"mapped_func_name", funcName,
-					"result_count", len(c.ToolResult))
+				if debug {
+					slog.DebugContext(context.Background(), "gemini_preparing_tool_result",
+						"tool_use_id", c.ToolUseID,
+						"mapped_func_name", funcName,
+						"result_count", len(c.ToolResult))
+				}
 
 				content.Parts = append(content.Parts, gemini.Part{
 					FunctionResponse: &gemini.FunctionResponse{
@@ -327,15 +332,17 @@ func convertGeminiResponseToContent(res *gemini.Response) []llm.Content {
 	}
 
 	var contents []llm.Content
+	debug := slog.Default().Enabled(context.Background(), slog.LevelDebug)
 
 	// Process each part in the first candidate's content
 	for i, part := range res.Candidates[0].Content.Parts {
-		// Log the part type for debugging
-		slog.DebugContext(context.Background(), "processing_gemini_part",
-			"index", i,
-			"has_text", part.Text != "",
-			"has_function_call", part.FunctionCall != nil,
-			"has_function_response", part.FunctionResponse != nil)
+		if debug {
+			slog.DebugContext(context.Background(), "processing_gemini_part",
+				"index", i,
+				"has_text", part.Text != "",
+				"has_function_call", part.FunctionCall != nil,
+				"has_function_response", part.FunctionResponse != nil)
+		}
 
 		if part.IsText() && (part.Text != "" || part.ThoughtSignature != "") {
 			// A part is a thought summary only when thought=true. Gemini 3 attaches
@@ -347,9 +354,11 @@ func convertGeminiResponseToContent(res *gemini.Response) []llm.Content {
 					Thinking:  part.Text,
 					Signature: part.ThoughtSignature,
 				})
-				slog.DebugContext(context.Background(), "gemini_thinking_detected",
-					"signature", part.ThoughtSignature,
-					"thinking_length", len(part.Text))
+				if debug {
+					slog.DebugContext(context.Background(), "gemini_thinking_detected",
+						"signature", part.ThoughtSignature,
+						"thinking_length", len(part.Text))
+				}
 			} else {
 				contents = append(contents, llm.Content{
 					Type:      llm.ContentTypeText,
@@ -362,12 +371,14 @@ func convertGeminiResponseToContent(res *gemini.Response) []llm.Content {
 			args, err := json.Marshal(part.FunctionCall.Args)
 			if err != nil {
 				// If we can't marshal, use empty args
-				slog.DebugContext(
-					context.Background(), "gemini_failed_to_marshal_args",
-					"tool_name", part.FunctionCall.Name,
-					"args", string(args),
-					"err", err.Error(),
-				)
+				if debug {
+					slog.DebugContext(
+						context.Background(), "gemini_failed_to_marshal_args",
+						"tool_name", part.FunctionCall.Name,
+						"args", string(args),
+						"err", err.Error(),
+					)
+				}
 				args = []byte("{}")
 			}
 
@@ -385,12 +396,14 @@ func convertGeminiResponseToContent(res *gemini.Response) []llm.Content {
 				Signature: part.ThoughtSignature,
 			})
 
-			slog.DebugContext(context.Background(), "gemini_tool_call",
-				"tool_id", toolID,
-				"tool_name", part.FunctionCall.Name,
-				"args", string(args),
-				"thought_signature", part.ThoughtSignature)
-		} else if part.FunctionResponse != nil {
+			if debug {
+				slog.DebugContext(context.Background(), "gemini_tool_call",
+					"tool_id", toolID,
+					"tool_name", part.FunctionCall.Name,
+					"args", string(args),
+					"thought_signature", part.ThoughtSignature)
+			}
+		} else if part.FunctionResponse != nil && debug {
 			// We shouldn't normally get function responses from the model, but just in case
 			respData, _ := json.Marshal(part.FunctionResponse.Response)
 			slog.DebugContext(context.Background(), "unexpected_function_response",
@@ -401,7 +414,9 @@ func convertGeminiResponseToContent(res *gemini.Response) []llm.Content {
 
 	// If no content was added, add an empty text content
 	if len(contents) == 0 {
-		slog.DebugContext(context.Background(), "empty_gemini_response", "adding_empty_text", true)
+		if debug {
+			slog.DebugContext(context.Background(), "empty_gemini_response", "adding_empty_text", true)
+		}
 		contents = append(contents, llm.Content{
 			Type: llm.ContentTypeText,
 			Text: "",
@@ -564,47 +579,46 @@ func (s *Service) MaxImageBytes() int {
 
 // Do sends a request to Gemini.
 func (s *Service) Do(ctx context.Context, ir *llm.Request) (*llm.Response, error) {
-	// Log the incoming request for debugging
-	slog.DebugContext(ctx, "gemini_request",
-		"message_count", len(ir.Messages),
-		"tool_count", len(ir.Tools),
-		"system_count", len(ir.System))
+	debug := slog.Default().Enabled(ctx, slog.LevelDebug)
+	if debug {
+		slog.DebugContext(ctx, "gemini_request",
+			"message_count", len(ir.Messages),
+			"tool_count", len(ir.Tools),
+			"system_count", len(ir.System))
 
-	// Log tool-related information if any tools are present
-	if len(ir.Tools) > 0 {
-		var toolNames []string
-		for _, tool := range ir.Tools {
-			toolNames = append(toolNames, tool.Name)
-		}
-		slog.DebugContext(ctx, "gemini_tools", "tools", toolNames)
-	}
-
-	// Log details about the messages being sent
-	for i, msg := range ir.Messages {
-		contentTypes := make([]string, len(msg.Content))
-		for j, c := range msg.Content {
-			contentTypes[j] = c.Type.String()
-
-			// Log tool-related content with more details
-			if c.Type == llm.ContentTypeToolUse {
-				slog.DebugContext(ctx, "gemini_tool_use",
-					"message_idx", i,
-					"content_idx", j,
-					"tool_name", c.ToolName,
-					"tool_input", string(c.ToolInput))
-			} else if c.Type == llm.ContentTypeToolResult {
-				slog.DebugContext(ctx, "gemini_tool_result",
-					"message_idx", i,
-					"content_idx", j,
-					"tool_use_id", c.ToolUseID,
-					"tool_error", c.ToolError,
-					"result_count", len(c.ToolResult))
+		if len(ir.Tools) > 0 {
+			toolNames := make([]string, len(ir.Tools))
+			for i, tool := range ir.Tools {
+				toolNames[i] = tool.Name
 			}
+			slog.DebugContext(ctx, "gemini_tools", "tools", toolNames)
 		}
-		slog.DebugContext(ctx, "gemini_message",
-			"idx", i,
-			"role", msg.Role.String(),
-			"content_types", contentTypes)
+
+		for i, msg := range ir.Messages {
+			contentTypes := make([]string, len(msg.Content))
+			for j, c := range msg.Content {
+				contentTypes[j] = c.Type.String()
+
+				if c.Type == llm.ContentTypeToolUse {
+					slog.DebugContext(ctx, "gemini_tool_use",
+						"message_idx", i,
+						"content_idx", j,
+						"tool_name", c.ToolName,
+						"tool_input", string(c.ToolInput))
+				} else if c.Type == llm.ContentTypeToolResult {
+					slog.DebugContext(ctx, "gemini_tool_result",
+						"message_idx", i,
+						"content_idx", j,
+						"tool_use_id", c.ToolUseID,
+						"tool_error", c.ToolError,
+						"result_count", len(c.ToolResult))
+				}
+			}
+			slog.DebugContext(ctx, "gemini_message",
+				"idx", i,
+				"role", msg.Role.String(),
+				"content_types", contentTypes)
+		}
 	}
 	// Build the Gemini request
 	gemReq, err := s.buildGeminiRequest(ir)
@@ -612,9 +626,10 @@ func (s *Service) Do(ctx context.Context, ir *llm.Request) (*llm.Response, error
 		return nil, fmt.Errorf("failed to build Gemini request: %w", err)
 	}
 
-	// Log the structured Gemini request for debugging
-	if reqJSON, err := json.MarshalIndent(gemReq, "", "  "); err == nil {
-		slog.DebugContext(ctx, "gemini_request_json", "request", string(reqJSON))
+	if debug {
+		if reqJSON, err := json.MarshalIndent(gemReq, "", "  "); err == nil {
+			slog.DebugContext(ctx, "gemini_request_json", "request", string(reqJSON))
+		}
 	}
 
 	// Create a Gemini model instance
@@ -639,10 +654,10 @@ func (s *Service) Do(ctx context.Context, ir *llm.Request) (*llm.Response, error
 		endTime = time.Now()
 
 		if gemApiErr == nil {
-			// Successful response
-			// Log the structured Gemini response
-			if resJSON, err := json.MarshalIndent(gemRes, "", "  "); err == nil {
-				slog.DebugContext(ctx, "gemini_response_json", "response", string(resJSON))
+			if debug {
+				if resJSON, err := json.MarshalIndent(gemRes, "", "  "); err == nil {
+					slog.DebugContext(ctx, "gemini_response_json", "response", string(resJSON))
+				}
 			}
 			break
 		}

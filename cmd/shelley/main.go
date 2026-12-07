@@ -42,6 +42,7 @@ type GlobalConfig struct {
 	DefaultModel          string
 	DisableLLMIntegration bool
 	DisableGateway        bool
+	DisableJITInstall     bool
 }
 
 type shelleyConfig struct {
@@ -65,6 +66,7 @@ func registerGlobalFlags(fs *flag.FlagSet, global *GlobalConfig) {
 	fs.StringVar(&global.DefaultModel, "default-model", "", "Default model for web UI (overrides shelley.json default_model; prefers the first ready tier-1 model when unset)")
 	fs.BoolVar(&global.DisableLLMIntegration, "disable-llm-integration", false, "Ignore any discovered exe.dev llm integration")
 	fs.BoolVar(&global.DisableGateway, "disable-gateway", false, "Ignore llm_gateway from shelley.json")
+	fs.BoolVar(&global.DisableJITInstall, "disable-jit-install", false, "Disable automatic just-in-time package installation for missing bash commands")
 }
 
 // flagWasSet reports whether name was given on the command line, as opposed
@@ -89,10 +91,10 @@ func main() {
 		fmt.Fprintf(flag.CommandLine.Output(), "\nCommands:\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  serve [flags]                 Start the web server\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  models [flags]                List the models the server would expose, without starting it\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "  client [flags] <subcommand>   CLI client (chat, read, list, archive) (experimental)\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  client [flags] <subcommand>   CLI client (chat, read, list, cancel, fork, subagents, profiles, archive) (experimental)\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  mcp <command>                 Use MCP servers (list, call, add, rm, auth, restart)\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  skill <cat|ls|new> [name]     Read, list, or create skills\n")
-		fmt.Fprintf(flag.CommandLine.Output(), "  secret ID                     Write a secret from a message to a temporary file\n")
+		fmt.Fprintf(flag.CommandLine.Output(), "  secret <ID|ls|rm ID>          Read, list, or delete secrets from messages\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  dtach <new|attach> ...        Legacy persistent PTY session helper\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  tour <chunks|verify|attach|show> ...  Commit guided tours (git notes)\n")
 		fmt.Fprintf(flag.CommandLine.Output(), "  highlights <scaffold|verify|attach|show> ...  Commit file order and line highlights (git notes)\n")
@@ -257,8 +259,8 @@ func runServe(global GlobalConfig, args []string) {
 	logger.Info("Available models", "models", strings.Join(availableModels, ", "))
 
 	toolSetConfig := setupToolSetConfig(llmManager, llmManager)
-	// Predictable fixtures must not install packages for missing commands.
-	if global.PredictableOnly {
+	// Predictable fixtures and --disable-jit-install must not install packages for missing commands.
+	if global.PredictableOnly || global.DisableJITInstall {
 		toolSetConfig.EnableJITInstall = claudetool.NoBashToolJITInstall
 	}
 	// Browser tests, which run predictable-only, check exact bash output

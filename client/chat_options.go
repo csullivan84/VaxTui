@@ -51,13 +51,14 @@ func (f *toolOverridesFlag) Set(value string) error {
 }
 
 type conversationOptionsWire struct {
+	Profile              string            `json:"profile,omitempty"`
 	ToolOverrides        map[string]string `json:"tool_overrides,omitempty"`
 	DisableAllTools      bool              `json:"disable_all_tools,omitempty"`
 	ThinkingLevel        string            `json:"thinking_level,omitempty"`
 	DisableNotifications bool              `json:"disable_notifications,omitempty"`
 }
 
-func buildConversationOptions(reasoning string, tools map[string]string, noTools, noNotify bool) (*conversationOptionsWire, error) {
+func buildConversationOptions(profile, reasoning string, tools map[string]string, noTools, noNotify bool) (*conversationOptionsWire, error) {
 	if err := validateReasoningLevel(reasoning); err != nil {
 		return nil, err
 	}
@@ -66,10 +67,11 @@ func buildConversationOptions(reasoning string, tools map[string]string, noTools
 			return nil, fmt.Errorf("invalid tool override %q=%q (expected NAME=on or NAME=off)", name, state)
 		}
 	}
-	if reasoning == "" && len(tools) == 0 && !noTools && !noNotify {
+	if profile == "" && reasoning == "" && len(tools) == 0 && !noTools && !noNotify {
 		return nil, nil
 	}
 	return &conversationOptionsWire{
+		Profile:              profile,
 		ToolOverrides:        tools,
 		DisableAllTools:      noTools,
 		ThinkingLevel:        reasoning,
@@ -79,7 +81,7 @@ func buildConversationOptions(reasoning string, tools map[string]string, noTools
 
 func validateChatTarget(conversationID string, options *conversationOptionsWire) error {
 	if conversationID != "" && options != nil {
-		return fmt.Errorf("-reasoning, -tool, -no-tools, and -disable-notifications only apply to new conversations (omit -c)")
+		return fmt.Errorf("-profile, -reasoning, -tool, -no-tools, and -disable-notifications only apply to new conversations (omit -c)")
 	}
 	return nil
 }

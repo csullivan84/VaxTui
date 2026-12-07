@@ -2,9 +2,11 @@ package server
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
@@ -63,15 +65,20 @@ type SpawnerFunc func(socket, logFile, cwd, command string, cols, rows uint16, e
 
 // TerminalSessions tracks persistent terminal sessions on disk.
 type TerminalSessions struct {
-	dir              string // root directory holding per-session files
-	exe              string // path to the shelley executable (for re-exec)
-	logger           *slog.Logger
-	spawner          SpawnerFunc
-	exeScrollCommand func(args ...string) *exec.Cmd
-	waitForPID       func(path string, max time.Duration) (int, error)
-	probe            func(path string) (bytes, inodes uint64, err error)
-	mu               sync.Mutex
-	sessions         map[string]*TerminalSession
+	dir                     string // root directory holding per-session files
+	exe                     string // path to the shelley executable (for re-exec)
+	logger                  *slog.Logger
+	spawner                 SpawnerFunc
+	exeScrollCommand        func(args ...string) *exec.Cmd
+	exeScrollSnapshot       func(socket string) ([]byte, error)
+	exeScrollProcessCommand func(pid int, want string, max time.Duration) (string, error)
+	signalProcess           func(pid int, sig syscall.Signal) error
+	exeScrollGrace          time.Duration
+	exeScrollKillTimeout    time.Duration
+	waitForPID              func(path string, max time.Duration) (int, error)
+	probe                   func(path string) (bytes, inodes uint64, err error)
+	mu                      sync.Mutex
+	sessions                map[string]*TerminalSession
 	// attachMu serializes attachOrSpawn for the duration of socket-stat /
 	// spawn so concurrent reconnects for the same id don't double-spawn.
 	attachMu sync.Mutex
@@ -86,10 +93,15 @@ func NewTerminalSessions(dir string, logger *slog.Logger) (*TerminalSessions, er
 		return nil, fmt.Errorf("terminals: locate shelley executable: %w", err)
 	}
 	ts := &TerminalSessions{
-		dir:      dir,
-		exe:      exe,
-		logger:   logger,
-		sessions: make(map[string]*TerminalSession),
+		dir:                     dir,
+		exe:                     exe,
+		logger:                  logger,
+		exeScrollSnapshot:       exescroll.Snapshot,
+		exeScrollProcessCommand: waitForProcessCommand,
+		signalProcess:           syscall.Kill,
+		exeScrollGrace:          5 * time.Second,
+		exeScrollKillTimeout:    2 * time.Second,
+		sessions:                make(map[string]*TerminalSession),
 	}
 	ts.exeScrollCommand = func(args ...string) *exec.Cmd {
 		return exec.Command(ts.exe, append([]string{"exe-scroll"}, args...)...)
@@ -374,7 +386,6 @@ func (t *TerminalSessions) spawnExeScroll(id, command, cwd, conversationID, work
 		Cwd:            cwd,
 		WorkspaceID:    workspaceID,
 		Socket:         socket,
-		LogFile:        filepath.Join(t.dir, id+".log"),
 		PID:            pid,
 		Engine:         terminalEngineExeScroll,
 		ConversationID: conversationID,
@@ -382,7 +393,7 @@ func (t *TerminalSessions) spawnExeScroll(id, command, cwd, conversationID, work
 		CreatedAt:      time.Now().UTC(),
 	}
 	if err := t.writeSession(sess); err != nil {
-		cleanupErr := t.killExeScroll(sess)
+		cleanupErr := t.killExeScroll(sess, false)
 		client.Close()
 		if cleanupErr == nil {
 			t.removeFiles(id)
@@ -562,7 +573,7 @@ func (t *TerminalSessions) KillMode(id string, force bool) error {
 	}
 	switch s.Engine {
 	case terminalEngineExeScroll:
-		if err := t.killExeScroll(s); err != nil {
+		if err := t.killExeScroll(s, force); err != nil {
 			return err
 		}
 	case "", terminalEngineDtach:
@@ -640,7 +651,7 @@ func (t *TerminalSessions) terminateSpawnedExeScroll(socket string, pid int) err
 			return fmt.Errorf("terminals: locate failed exe-scroll session: %w", err)
 		}
 	}
-	return t.killExeScroll(&TerminalSession{PID: pid, Socket: socket, Engine: terminalEngineExeScroll})
+	return t.killExeScroll(&TerminalSession{PID: pid, Socket: socket, Engine: terminalEngineExeScroll}, false)
 }
 
 func findExeScrollServerPID(socket string) (int, error) {
@@ -674,27 +685,226 @@ func findExeScrollServerPID(socket string) (int, error) {
 	return found, nil
 }
 
-func (t *TerminalSessions) killExeScroll(sess *TerminalSession) error {
+func (t *TerminalSessions) killExeScroll(sess *TerminalSession, force bool) error {
 	if sess.PID <= 0 {
+		if t.socketAlive(sess.Socket) {
+			return fmt.Errorf("process did not exit")
+		}
 		return nil
 	}
-	if err := syscall.Kill(sess.PID, 0); errors.Is(err, syscall.ESRCH) {
+	if err := t.signalProcess(sess.PID, 0); errors.Is(err, syscall.ESRCH) {
+		if t.socketAlive(sess.Socket) {
+			return fmt.Errorf("process did not exit")
+		}
 		return nil
 	} else if err != nil {
 		return err
 	}
 	want := "exe-scroll: session " + sess.Socket
-	command, err := waitForProcessCommand(sess.PID, want, time.Second)
+	command, err := t.exeScrollProcessCommand(sess.PID, want, time.Second)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+			if t.socketAlive(sess.Socket) {
+				return fmt.Errorf("process did not exit")
+			}
+			return nil
+		}
 		return err
 	}
 	if command != want {
 		return fmt.Errorf("terminals: refusing to signal pid %d with command %q", sess.PID, command)
 	}
-	if err := syscall.Kill(sess.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+	sig := syscall.SIGTERM
+	waitDeadline := t.exeScrollGrace
+	if force {
+		sig = syscall.SIGKILL
+		waitDeadline = t.exeScrollKillTimeout
+	}
+	if err := t.signalProcess(sess.PID, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return err
 	}
+	if !t.waitExeScrollDead(sess, waitDeadline) && !force {
+		if err := t.signalProcess(sess.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return err
+		}
+		_ = t.waitExeScrollDead(sess, t.exeScrollKillTimeout)
+	}
+	if t.exeScrollAlive(sess) {
+		return fmt.Errorf("process did not exit")
+	}
 	return nil
+}
+
+func (t *TerminalSessions) exeScrollAlive(sess *TerminalSession) bool {
+	if t.socketAlive(sess.Socket) {
+		return true
+	}
+	if sess.PID <= 0 {
+		return false
+	}
+	err := t.signalProcess(sess.PID, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+func (t *TerminalSessions) waitExeScrollDead(sess *TerminalSession, max time.Duration) bool {
+	deadline := time.Now().Add(max)
+	for {
+		if !t.exeScrollAlive(sess) {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// ObserveOutput returns a change-detection signature and the last non-empty
+// plain-text line of output for sess. Production exe-scroll sessions query the
+// session's screen snapshot directly; legacy dtach sessions read LogFile.
+func (t *TerminalSessions) ObserveOutput(sess *TerminalSession) (sig, lastLine string) {
+	if sess == nil {
+		return "", ""
+	}
+	switch sess.Engine {
+	case terminalEngineExeScroll:
+		raw, err := t.exeScrollSnapshot(sess.Socket)
+		if err != nil || len(raw) == 0 {
+			return "", ""
+		}
+		clean := stripANSI(string(raw))
+		if strings.TrimSpace(clean) == "" {
+			return "", ""
+		}
+		sum := sha256.Sum256([]byte(clean))
+		return fmt.Sprintf("es:%x", sum), lastNonEmptyLine(clean)
+	case "", terminalEngineDtach:
+		if sess.LogFile == "" {
+			return "", ""
+		}
+		info, err := os.Stat(sess.LogFile)
+		if err != nil || info.Size() == 0 {
+			return "", ""
+		}
+		return fmt.Sprintf("log:%d", info.Size()), recentLogOutput(sess.LogFile)
+	default:
+		return "", ""
+	}
+}
+
+// RecentOutput returns the last non-empty plain-text line of output for sess.
+func (t *TerminalSessions) RecentOutput(sess *TerminalSession) string {
+	_, lastLine := t.ObserveOutput(sess)
+	return lastLine
+}
+
+func recentLogOutput(logFile string) string {
+	f, err := os.Open(logFile)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return ""
+	}
+	const tailBytes int64 = 4096
+	start := info.Size() - tailBytes
+	if start < 0 {
+		start = 0
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(f, tailBytes))
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	return lastNonEmptyLine(stripANSI(string(data)))
+}
+
+// stripANSI removes ANSI/VT escape sequences (CSI, OSC, DCS/PM/APC, charset
+// designations, and two-byte ESC sequences) so prompts and recent lines read
+// as plain text.
+func stripANSI(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] != '\x1b' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		if i+1 >= len(s) {
+			break
+		}
+		switch s[i+1] {
+		case '[': // CSI
+			i += 2
+			for i < len(s) && (s[i] < 0x40 || s[i] > 0x7e) {
+				i++
+			}
+			if i < len(s) {
+				i++
+			}
+		case ']': // OSC (terminated by BEL or ST)
+			i += 2
+			for i < len(s) {
+				if s[i] == '\x07' {
+					i++
+					break
+				}
+				if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '\\' {
+					i += 2
+					break
+				}
+				i++
+			}
+		case 'P', 'X', '^', '_': // DCS, SOS, PM, APC (terminated by ST)
+			i += 2
+			for i < len(s) {
+				if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '\\' {
+					i += 2
+					break
+				}
+				i++
+			}
+		case '(', ')', '*', '+': // Charset designation
+			i += 3
+		default: // Two-byte ESC sequence
+			i += 2
+		}
+	}
+	return b.String()
+}
+
+func lastNonEmptyLine(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		raw := lines[i]
+		if idx := strings.LastIndexByte(raw, '\r'); idx >= 0 {
+			if after := strings.TrimSpace(raw[idx+1:]); after != "" {
+				raw = raw[idx+1:]
+			}
+		}
+		var b strings.Builder
+		for _, r := range raw {
+			if r == '\t' || (r >= 32 && r != 127) {
+				b.WriteRune(r)
+			} else {
+				b.WriteByte(' ')
+			}
+		}
+		line := strings.TrimSpace(b.String())
+		if line != "" {
+			if len(line) > 160 {
+				return line[len(line)-160:]
+			}
+			return line
+		}
+	}
+	return ""
 }
 
 func waitForProcessCommand(pid int, want string, max time.Duration) (string, error) {
@@ -725,6 +935,9 @@ func processCommand(pid int) (string, error) {
 	}
 	output, err := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
+		if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+			return "", syscall.ESRCH
+		}
 		return "", fmt.Errorf("terminals: inspect pid %d: %w", pid, err)
 	}
 	return strings.TrimSpace(string(output)), nil

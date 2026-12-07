@@ -72,14 +72,18 @@ func RetryDelay(backoff []time.Duration, n int, retryAfter time.Duration) time.D
 	return max(base+jitter, retryAfter)
 }
 
-// WaitRetry reports ev to r.OnRetry and sleeps for ev.Sleep. It returns
-// ctx.Err() if ctx is done first.
+// WaitRetry reports ev to r.OnRetry and sleeps for ev.Sleep while pausing any
+// stall watchdog on ctx. It returns ctx.Err() if ctx is done first.
 func WaitRetry(ctx context.Context, r *Request, ev RetryEvent) error {
-	if r.OnRetry != nil {
+	resume := PauseStallTimeout(ctx)
+	defer resume()
+	if r != nil && r.OnRetry != nil {
 		r.OnRetry(ev)
 	}
+	t := time.NewTimer(ev.Sleep)
+	defer t.Stop()
 	select {
-	case <-time.After(ev.Sleep):
+	case <-t.C:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

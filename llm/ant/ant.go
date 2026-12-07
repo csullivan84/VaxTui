@@ -155,7 +155,7 @@ type Service struct {
 	Model                 string            // defaults to DefaultModel if empty
 	MaxTokens             int               // 0 uses the catalog limit, or the named unknown-model default
 	ThinkingLevel         llm.ThinkingLevel // service-level default; ThinkingLevelDefault (zero) means "none configured"
-	Backoff               []time.Duration   // retry backoff durations; 1s..30m if nil
+	Backoff               []time.Duration   // retry backoff durations; llm.DefaultBackoff if empty
 	SupportsImages_       bool              // whether this service accepts image inputs
 	EnableThinkingBinding bool              // send drop_block binding controls; native api.anthropic.com always does
 }
@@ -1112,20 +1112,8 @@ func (s *Service) Do(ctx context.Context, ir *llm.Request) (*llm.Response, error
 	var strippedPayload []byte
 
 	backoff := s.Backoff
-	if backoff == nil {
-		backoff = []time.Duration{
-			1 * time.Second,
-			2 * time.Second,
-			5 * time.Second,
-			10 * time.Second,
-			30 * time.Second,
-			1 * time.Minute,
-			2 * time.Minute,
-			5 * time.Minute,
-			10 * time.Minute,
-			20 * time.Minute,
-			30 * time.Minute,
-		}
+	if len(backoff) == 0 {
+		backoff = llm.DefaultBackoff
 	}
 
 	url := cmp.Or(s.URL, DefaultURL)

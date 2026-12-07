@@ -180,14 +180,18 @@ func Run(args []string) {
 		fmt.Fprintf(fs.Output(), "Flags:\n")
 		fs.PrintDefaults()
 		fmt.Fprintf(fs.Output(), "\nSubcommands:\n")
-		fmt.Fprintf(fs.Output(), "  chat     Send a message (new or existing conversation)\n")
-		fmt.Fprintf(fs.Output(), "  read     Read conversation messages\n")
-		fmt.Fprintf(fs.Output(), "  list     List conversations\n")
-		fmt.Fprintf(fs.Output(), "  search   Search conversations by content\n")
-		fmt.Fprintf(fs.Output(), "  tag      Show/add/remove a conversation's tags\n")
-		fmt.Fprintf(fs.Output(), "  tags     List tags already in use\n")
-		fmt.Fprintf(fs.Output(), "  archive  Archive a conversation\n")
-		fmt.Fprintf(fs.Output(), "  help     Print detailed help\n")
+		fmt.Fprintf(fs.Output(), "  chat       Send a message (new or existing conversation)\n")
+		fmt.Fprintf(fs.Output(), "  read       Read conversation messages\n")
+		fmt.Fprintf(fs.Output(), "  list       List conversations\n")
+		fmt.Fprintf(fs.Output(), "  search     Search conversations by content\n")
+		fmt.Fprintf(fs.Output(), "  cancel     Cancel a running conversation (and its subagents)\n")
+		fmt.Fprintf(fs.Output(), "  fork       Fork a conversation (optionally at a message or sequence ID)\n")
+		fmt.Fprintf(fs.Output(), "  subagents  List a conversation's subagents\n")
+		fmt.Fprintf(fs.Output(), "  profiles   List settings profiles\n")
+		fmt.Fprintf(fs.Output(), "  tag        Show/add/remove a conversation's tags\n")
+		fmt.Fprintf(fs.Output(), "  tags       List tags already in use\n")
+		fmt.Fprintf(fs.Output(), "  archive    Archive a conversation\n")
+		fmt.Fprintf(fs.Output(), "  help       Print detailed help\n")
 	}
 	fs.Parse(args)
 
@@ -217,6 +221,14 @@ func Run(args []string) {
 		cmdList(cc, subArgs[1:])
 	case "search":
 		cmdSearch(cc, subArgs[1:])
+	case "cancel":
+		cmdCancel(cc, subArgs[1:])
+	case "fork":
+		cmdFork(cc, subArgs[1:])
+	case "subagents":
+		cmdSubagents(cc, subArgs[1:])
+	case "profiles":
+		cmdProfiles(cc, subArgs[1:])
 	case "tag":
 		cmdTag(cc, subArgs[1:])
 	case "tags":
@@ -261,7 +273,10 @@ func cmdChat(cc *clientConfig, args []string) {
 	convID := fs.String("c", "", "Conversation ID to continue (creates new if omitted)")
 	model := fs.String("model", "", "Model to use (server default if empty)")
 	cwd := fs.String("cwd", "", "Working directory for the conversation")
+	profile := fs.String("profile", "", "Settings profile for a new conversation")
 	reasoning := fs.String("reasoning", "", "Reasoning level for a new conversation (off, minimal, low, medium, high, xhigh, max)")
+	var skills multiFlag
+	fs.Var(&skills, "skill", "Skill to include with the message (repeatable)")
 	var toolOverrides toolOverridesFlag
 	fs.Var(&toolOverrides, "tool", "Tool override for a new conversation (NAME=on|off, repeatable)")
 	noTools := fs.Bool("no-tools", false, "Disable all tools for a new conversation (-tool NAME=on can re-enable one)")
@@ -281,7 +296,7 @@ func cmdChat(cc *clientConfig, args []string) {
 		*prompt += brailleInstruction
 	}
 
-	conversationOptions, err := buildConversationOptions(*reasoning, toolOverrides, *noTools, *noNotify)
+	conversationOptions, err := buildConversationOptions(*profile, *reasoning, toolOverrides, *noTools, *noNotify)
 	if err != nil {
 		fatalf("Error: %v", err)
 	}
@@ -315,6 +330,9 @@ func cmdChat(cc *clientConfig, args []string) {
 	reqBody := buildChatRequestBody(*prompt, *model, effectiveCwd, *noNotify, *convID)
 	if conversationOptions != nil {
 		reqBody["conversation_options"] = conversationOptions
+	}
+	if len(skills) > 0 {
+		reqBody["skills"] = []string(skills)
 	}
 
 	var apiURL string
@@ -859,6 +877,118 @@ func printConversations(cc *clientConfig, path string) {
 	}
 }
 
+func cmdCancel(cc *clientConfig, args []string) {
+	fs := flag.NewFlagSet("client cancel", flag.ExitOnError)
+	fs.Parse(args)
+
+	if fs.NArg() != 1 {
+		fatalf("Usage: shelley client cancel CONVERSATION_ID")
+	}
+	conversationID := fs.Arg(0)
+
+	client, baseURL, err := cc.newHTTPClient()
+	if err != nil {
+		fatalf("Error: %v", err)
+	}
+	var resp map[string]any
+	if err := cc.doJSON(client, http.MethodPost, baseURL+"/api/conversation/"+url.PathEscape(conversationID)+"/cancel", nil, &resp); err != nil {
+		fatalf("Error: %v", err)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(resp); err != nil {
+		fatalf("Error writing response: %v", err)
+	}
+}
+
+func cmdFork(cc *clientConfig, args []string) {
+	fs := flag.NewFlagSet("client fork", flag.ExitOnError)
+	messageID := fs.String("message", "", "Message ID to fork at (forks the whole conversation if omitted)")
+	seqID := fs.Int64("seq", 0, "Sequence ID to fork at (forks the whole conversation if omitted)")
+	fs.Parse(args)
+
+	if fs.NArg() != 1 {
+		fatalf("Usage: shelley client fork [-message MESSAGE_ID | -seq SEQUENCE_ID] CONVERSATION_ID")
+	}
+	if *messageID != "" && *seqID != 0 {
+		fatalf("Error: -message and -seq cannot be combined")
+	}
+	conversationID := fs.Arg(0)
+
+	var body map[string]any
+	if *messageID != "" {
+		body = map[string]any{"message_id": *messageID}
+	} else if *seqID != 0 {
+		body = map[string]any{"sequence_id": *seqID}
+	}
+
+	client, baseURL, err := cc.newHTTPClient()
+	if err != nil {
+		fatalf("Error: %v", err)
+	}
+	var forked map[string]any
+	if err := cc.doJSON(client, http.MethodPost, baseURL+"/api/conversation/"+url.PathEscape(conversationID)+"/fork", body, &forked); err != nil {
+		fatalf("Error: %v", err)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(forked); err != nil {
+		fatalf("Error writing response: %v", err)
+	}
+}
+
+func cmdSubagents(cc *clientConfig, args []string) {
+	fs := flag.NewFlagSet("client subagents", flag.ExitOnError)
+	fs.Parse(args)
+
+	if fs.NArg() != 1 {
+		fatalf("Usage: shelley client subagents CONVERSATION_ID")
+	}
+	conversationID := fs.Arg(0)
+
+	client, baseURL, err := cc.newHTTPClient()
+	if err != nil {
+		fatalf("Error: %v", err)
+	}
+	var subagents []struct {
+		ConversationID string  `json:"conversation_id"`
+		Slug           *string `json:"slug"`
+		CreatedAt      string  `json:"created_at"`
+		UpdatedAt      string  `json:"updated_at"`
+		AgentWorking   bool    `json:"agent_working"`
+		Model          *string `json:"model"`
+	}
+	if err := cc.doJSON(client, http.MethodGet, baseURL+"/api/conversation/"+url.PathEscape(conversationID)+"/subagents", nil, &subagents); err != nil {
+		fatalf("Error: %v", err)
+	}
+	enc := json.NewEncoder(os.Stdout)
+	for _, s := range subagents {
+		if err := enc.Encode(s); err != nil {
+			fatalf("Error writing response: %v", err)
+		}
+	}
+}
+
+func cmdProfiles(cc *clientConfig, args []string) {
+	fs := flag.NewFlagSet("client profiles", flag.ExitOnError)
+	fs.Parse(args)
+
+	if fs.NArg() != 0 {
+		fatalf("Usage: shelley client profiles")
+	}
+
+	client, baseURL, err := cc.newHTTPClient()
+	if err != nil {
+		fatalf("Error: %v", err)
+	}
+	var profiles []map[string]any
+	if err := cc.doJSON(client, http.MethodGet, baseURL+"/api/profiles", nil, &profiles); err != nil {
+		fatalf("Error: %v", err)
+	}
+	enc := json.NewEncoder(os.Stdout)
+	for _, p := range profiles {
+		if err := enc.Encode(p); err != nil {
+			fatalf("Error writing response: %v", err)
+		}
+	}
+}
+
 func cmdArchive(cc *clientConfig, args []string) {
 	fs := flag.NewFlagSet("client archive", flag.ExitOnError)
 	fs.Parse(args)
@@ -974,18 +1104,21 @@ Flags:
 
 Subcommands:
   chat -p PROMPT [-c CONVERSATION_ID] [-model MODEL] [-cwd DIR]
-       [-reasoning LEVEL] [-tool NAME=on|off ...] [-no-tools]
-       [-tag TAG ...] [-wait] [-ephemeral] [-disable-notifications]
+       [-profile PROFILE] [-reasoning LEVEL] [-skill NAME ...]
+       [-tool NAME=on|off ...] [-no-tools] [-tag TAG ...]
+       [-wait] [-ephemeral] [-disable-notifications]
       Send a message. Creates a new conversation unless -c is given.
       Prints JSON with conversation_id to stdout.
       With -wait, waits for the agent turn to end and prints a second JSON
       line: status ("done" or "error"), error_type, the reply that ended the
       turn, and cost_usd for the conversation so far, subagents included.
       It exits 1 when the turn ended in an error.
+      -profile names a settings profile for a new conversation.
       -reasoning accepts off, minimal, low, medium, high, xhigh, or max.
+      -skill is repeatable and includes the named skill(s) with the message.
       -tool is repeatable; unspecified tools keep their server defaults.
       -no-tools disables every tool, while -tool NAME=on can re-enable one.
-      Reasoning and tool options apply to new conversations only.
+      Profile, reasoning, and tool options apply to new conversations only.
       -tag is repeatable and adds tags after the message is accepted; it also
       works when continuing an existing conversation.
       With -ephemeral, waits for the agent turn to end and then archives
@@ -1011,6 +1144,20 @@ Subcommands:
   search [-limit N] QUERY
       Search conversations by slug and message content.
       Prints matching conversations as JSON lines.
+
+  cancel CONVERSATION_ID
+      Cancel a running conversation and any running subagents.
+      Prints JSON with status and cancelled_subagents.
+
+  fork [-message MESSAGE_ID | -seq SEQUENCE_ID] CONVERSATION_ID
+      Fork a conversation at the given message/sequence ID (or the full
+      conversation if neither is given). Prints the new conversation as JSON.
+
+  subagents CONVERSATION_ID
+      List a conversation's subagents as JSON lines.
+
+  profiles
+      List settings profiles as JSON lines.
 
   tag [-rm | -set] CONVERSATION_ID [TAG...]
       Show, add, or remove conversation tags. With no TAGs, prints the

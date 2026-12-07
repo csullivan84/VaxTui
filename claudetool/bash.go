@@ -1,19 +1,23 @@
 package claudetool
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"shelley.exe.dev/claudetool/bashkit"
 	"shelley.exe.dev/gitstate"
@@ -247,7 +251,7 @@ func (b *BashTool) run(ctx context.Context, req bashInput) llm.ToolOut {
 	}
 
 	// Check for missing tools and try to install them if needed, best effort only
-	if b.EnableJITInstall && vm == nil {
+	if b.EnableJITInstall && !b.ReadOnly && vm == nil {
 		err := b.checkAndInstallMissingTools(ctx, req.Command)
 		if err != nil {
 			slog.DebugContext(ctx, "failed to auto-install missing tools", "error", err)
@@ -343,7 +347,7 @@ const (
 //
 // On a VM, the wrapper runs the command there (see VMJobScript) with the
 // same environment, minus this host's SHELLEY_* variables.
-func (b *BashTool) makeBashCommand(vm VM, command, wd string, log *os.File, exitPath string) (*exec.Cmd, error) {
+func (b *BashTool) makeBashCommand(vm VM, command, wd string, log *os.File, exitPath, privateTmp string) (*exec.Cmd, error) {
 	commandEnv := []string{
 		"SKETCH=1",     // signal that this has been run by Sketch, sometimes useful for scripts
 		"EDITOR=false", // interactive editors won't work
@@ -370,7 +374,7 @@ func (b *BashTool) makeBashCommand(vm VM, command, wd string, log *os.File, exit
 	}
 	cmd.Env = env
 	if b.ReadOnly {
-		return cmd, b.sandbox(cmd, wd, exitPath)
+		return cmd, b.sandbox(cmd, wd, exitPath, privateTmp)
 	}
 	return cmd, nil
 }
@@ -401,6 +405,15 @@ func (b *BashTool) executeBashInDir(ctx context.Context, req bashInput, wd strin
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return bashResult{}, fmt.Errorf("create job dir: %w", err)
 	}
+	var privateTmp string
+	if b.ReadOnly {
+		var err error
+		privateTmp, err = os.MkdirTemp("", "shelley-readonly-*")
+		if err != nil {
+			return bashResult{}, fmt.Errorf("create read-only temp dir: %w", err)
+		}
+		defer os.RemoveAll(privateTmp)
+	}
 	job := BackgroundJob{
 		ID:             newBashJobID(),
 		ConversationID: b.Env.ConversationID,
@@ -408,12 +421,16 @@ func (b *BashTool) executeBashInDir(ctx context.Context, req bashInput, wd strin
 		Command:        req.Command,
 	}
 	job.LogPath = filepath.Join(dir, job.ID+".log")
-	job.ExitPath = filepath.Join(dir, job.ID+".exit")
+	if privateTmp != "" {
+		job.ExitPath = filepath.Join(privateTmp, job.ID+".exit")
+	} else {
+		job.ExitPath = filepath.Join(dir, job.ID+".exit")
+	}
 	log, err := os.OpenFile(job.LogPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return bashResult{}, fmt.Errorf("create job log: %w", err)
 	}
-	cmd, err := b.makeBashCommand(req.vm, req.Command, wd, log, job.ExitPath)
+	cmd, err := b.makeBashCommand(req.vm, req.Command, wd, log, job.ExitPath, privateTmp)
 	if err != nil {
 		log.Close()
 		os.Remove(job.LogPath)
@@ -514,14 +531,10 @@ foreground:
 		syscall.Kill(-job.PID, syscall.SIGKILL) // whatever it left running
 	}
 
-	content, readErr := os.ReadFile(job.LogPath)
-	os.Remove(job.LogPath)
 	os.Remove(job.ExitPath)
-	if readErr != nil {
-		return bashResult{}, fmt.Errorf("read command output: %w", readErr)
-	}
-	out, err := formatForegroundBashOutput(string(content))
+	out, err := formatForegroundBashLog(job.LogPath)
 	if err != nil {
+		os.Remove(job.LogPath)
 		return bashResult{}, err
 	}
 	if ctx.Err() != nil {
@@ -564,6 +577,66 @@ func (b *BashTool) background(ctx context.Context, job BackgroundJob, exited <-c
 	return bashResult{out: out.String(), job: &job}, nil
 }
 
+// formatForegroundBashLog formats a foreground bash command's log file.
+// Small logs are read and removed; large logs are moved into a private 0700
+// directory with 0600 permissions and summarized by streaming without loading
+// the entire file into memory.
+func formatForegroundBashLog(logPath string) (string, error) {
+	info, err := os.Stat(logPath)
+	if err != nil {
+		return "", fmt.Errorf("read command output: %w", err)
+	}
+	if info.Size() <= largeOutputThreshold {
+		content, err := os.ReadFile(logPath)
+		os.Remove(logPath)
+		if err != nil {
+			return "", fmt.Errorf("read command output: %w", err)
+		}
+		return string(content), nil
+	}
+
+	tmpDir, err := os.MkdirTemp("", "shelley-output-")
+	if err != nil {
+		return "", fmt.Errorf("failed to create temp dir for large output: %w", err)
+	}
+	outFile := filepath.Join(tmpDir, "output")
+	if err := moveOrCopyFile(logPath, outFile); err != nil {
+		os.RemoveAll(tmpDir)
+		return "", fmt.Errorf("failed to save large output to file: %w", err)
+	}
+	return summarizeLargeOutputFile(outFile, info.Size())
+}
+
+// moveOrCopyFile moves src to dst with 0600 permissions, falling back to a
+// streaming copy only on cross-device rename (EXDEV).
+func moveOrCopyFile(src, dst string) error {
+	if err := os.Rename(src, dst); err == nil {
+		return os.Chmod(dst, 0o600)
+	} else if !errors.Is(err, syscall.EXDEV) {
+		return err
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	if copyErr != nil {
+		os.Remove(dst)
+		return copyErr
+	}
+	if closeErr != nil {
+		os.Remove(dst)
+		return closeErr
+	}
+	return os.Remove(src)
+}
+
 // formatForegroundBashOutput formats the output of a foreground bash command for display to the agent.
 // If output exceeds largeOutputThreshold, it saves to a file and returns a summary.
 func formatForegroundBashOutput(out string) (string, error) {
@@ -571,65 +644,122 @@ func formatForegroundBashOutput(out string) (string, error) {
 		return out, nil
 	}
 
-	// Save full output to a temp file
 	tmpDir, err := os.MkdirTemp("", "shelley-output-")
 	if err != nil {
 		return "", fmt.Errorf("failed to create temp dir for large output: %w", err)
 	}
 
 	outFile := filepath.Join(tmpDir, "output")
-	if err := os.WriteFile(outFile, []byte(out), 0o644); err != nil {
+	if err := os.WriteFile(outFile, []byte(out), 0o600); err != nil {
 		os.RemoveAll(tmpDir)
 		return "", fmt.Errorf("failed to write large output to file: %w", err)
 	}
+	return summarizeLargeOutputFile(outFile, int64(len(out)))
+}
 
-	// Split into lines
-	lines := strings.Split(out, "\n")
+// summarizeLargeOutputFile streams outFile to compute its line count, first lines,
+// and last lines without holding the full file or unbounded lines in memory.
+func summarizeLargeOutputFile(outFile string, size int64) (string, error) {
+	f, err := os.Open(outFile)
+	if err != nil {
+		return "", fmt.Errorf("open large output file: %w", err)
+	}
+	defer f.Close()
+
+	// maxLineLength+1 runes fit in at most (maxLineLength+1)*utf8.UTFMax bytes,
+	// so capping per-line buffering here preserves exact rune truncation.
+	const maxCapture = (maxLineLength + 1) * utf8.UTFMax
+	r := bufio.NewReader(f)
+	firstLines := make([]string, 0, firstLinesCount)
+	lastRing := make([]string, lastLinesCount)
+	lineCount := 0
+
+	recordLine := func(buf []byte) {
+		truncated := truncateLine(string(buf))
+		if lineCount < firstLinesCount {
+			firstLines = append(firstLines, truncated)
+		}
+		lastRing[lineCount%lastLinesCount] = truncated
+		lineCount++
+	}
+
+	lineBuf := make([]byte, 0, maxCapture)
+	endedWithNewline := false
+	for {
+		chunk, err := r.ReadSlice('\n')
+		hasNewline := err == nil
+		if hasNewline && len(chunk) > 0 && chunk[len(chunk)-1] == '\n' {
+			chunk = chunk[:len(chunk)-1]
+		}
+		if len(lineBuf) < maxCapture && len(chunk) > 0 {
+			take := min(len(chunk), maxCapture-len(lineBuf))
+			lineBuf = append(lineBuf, chunk[:take]...)
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil && err != io.EOF {
+			return "", fmt.Errorf("read large output file: %w", err)
+		}
+		if hasNewline {
+			recordLine(lineBuf)
+			lineBuf = lineBuf[:0]
+			endedWithNewline = true
+			continue
+		}
+		if len(lineBuf) > 0 || endedWithNewline || lineCount == 0 {
+			recordLine(lineBuf)
+		}
+		break
+	}
 
 	// If fewer than 3 lines total, likely binary or single-line output
-	if len(lines) < 3 {
+	if lineCount < 3 {
 		return fmt.Sprintf("[output too large (%s, %d lines), saved to: %s]",
-			humanizeBytes(len(out)), len(lines), outFile), nil
+			humanizeBytes(size), lineCount, outFile), nil
 	}
 
 	var result strings.Builder
 	fmt.Fprintf(&result, "[output too large (%s, %d lines), saved to: %s]\n\n",
-		humanizeBytes(len(out)), len(lines), outFile)
+		humanizeBytes(size), lineCount, outFile)
 
 	// First N lines
 	result.WriteString("First lines:\n")
-	firstN := min(firstLinesCount, len(lines))
-	for i := range firstN {
-		fmt.Fprintf(&result, "%5d: %s\n", i+1, truncateLine(lines[i]))
+	for i, line := range firstLines {
+		fmt.Fprintf(&result, "%5d: %s\n", i+1, line)
 	}
 
 	// Last N lines
 	result.WriteString("\n...\n\nLast lines:\n")
-	startIdx := max(0, len(lines)-lastLinesCount)
-	for i := startIdx; i < len(lines); i++ {
-		fmt.Fprintf(&result, "%5d: %s\n", i+1, truncateLine(lines[i]))
+	startIdx := max(0, lineCount-lastLinesCount)
+	for i := startIdx; i < lineCount; i++ {
+		fmt.Fprintf(&result, "%5d: %s\n", i+1, lastRing[i%lastLinesCount])
 	}
 
 	return result.String(), nil
 }
 
-// truncateLine truncates a line to maxLineLength characters, appending "..." if truncated.
+// truncateLine truncates a line to maxLineLength runes, appending "..." if truncated.
 func truncateLine(line string) string {
-	if len(line) <= maxLineLength {
-		return line
+	n := 0
+	for i := range line {
+		if n == maxLineLength {
+			return line[:i] + "..."
+		}
+		n++
 	}
-	return line[:maxLineLength] + "..."
+	return line
 }
 
-func humanizeBytes(bytes int) string {
+func humanizeBytes(bytes int64) string {
 	switch {
 	case bytes < 4*1024:
 		return fmt.Sprintf("%dB", bytes)
 	case bytes < 1024*1024:
-		kb := int(math.Round(float64(bytes) / 1024.0))
+		kb := int64(math.Round(float64(bytes) / 1024.0))
 		return fmt.Sprintf("%dkB", kb)
 	case bytes < 1024*1024*1024:
-		mb := int(math.Round(float64(bytes) / (1024.0 * 1024.0)))
+		mb := int64(math.Round(float64(bytes) / (1024.0 * 1024.0)))
 		return fmt.Sprintf("%dMB", mb)
 	}
 	return "more than 1GB"
@@ -656,46 +786,59 @@ func (b *BashTool) checkAndInstallMissingTools(ctx context.Context, command stri
 		return err
 	}
 
-	autoInstallMu.Lock()
-	defer autoInstallMu.Unlock()
-
-	var missing []string
 	for _, cmd := range commands {
-		if doNotAttemptToolInstall[cmd] {
+		if _, skip := doNotAttemptToolInstall.Load(cmd); skip {
 			continue
 		}
-		if shellHasCommand(ctx, cmd) {
-			doNotAttemptToolInstall[cmd] = true // spare future checks
-			continue
-		}
-		missing = append(missing, cmd)
-	}
-
-	if len(missing) == 0 {
-		return nil
-	}
-
-	for _, cmd := range missing {
-		err := b.installTool(ctx, cmd)
-		if err != nil {
-			slog.WarnContext(ctx, "failed to install tool", "tool", cmd, "error", err)
-		}
-		doNotAttemptToolInstall[cmd] = true // either it's installed or it's not--either way, we're done with it
+		b.checkAndInstallTool(ctx, cmd)
 	}
 	return nil
 }
 
-// Command safety check cache to avoid repeated LLM calls
+func (b *BashTool) checkAndInstallTool(ctx context.Context, cmd string) {
+	unlock := lockToolInstall(cmd)
+	defer unlock()
+
+	if _, skip := doNotAttemptToolInstall.Load(cmd); skip {
+		return
+	}
+	if shellHasCommand(ctx, cmd) {
+		doNotAttemptToolInstall.Store(cmd, struct{}{}) // spare future checks
+		return
+	}
+	if err := b.installTool(ctx, cmd); err != nil {
+		slog.WarnContext(ctx, "failed to install tool", "tool", cmd, "error", err)
+	}
+	if ctx.Err() == nil {
+		doNotAttemptToolInstall.Store(cmd, struct{}{}) // either it's installed or it's not--either way, we're done with it
+	}
+}
+
+// Per-command install locks and cache to avoid repeated LLM calls or blocking
+// unrelated commands while one tool is being validated/installed.
 var (
-	autoInstallMu           sync.Mutex
-	doNotAttemptToolInstall = make(map[string]bool) // set to true if the tool should not be auto-installed
+	toolInstallLocks        sync.Map // map[string]*sync.Mutex
+	doNotAttemptToolInstall sync.Map // map[string]struct{}
 )
 
-// autodetectPackageManager returns the first package‑manager binary
-// found in the login shell environment, or an empty string if none are present.
-func autodetectPackageManager() string {
-	// TODO: cache this result with a sync.OnceValue
+func lockToolInstall(cmd string) func() {
+	v, _ := toolInstallLocks.LoadOrStore(cmd, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
 
+// validPackageNameRe allows safe package identifiers and rejects leading dashes
+// or shell metacharacters.
+var validPackageNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+@/-]{0,127}$`)
+
+func isValidPackageName(name string) bool {
+	return validPackageNameRe.MatchString(name) && !strings.Contains(name, "..")
+}
+
+// autodetectPackageManager returns the first package-manager binary
+// found in the login shell environment, or an empty string if none are present.
+var autodetectPackageManager = sync.OnceValue(func() string {
 	managers := []string{
 		"apt", "apt-get", // Debian/Ubuntu
 		"brew", "port", // macOS (Homebrew / MacPorts)
@@ -718,7 +861,7 @@ func autodetectPackageManager() string {
 		}
 	}
 	return ""
-}
+})
 
 // installTool attempts to install a single missing tool using LLM validation and system package manager.
 func (b *BashTool) installTool(ctx context.Context, cmd string) error {
@@ -770,11 +913,52 @@ Command: %s
 	}
 
 	packageName := strings.TrimSpace(response)
-	if packageName == "" {
-		return fmt.Errorf("no package name provided for tool %s", cmd)
+	if !isValidPackageName(packageName) {
+		return fmt.Errorf("invalid package name %q for tool %s", packageName, cmd)
 	}
 
 	return b.installPackage(ctx, cmd, packageName, packageManager)
+}
+
+func packageInstallArgs(packageManager, packageName string) (updateArgs, installArgs []string, err error) {
+	if !isValidPackageName(packageName) {
+		return nil, nil, fmt.Errorf("invalid package name: %q", packageName)
+	}
+	switch packageManager {
+	case "apt", "apt-get":
+		return []string{"sudo", packageManager, "update"},
+			[]string{"sudo", packageManager, "install", "-y", "--", packageName}, nil
+	case "brew":
+		return nil, []string{"brew", "install", "--", packageName}, nil
+	case "apk":
+		return []string{"sudo", "apk", "update"},
+			[]string{"sudo", "apk", "add", "--", packageName}, nil
+	case "yum", "dnf":
+		return nil, []string{"sudo", packageManager, "install", "-y", "--", packageName}, nil
+	case "pacman":
+		return []string{"sudo", "pacman", "-Sy"},
+			[]string{"sudo", "pacman", "-S", "--noconfirm", "--", packageName}, nil
+	case "zypper":
+		return []string{"sudo", "zypper", "refresh"},
+			[]string{"sudo", "zypper", "install", "-y", "--", packageName}, nil
+	case "xbps-install":
+		return []string{"sudo", "xbps-install", "-S"},
+			[]string{"sudo", "xbps-install", "-y", "--", packageName}, nil
+	case "emerge":
+		return nil, []string{"sudo", "emerge", "--", packageName}, nil
+	case "nix-env":
+		return nil, []string{"nix-env", "-i", "--", packageName}, nil
+	case "guix":
+		return nil, []string{"guix", "install", "--", packageName}, nil
+	case "pkg":
+		return []string{"sudo", "pkg", "update"},
+			[]string{"sudo", "pkg", "install", "-y", "--", packageName}, nil
+	case "slackpkg":
+		return []string{"sudo", "slackpkg", "update"},
+			[]string{"sudo", "slackpkg", "install", packageName}, nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported package manager: %s", packageManager)
+	}
 }
 
 // installPackage handles the actual package installation
@@ -783,64 +967,25 @@ func (b *BashTool) installPackage(ctx context.Context, cmd, packageName, package
 	// TODO: these invocations create zombies when we are PID 1.
 	// We should give them the same zombie-reaping treatment as above,
 	// if/when we care enough to put in the effort. Not today.
-	var updateCmd, installCmd string
-	switch packageManager {
-	case "apt", "apt-get":
-		updateCmd = fmt.Sprintf("sudo %s update", packageManager)
-		installCmd = fmt.Sprintf("sudo %s install -y %s", packageManager, packageName)
-	case "brew":
-		// brew handles updates automatically, no explicit update needed
-		installCmd = fmt.Sprintf("brew install %s", packageName)
-	case "apk":
-		updateCmd = "sudo apk update"
-		installCmd = fmt.Sprintf("sudo apk add %s", packageName)
-	case "yum", "dnf":
-		// For yum/dnf, we don't need a separate update command as the package cache is usually fresh enough
-		// and install will fetch the latest available packages
-		installCmd = fmt.Sprintf("sudo %s install -y %s", packageManager, packageName)
-	case "pacman":
-		updateCmd = "sudo pacman -Sy"
-		installCmd = fmt.Sprintf("sudo pacman -S --noconfirm %s", packageName)
-	case "zypper":
-		updateCmd = "sudo zypper refresh"
-		installCmd = fmt.Sprintf("sudo zypper install -y %s", packageName)
-	case "xbps-install":
-		updateCmd = "sudo xbps-install -S"
-		installCmd = fmt.Sprintf("sudo xbps-install -y %s", packageName)
-	case "emerge":
-		// Note: emerge --sync is expensive, so we skip it for JIT installs
-		// Users should manually sync if needed
-		installCmd = fmt.Sprintf("sudo emerge %s", packageName)
-	case "nix-env":
-		// nix-env doesn't require explicit updates for JIT installs
-		installCmd = fmt.Sprintf("nix-env -i %s", packageName)
-	case "guix":
-		// guix doesn't require explicit updates for JIT installs
-		installCmd = fmt.Sprintf("guix install %s", packageName)
-	case "pkg":
-		updateCmd = "sudo pkg update"
-		installCmd = fmt.Sprintf("sudo pkg install -y %s", packageName)
-	case "slackpkg":
-		updateCmd = "sudo slackpkg update"
-		installCmd = fmt.Sprintf("sudo slackpkg install %s", packageName)
-	default:
-		return fmt.Errorf("unsupported package manager: %s", packageManager)
+	updateArgs, installArgs, err := packageInstallArgs(packageManager, packageName)
+	if err != nil {
+		return err
 	}
 
-	slog.InfoContext(ctx, "installing tool", "tool", cmd, "package", packageName, "update_command", updateCmd, "install_command", installCmd)
+	slog.InfoContext(ctx, "installing tool", "tool", cmd, "package", packageName, "update_command", updateArgs, "install_command", installArgs)
 
 	// Execute the update command first if needed
-	if updateCmd != "" {
-		slog.InfoContext(ctx, "updating package cache", "command", updateCmd)
-		updateCmdExec := exec.CommandContext(ctx, "sh", "-c", updateCmd)
+	if len(updateArgs) > 0 {
+		slog.InfoContext(ctx, "updating package cache", "command", updateArgs)
+		updateCmdExec := exec.CommandContext(ctx, updateArgs[0], updateArgs[1:]...)
 		updateOutput, err := updateCmdExec.CombinedOutput()
 		if err != nil {
 			slog.WarnContext(ctx, "package cache update failed, proceeding with install anyway", "error", err, "output", string(updateOutput))
 		}
 	}
 
-	// Execute the install command
-	cmdExec := exec.CommandContext(ctx, "sh", "-c", installCmd)
+	// Execute the install command directly without invoking a shell
+	cmdExec := exec.CommandContext(ctx, installArgs[0], installArgs[1:]...)
 	output, err := cmdExec.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("failed to install %s: %w\nOutput: %s", packageName, err, string(output))

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -405,6 +406,101 @@ func (s *Server) cancelSubagentTree(ctx context.Context, parentID string) int {
 		}
 	}
 	return cancelled
+}
+
+// ListSubagents implements claudetool.SubagentController.
+func (r *SubagentRunner) ListSubagents(ctx context.Context, parentConversationID string) ([]claudetool.SubagentInfo, error) {
+	s := r.server
+	subs, err := s.db.GetSubagents(ctx, parentConversationID)
+	if err != nil {
+		return nil, err
+	}
+	var out []claudetool.SubagentInfo
+	for _, sub := range subs {
+		if !isManagedChild(sub) || db.ParseConversationOptions(sub.ConversationOptions).Kind != "" {
+			continue
+		}
+		working := sub.AgentWorking
+		s.mu.Lock()
+		mgr, active := s.activeConversations[sub.ConversationID]
+		s.mu.Unlock()
+		if active {
+			mgr.loopLifecycleMu.Lock()
+			working = mgr.IsAgentWorking()
+			mgr.loopLifecycleMu.Unlock()
+		}
+		info := claudetool.SubagentInfo{
+			Slug:           derefString(sub.Slug),
+			ConversationID: sub.ConversationID,
+			Working:        working,
+		}
+		var msgs []generated.Message
+		if err := s.db.Queries(ctx, func(q *generated.Queries) error {
+			var qerr error
+			msgs, qerr = q.ListMessages(ctx, sub.ConversationID)
+			return qerr
+		}); err == nil {
+			for i := len(msgs) - 1; i >= 0; i-- {
+				if msgs[i].Type != string(db.MessageTypeAgent) || msgs[i].LlmData == nil {
+					continue
+				}
+				var llmMsg llm.Message
+				if json.Unmarshal([]byte(*msgs[i].LlmData), &llmMsg) != nil {
+					continue
+				}
+				for j := len(llmMsg.Content) - 1; j >= 0; j-- {
+					if llmMsg.Content[j].Type == llm.ContentTypeText && llmMsg.Content[j].Text != "" {
+						info.LastReply = llmMsg.Content[j].Text
+						break
+					}
+				}
+				if info.LastReply != "" {
+					break
+				}
+			}
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// CancelSubagent implements claudetool.SubagentController.
+func (r *SubagentRunner) CancelSubagent(ctx context.Context, parentConversationID, slug string) (string, error) {
+	s := r.server
+	subs, err := s.db.GetSubagents(ctx, parentConversationID)
+	if err != nil {
+		return "", err
+	}
+	var target *generated.Conversation
+	for i := range subs {
+		sub := subs[i]
+		if !isManagedChild(sub) || db.ParseConversationOptions(sub.ConversationOptions).Kind != "" {
+			continue
+		}
+		if derefString(sub.Slug) == slug || sub.ConversationID == slug {
+			target = &sub
+			break
+		}
+	}
+	if target == nil {
+		return "", fmt.Errorf("subagent %q not found", slug)
+	}
+	s.mu.Lock()
+	mgr, active := s.activeConversations[target.ConversationID]
+	s.mu.Unlock()
+	if !active {
+		return fmt.Sprintf("Subagent %q is already idle.", derefString(target.Slug)), nil
+	}
+	mgr.loopLifecycleMu.Lock()
+	working := mgr.IsAgentWorking()
+	mgr.loopLifecycleMu.Unlock()
+	if !working {
+		return fmt.Sprintf("Subagent %q is already idle.", derefString(target.Slug)), nil
+	}
+	if err := mgr.CancelConversation(ctx); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Cancelled subagent %q.", derefString(target.Slug)), nil
 }
 
 // handleGetSubagents returns the list of subagents for a conversation.

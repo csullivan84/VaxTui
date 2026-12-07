@@ -87,3 +87,73 @@ func TestResizePayloadUsesWinsizeLayout(t *testing.T) {
 		t.Fatalf("winsize payload = %v", payload)
 	}
 }
+
+func TestSnapshotConnReadsScreenWithoutResizing(t *testing.T) {
+	server, clientConn := net.Pipe()
+	defer clientConn.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		defer server.Close()
+		typ, payload, err := readFrame(server)
+		if err != nil || typ != messageAttach || !bytes.Equal(payload, []byte{replayScreen}) {
+			done <- io.ErrUnexpectedEOF
+			return
+		}
+		typ, payload, err = readFrame(server)
+		if err != nil || typ != messageDetach || len(payload) != 0 {
+			done <- io.ErrUnexpectedEOF
+			return
+		}
+		for _, chunk := range [][]byte{[]byte(clearScreenPreamble), []byte("Building\r\nContinue? [y/N] ")} {
+			var header [5]byte
+			header[0] = messageData
+			binary.LittleEndian.PutUint32(header[1:], uint32(len(chunk)))
+			if err := writeAll(server, append(header[:], chunk...)); err != nil {
+				done <- err
+				return
+			}
+		}
+		done <- nil
+	}()
+
+	got, err := snapshotConn(clientConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	want := clearScreenPreamble + "Building\r\nContinue? [y/N] "
+	if string(got) != want {
+		t.Fatalf("snapshot = %q, want %q", got, want)
+	}
+}
+
+func TestSnapshotConnReturnsAfterDrainTimeoutWhenServerStaysOpen(t *testing.T) {
+	server, clientConn := net.Pipe()
+	defer clientConn.Close()
+	release := make(chan struct{})
+	defer close(release)
+
+	go func() {
+		defer server.Close()
+		_, _, _ = readFrame(server) // attach
+		_, _, _ = readFrame(server) // detach
+		for _, chunk := range [][]byte{[]byte(clearScreenPreamble), []byte("Password: ")} {
+			var header [5]byte
+			header[0] = messageData
+			binary.LittleEndian.PutUint32(header[1:], uint32(len(chunk)))
+			_ = writeAll(server, append(header[:], chunk...))
+		}
+		<-release
+	}()
+
+	got, err := snapshotConn(clientConn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(got, []byte("Password: ")) {
+		t.Fatalf("snapshot = %q, want Password prompt", got)
+	}
+}

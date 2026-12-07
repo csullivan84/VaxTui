@@ -5,25 +5,45 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"shelley.exe.dev/claudetool/browse"
 )
 
 // Shelley's own temp files: background job logs and exit files in
-// shelley-jobs (see bashJobDir), and large-output dumps in shelley-output-*.
-// A finished job's files and an output dump go after finishedJobMaxAge; a log
-// with no exit file may belong to a quiet job that is still running, so it
-// goes only after orphanLogMaxAge.
+// shelley-jobs (see bashJobDir), large-output dumps in shelley-output-*,
+// read_code overflow dirs in shelley-read-code-results-*, read-only sandbox
+// dirs in shelley-readonly-*, revealed secret files in shelley-secret-*, and
+// browser tool files in /tmp/shelley-{screenshots,console-logs,downloads}.
+// A finished job's files, output dumps, and browser files go after
+// finishedJobMaxAge; revealed secret files go after secretFileMaxAge (matching
+// server secretLifetime); a log with no exit file may belong to a quiet job
+// that is still running, so it goes only after orphanLogMaxAge.
 const (
 	finishedJobMaxAge = 7 * 24 * time.Hour
 	orphanLogMaxAge   = 30 * 24 * time.Hour
+	secretFileMaxAge  = 24 * time.Hour
 )
 
 // PruneStaleTempFiles removes Shelley's stale temp files from os.TempDir()
-// and returns how many entries it removed. Run once at startup.
+// and browser temp directories, returning how many entries it removed. Run
+// once at startup.
 func PruneStaleTempFiles(now time.Time) int {
-	return pruneStaleTempFiles(os.TempDir(), now)
+	return pruneStaleTempFilesIn(os.TempDir(), []string{
+		browse.ScreenshotDir,
+		browse.ConsoleLogsDir,
+		browse.DownloadDir,
+	}, now)
 }
 
 func pruneStaleTempFiles(tempDir string, now time.Time) int {
+	return pruneStaleTempFilesIn(tempDir, []string{
+		filepath.Join(tempDir, filepath.Base(browse.ScreenshotDir)),
+		filepath.Join(tempDir, filepath.Base(browse.ConsoleLogsDir)),
+		filepath.Join(tempDir, filepath.Base(browse.DownloadDir)),
+	}, now)
+}
+
+func pruneStaleTempFilesIn(tempDir string, browseDirs []string, now time.Time) int {
 	removed := 0
 	older := func(info os.FileInfo, age time.Duration) bool {
 		return now.Sub(info.ModTime()) > age
@@ -75,14 +95,48 @@ func pruneStaleTempFiles(tempDir string, now time.Time) int {
 
 	if entries, err := os.ReadDir(tempDir); err == nil {
 		for _, e := range entries {
-			if !e.IsDir() || !strings.HasPrefix(e.Name(), "shelley-output-") {
-				continue
+			name := e.Name()
+			switch {
+			case e.IsDir() && (strings.HasPrefix(name, "shelley-output-") ||
+				strings.HasPrefix(name, "shelley-read-code-results-") ||
+				strings.HasPrefix(name, "shelley-readonly-")):
+				info, err := e.Info()
+				if err != nil || !older(info, finishedJobMaxAge) {
+					continue
+				}
+				if os.RemoveAll(filepath.Join(tempDir, name)) == nil {
+					removed++
+				}
+			case !e.IsDir() && strings.HasPrefix(name, "shelley-secret-"):
+				info, err := e.Info()
+				if err != nil || !older(info, secretFileMaxAge) {
+					continue
+				}
+				if os.Remove(filepath.Join(tempDir, name)) == nil {
+					removed++
+				}
 			}
+		}
+	}
+
+	for _, dir := range browseDirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
 			info, err := e.Info()
 			if err != nil || !older(info, finishedJobMaxAge) {
 				continue
 			}
-			if os.RemoveAll(filepath.Join(tempDir, e.Name())) == nil {
+			path := filepath.Join(dir, e.Name())
+			var rmErr error
+			if e.IsDir() {
+				rmErr = os.RemoveAll(path)
+			} else {
+				rmErr = os.Remove(path)
+			}
+			if rmErr == nil {
 				removed++
 			}
 		}

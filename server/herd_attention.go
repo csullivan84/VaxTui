@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -58,7 +57,7 @@ func looksLikePrompt(line string) bool {
 type herdMemberWatch struct {
 	terminalID string
 	alive      bool
-	logSize    int64
+	outputSig  string
 	grewAt     time.Time
 	waiting    bool
 	needsUser  bool
@@ -93,7 +92,7 @@ type herdObservation struct {
 	item      HerdAttentionItem
 	terminal  string
 	alive     bool
-	logSize   int64
+	outputSig string
 	lastLine  string
 	exitCode  *int
 	needsUser bool
@@ -102,21 +101,21 @@ type herdObservation struct {
 func (w *herdWatcher) observe(ctx context.Context) ([]herdObservation, error) {
 	s := w.server
 	var herds []generated.Herd
-	members := map[string][]generated.HerdMember{}
+	var allMembers []generated.HerdMember
 	err := s.db.Queries(ctx, func(q *generated.Queries) error {
 		var err error
 		if herds, err = q.ListActiveHerds(ctx); err != nil {
 			return err
 		}
-		for _, h := range herds {
-			if members[h.ID], err = q.ListHerdMembers(ctx, h.ID); err != nil {
-				return err
-			}
-		}
-		return nil
+		allMembers, err = q.ListAllHerdMembers(ctx)
+		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	members := make(map[string][]generated.HerdMember, len(herds))
+	for _, m := range allMembers {
+		members[m.HerdID] = append(members[m.HerdID], m)
 	}
 	var out []herdObservation
 	for _, h := range herds {
@@ -126,10 +125,7 @@ func (w *herdWatcher) observe(ctx context.Context) ([]herdObservation, error) {
 				o.terminal = *m.TerminalID
 				if sess := s.terminals.Get(o.terminal); sess != nil && s.terminals.Alive(o.terminal) {
 					o.alive = true
-					if info, err := os.Stat(sess.LogFile); err == nil {
-						o.logSize = info.Size()
-						o.lastLine = recentTerminalOutput(sess.LogFile)
-					}
+					o.outputSig, o.lastLine = s.terminals.ObserveOutput(sess)
 				} else if code, err := s.terminals.ExitStatus(o.terminal); err == nil {
 					o.exitCode = &code
 				}
@@ -177,7 +173,7 @@ func (w *herdWatcher) apply(now time.Time, start uint64, observations []herdObse
 			continue // opened while this pass was reading; the next pass sees it
 		}
 		open = open || o.alive
-		cur := &herdMemberWatch{terminalID: o.terminal, alive: o.alive, logSize: o.logSize, needsUser: o.needsUser, grewAt: now}
+		cur := &herdMemberWatch{terminalID: o.terminal, alive: o.alive, outputSig: o.outputSig, needsUser: o.needsUser, grewAt: now}
 		w.members[id] = cur
 		if prev == nil {
 			continue // first sight is a baseline, never an event
@@ -186,10 +182,10 @@ func (w *herdWatcher) apply(now time.Time, start uint64, observations []herdObse
 			prev.needsUser = o.needsUser
 		}
 		cur.mark = prev.mark
-		if o.alive && o.terminal == prev.terminalID && o.logSize == prev.logSize {
+		if o.alive && o.terminal == prev.terminalID && o.outputSig == prev.outputSig {
 			cur.grewAt = prev.grewAt
 		}
-		cur.waiting = o.alive && o.logSize > 0 && now.Sub(cur.grewAt) >= w.quiet && looksLikePrompt(o.lastLine)
+		cur.waiting = o.alive && o.outputSig != "" && now.Sub(cur.grewAt) >= w.quiet && looksLikePrompt(o.lastLine)
 
 		var next *HerdAttentionItem
 		switch {

@@ -74,6 +74,7 @@ type BrowseTools struct {
 	// Idle timeout management
 	idleTimeout time.Duration
 	idleTimer   *time.Timer
+	idleGen     uint64
 	// Download tracking
 	downloads          map[string]*DownloadInfo // keyed by GUID
 	downloadsMutex     sync.Mutex
@@ -237,18 +238,22 @@ func (b *BrowseTools) GetBrowserContext() (context.Context, error) {
 
 // resetIdleTimerLocked resets or starts the idle timer. Caller must hold b.mux.
 func (b *BrowseTools) resetIdleTimerLocked() {
+	b.idleGen++
+	gen := b.idleGen
 	if b.idleTimer != nil {
 		b.idleTimer.Stop()
 	}
-	b.idleTimer = time.AfterFunc(b.idleTimeout, b.idleShutdown)
+	b.idleTimer = time.AfterFunc(b.idleTimeout, func() {
+		b.idleShutdown(gen)
+	})
 }
 
-// idleShutdown is called when the idle timer fires
-func (b *BrowseTools) idleShutdown() {
+// idleShutdown is called when the idle timer fires.
+func (b *BrowseTools) idleShutdown(gen uint64) {
 	b.mux.Lock()
 	defer b.mux.Unlock()
 
-	if b.browserCtx == nil {
+	if b.browserCtx == nil || b.idleGen != gen {
 		return
 	}
 
@@ -273,6 +278,7 @@ func (b *BrowseTools) closeBrowserLocked() {
 		<-result.done
 	}
 
+	b.idleGen++
 	if b.idleTimer != nil {
 		b.idleTimer.Stop()
 		b.idleTimer = nil

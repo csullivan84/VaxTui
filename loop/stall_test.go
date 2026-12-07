@@ -131,3 +131,102 @@ func TestOverlongTurnAborts(t *testing.T) {
 		}
 	})
 }
+
+type retryBackoffLLM struct {
+	sleeps []time.Duration
+	hang   bool
+	repeat bool
+}
+
+func (r *retryBackoffLLM) Do(ctx context.Context, req *llm.Request) (*llm.Response, error) {
+	attempt := 0
+	for {
+		for _, sleep := range r.sleeps {
+			attempt++
+			if err := llm.WaitRetry(ctx, req, llm.RetryEvent{Attempt: attempt, Sleep: sleep}); err != nil {
+				return nil, err
+			}
+		}
+		if !r.repeat {
+			break
+		}
+	}
+	if r.hang {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return &llm.Response{
+		Role:       llm.MessageRoleAssistant,
+		StopReason: llm.StopReasonEndTurn,
+		Content:    []llm.Content{{Type: llm.ContentTypeText, Text: "recovered"}},
+	}, nil
+}
+
+func (r *retryBackoffLLM) Provider() string       { return "" }
+func (r *retryBackoffLLM) MaxImageDimension() int { return 2000 }
+func (r *retryBackoffLLM) MaxImageBytes() int     { return 5 * 1024 * 1024 }
+func (r *retryBackoffLLM) SupportsImages() bool   { return true }
+
+// Provider retry backoffs longer than stallTimeout must not trigger a stall
+// abort while llm.WaitRetry is sleeping.
+func TestRetryBackoffPausesStallTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		backoff := 2 * stallTimeout
+		recorded, err := runStallTurn(t, &retryBackoffLLM{sleeps: []time.Duration{backoff}})
+		if err != nil {
+			t.Fatalf("ProcessOneTurn: %v", err)
+		}
+		if got := time.Since(start); got != backoff {
+			t.Errorf("completed after %s, want %s", got, backoff)
+		}
+		if len(recorded) != 1 || recorded[0].Content[0].Text != "recovered" {
+			t.Fatalf("recorded = %+v, want recovered answer", recorded)
+		}
+	})
+}
+
+// Once llm.WaitRetry returns, the stall watchdog resumes with a fresh window
+// so a stalled retry attempt is still aborted after stallTimeout.
+func TestStallTimeoutResumesAfterWaitRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		backoff := 2 * stallTimeout
+		recorded, err := runStallTurn(t, &retryBackoffLLM{sleeps: []time.Duration{backoff}, hang: true})
+		if err == nil {
+			t.Fatal("ProcessOneTurn succeeded, want stall error")
+		}
+		if got, want := time.Since(start), backoff+stallTimeout; got != want {
+			t.Errorf("aborted after %s, want %s", got, want)
+		}
+		if len(recorded) != 1 {
+			t.Fatalf("recorded %d messages, want 1 error message", len(recorded))
+		}
+		want := "LLM request stalled:"
+		if !strings.HasPrefix(recorded[0].Content[0].Text, want) {
+			t.Errorf("error text = %q, want prefix %q", recorded[0].Content[0].Text, want)
+		}
+	})
+}
+
+// Repeated retry backoffs remain bounded by maxRequestDuration and report the
+// time-limit error rather than a stall.
+func TestRetryBackoffBoundedByMaxRequestDuration(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		recorded, err := runStallTurn(t, &retryBackoffLLM{sleeps: []time.Duration{30 * time.Minute}, repeat: true})
+		if err == nil {
+			t.Fatal("ProcessOneTurn succeeded, want time limit error")
+		}
+		if got := time.Since(start); got != maxRequestDuration {
+			t.Errorf("aborted after %s, want %s", got, maxRequestDuration)
+		}
+		if len(recorded) != 1 {
+			t.Fatalf("recorded %d messages, want 1 error message", len(recorded))
+		}
+		want := "LLM request took too long:"
+		if !strings.HasPrefix(recorded[0].Content[0].Text, want) {
+			t.Errorf("error text = %q, want prefix %q", recorded[0].Content[0].Text, want)
+		}
+	})
+}

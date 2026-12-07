@@ -14,6 +14,7 @@ const (
 	purposeContextKey
 	usageCollectorContextKey
 	progressContextKey
+	stallPauseContextKey
 )
 
 // RequestTrace collects provider-neutral named diagnostics in insertion order.
@@ -128,4 +129,22 @@ func ReportProgress(ctx context.Context) {
 	if f, ok := ctx.Value(progressContextKey).(func()); ok {
 		f()
 	}
+}
+
+// WithStallPause attaches f to ctx. WaitRetry calls it, via PauseStallTimeout,
+// to suspend the stall watchdog during retry backoffs and resume it when the
+// next attempt starts.
+func WithStallPause(ctx context.Context, f func() func()) context.Context {
+	return context.WithValue(ctx, stallPauseContextKey, f)
+}
+
+// PauseStallTimeout suspends the stall watchdog attached to ctx, if any, and
+// returns a function that resumes it.
+func PauseStallTimeout(ctx context.Context) func() {
+	if f, ok := ctx.Value(stallPauseContextKey).(func() func()); ok {
+		if resume := f(); resume != nil {
+			return resume
+		}
+	}
+	return func() {}
 }

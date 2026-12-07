@@ -98,7 +98,19 @@ func TestReadOnlyBashIgnoresUserWaiting(t *testing.T) {
 // A child a read-only command leaves behind does not outlive the call.
 func TestReadOnlyBashKillsLeftoverChildren(t *testing.T) {
 	b := &BashTool{WorkingDir: NewMutableWorkingDir(readOnlyWorkingDir(t)), ReadOnly: true}
-	fifo := filepath.Join(t.TempDir(), "held")
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cache, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fifoDir, err := os.MkdirTemp(cache, "shelley-ro-fifo-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(fifoDir) })
+	fifo := filepath.Join(fifoDir, "held")
 	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -144,5 +156,19 @@ func TestReadOnlyBashRefusesAnSSHHost(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(wd, "x")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("x exists after a refused read-only call: %v", err)
+	}
+}
+
+func TestReadOnlyBashPrivateTempDirCleanedUp(t *testing.T) {
+	b := &BashTool{WorkingDir: NewMutableWorkingDir(readOnlyWorkingDir(t)), ReadOnly: true}
+	out, err := runReadOnly(t, b, `{"command":"printf '%s' \"$TMPDIR\" && echo hi > \"$TMPDIR/probe\""}`)
+	if err != nil {
+		t.Fatalf("read-only command failed: %v", err)
+	}
+	if !strings.Contains(out, "shelley-readonly-") {
+		t.Fatalf("TMPDIR = %q, want private shelley-readonly-* dir", out)
+	}
+	if _, err := os.Stat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("private temp dir %q still exists after command exit: %v", out, err)
 	}
 }

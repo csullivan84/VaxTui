@@ -6,9 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/josharian/sockpath"
 	"shelley.exe.dev/gitstate"
@@ -609,5 +611,188 @@ func TestShellHasCommand(t *testing.T) {
 	cancel()
 	if shellHasCommand(canceled, "bash") {
 		t.Error("expected cancelled context to return false")
+	}
+}
+
+func TestPackageNameValidationAndArgs(t *testing.T) {
+	valid := []string{
+		"jq",
+		"ripgrep",
+		"python3.12",
+		"libstdc++",
+		"foo_bar-baz",
+		"org/tap/tool@1.2",
+		strings.Repeat("a", 128),
+	}
+	for _, name := range valid {
+		if !isValidPackageName(name) {
+			t.Errorf("isValidPackageName(%q) = false, want true", name)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"-y",
+		"--help",
+		"jq; rm -rf /",
+		"jq && id",
+		"jq | cat /etc/passwd",
+		"$(whoami)",
+		"`id`",
+		"foo\nbar",
+		"foo bar",
+		"../etc/passwd",
+		"a/../../b",
+		"pkg$HOME",
+		"pkg'quote",
+		`pkg"quote`,
+		strings.Repeat("a", 129),
+	}
+	for _, name := range invalid {
+		if isValidPackageName(name) {
+			t.Errorf("isValidPackageName(%q) = true, want false", name)
+		}
+		if _, _, err := packageInstallArgs("apt", name); err == nil {
+			t.Errorf("packageInstallArgs(apt, %q) succeeded, want error", name)
+		}
+	}
+
+	updateArgs, installArgs, err := packageInstallArgs("apt", "ripgrep")
+	if err != nil {
+		t.Fatalf("packageInstallArgs(apt, ripgrep): %v", err)
+	}
+	if !slices.Equal(updateArgs, []string{"sudo", "apt", "update"}) {
+		t.Errorf("updateArgs = %q, want [sudo apt update]", updateArgs)
+	}
+	if !slices.Equal(installArgs, []string{"sudo", "apt", "install", "-y", "--", "ripgrep"}) {
+		t.Errorf("installArgs = %q", installArgs)
+	}
+
+	updateArgs, installArgs, err = packageInstallArgs("brew", "jq")
+	if err != nil {
+		t.Fatalf("packageInstallArgs(brew, jq): %v", err)
+	}
+	if len(updateArgs) != 0 {
+		t.Errorf("brew updateArgs = %q, want empty", updateArgs)
+	}
+	if !slices.Equal(installArgs, []string{"brew", "install", "--", "jq"}) {
+		t.Errorf("brew installArgs = %q", installArgs)
+	}
+}
+
+func TestFormatForegroundBashLogStreamingAndPermissions(t *testing.T) {
+	savedRe := regexp.MustCompile(`saved to: ([^\]]+)\]`)
+
+	t.Run("large multiline log streams and preserves 0600", func(t *testing.T) {
+		logPath := filepath.Join(t.TempDir(), "job.log")
+		var b strings.Builder
+		for i := 1; i <= 1000; i++ {
+			b.WriteString(strings.Repeat("a", 60))
+			b.WriteString(" line ")
+			b.WriteByte(byte('0' + i%10))
+			if i < 1000 {
+				b.WriteByte('\n')
+			}
+		}
+		if err := os.WriteFile(logPath, []byte(b.String()), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := formatForegroundBashLog(logPath)
+		if err != nil {
+			t.Fatalf("formatForegroundBashLog: %v", err)
+		}
+		if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+			t.Fatalf("expected original log %s to be moved away, stat err = %v", logPath, err)
+		}
+		m := savedRe.FindStringSubmatch(res)
+		if m == nil {
+			t.Fatalf("missing saved path in %q", res)
+		}
+		outFile := m[1]
+		t.Cleanup(func() { os.RemoveAll(filepath.Dir(outFile)) })
+
+		fi, err := os.Stat(outFile)
+		if err != nil {
+			t.Fatalf("stat output file: %v", err)
+		}
+		if got := fi.Mode().Perm(); got != 0o600 {
+			t.Errorf("output file mode = %04o, want 0600", got)
+		}
+		dirInfo, err := os.Stat(filepath.Dir(outFile))
+		if err != nil {
+			t.Fatalf("stat output dir: %v", err)
+		}
+		if got := dirInfo.Mode().Perm(); got != 0o700 {
+			t.Errorf("output dir mode = %04o, want 0700", got)
+		}
+		if !strings.Contains(res, "1000 lines") || !strings.Contains(res, "    1:") || !strings.Contains(res, " 1000:") {
+			t.Errorf("unexpected summary:\n%s", res)
+		}
+	})
+
+	t.Run("large single line >128KB streams without OOM", func(t *testing.T) {
+		logPath := filepath.Join(t.TempDir(), "huge.log")
+		data := strings.Repeat("x", 130*1024)
+		if err := os.WriteFile(logPath, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		res, err := formatForegroundBashLog(logPath)
+		if err != nil {
+			t.Fatalf("formatForegroundBashLog: %v", err)
+		}
+		m := savedRe.FindStringSubmatch(res)
+		if m == nil {
+			t.Fatalf("missing saved path in %q", res)
+		}
+		t.Cleanup(func() { os.RemoveAll(filepath.Dir(m[1])) })
+		if !strings.Contains(res, "1 lines") {
+			t.Errorf("expected 1 lines in %q", res)
+		}
+	})
+
+	t.Run("formatForegroundBashOutput writes 0600", func(t *testing.T) {
+		res, err := formatForegroundBashOutput(strings.Repeat("x", largeOutputThreshold+100))
+		if err != nil {
+			t.Fatalf("formatForegroundBashOutput: %v", err)
+		}
+		m := savedRe.FindStringSubmatch(res)
+		if m == nil {
+			t.Fatalf("missing saved path in %q", res)
+		}
+		t.Cleanup(func() { os.RemoveAll(filepath.Dir(m[1])) })
+		fi, err := os.Stat(m[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := fi.Mode().Perm(); got != 0o600 {
+			t.Errorf("output file mode = %04o, want 0600", got)
+		}
+	})
+}
+
+func TestTruncateLineUTF8(t *testing.T) {
+	// Multi-byte runes right across maxLineLength (200 runes) must never split UTF-8.
+	for _, sample := range []string{
+		strings.Repeat("日", maxLineLength+10),
+		strings.Repeat("🚀", maxLineLength+5),
+		strings.Repeat("a", maxLineLength-1) + "ééé",
+	} {
+		got := truncateLine(sample)
+		if !utf8.ValidString(got) {
+			t.Errorf("truncateLine produced invalid UTF-8: %q", got)
+		}
+		if !strings.HasSuffix(got, "...") {
+			t.Errorf("expected ellipsis suffix, got %q", got)
+		}
+		trimmed := strings.TrimSuffix(got, "...")
+		if runes := utf8.RuneCountInString(trimmed); runes != maxLineLength {
+			t.Errorf("rune count = %d, want %d", runes, maxLineLength)
+		}
+	}
+
+	exact := strings.Repeat("é", maxLineLength)
+	if got := truncateLine(exact); got != exact {
+		t.Errorf("exact maxLineLength runes should not be truncated: got len %d", len(got))
 	}
 }

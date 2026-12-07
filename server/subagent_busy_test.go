@@ -2,10 +2,7 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,9 +24,22 @@ func TestSubagentBusy(t *testing.T) {
 	t.Run("DeliversDurableInjectionMidTurn", testSubagentBusy_DeliversDurableInjectionMidTurn)
 }
 
-// The subagent tool description carries a query listing this conversation's
-// subagents with their working state and latest reply. Run it against a real
-// database so it keeps matching the schema.
+type stubSubagentController struct {
+	listFn   func(ctx context.Context, parentID string) ([]claudetool.SubagentInfo, error)
+	cancelFn func(ctx context.Context, parentID, slug string) (string, error)
+}
+
+func (s stubSubagentController) ListSubagents(ctx context.Context, parentID string) ([]claudetool.SubagentInfo, error) {
+	return s.listFn(ctx, parentID)
+}
+
+func (s stubSubagentController) CancelSubagent(ctx context.Context, parentID, slug string) (string, error) {
+	return s.cancelFn(ctx, parentID, slug)
+}
+
+// The subagent tool description points to native list/cancel actions when a
+// controller is wired, or to `shelley client subagents` otherwise — never raw
+// sqlite3 queries.
 func TestSubagentToolDescriptionListsSubagents(t *testing.T) {
 	t.Parallel()
 	f := newSubagentDoneFixture(t, "Found three\nflaky tests.")
@@ -49,44 +59,61 @@ func TestSubagentToolDescriptionListsSubagents(t *testing.T) {
 	}
 	f.subagentMgr.SetAgentWorking(true)
 
-	desc := (&claudetool.SubagentTool{DBPath: "/data/shelley.db"}).Tool().Description
-	m := regexp.MustCompile(`sqlite3 -json "([^"]*)" "([^"]*)"`).FindStringSubmatch(desc)
-	if m == nil {
-		t.Fatalf("description has no subagent query:\n%s", desc)
+	noCtrlDesc := (&claudetool.SubagentTool{DBPath: "/data/shelley.db"}).Tool().Description
+	if strings.Contains(noCtrlDesc, "sqlite3") {
+		t.Fatalf("description should not mention raw sqlite3:\n%s", noCtrlDesc)
 	}
-	if m[1] != "/data/shelley.db" {
-		t.Fatalf("query database = %q, want /data/shelley.db", m[1])
+	if !strings.Contains(noCtrlDesc, `shelley client subagents "$SHELLEY_CONVERSATION_ID"`) {
+		t.Fatalf("description without controller should reference shelley client subagents:\n%s", noCtrlDesc)
 	}
-	query := strings.ReplaceAll(m[2], "$SHELLEY_CONVERSATION_ID", f.parentID)
 
-	type row struct {
-		slug      string
-		working   bool
-		lastReply string
-	}
-	var got []row
-	if err := f.database.Pool().Rx(ctx, func(ctx context.Context, rx *db.Rx) error {
-		rows, err := rx.Conn().QueryContext(ctx, query)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var r row
-			var lastReply sql.NullString
-			if err := rows.Scan(&r.slug, &r.working, &lastReply); err != nil {
-				return err
+	ctrl := stubSubagentController{
+		listFn: func(ctx context.Context, parentID string) ([]claudetool.SubagentInfo, error) {
+			subs, err := f.database.GetSubagents(ctx, parentID)
+			if err != nil {
+				return nil, err
 			}
-			r.lastReply = lastReply.String
-			got = append(got, r)
-		}
-		return rows.Err()
-	}); err != nil {
-		t.Fatalf("run %q: %v", query, err)
+			var out []claudetool.SubagentInfo
+			for _, sub := range subs {
+				if sub.UserInitiated || db.ParseConversationOptions(sub.ConversationOptions).Kind != "" {
+					continue
+				}
+				slug := ""
+				if sub.Slug != nil {
+					slug = *sub.Slug
+				}
+				out = append(out, claudetool.SubagentInfo{
+					Slug:           slug,
+					ConversationID: sub.ConversationID,
+					Working:        sub.AgentWorking,
+				})
+			}
+			return out, nil
+		},
+		cancelFn: func(ctx context.Context, parentID, slug string) (string, error) {
+			return "cancelled " + slug, nil
+		},
 	}
-	want := []row{{slug: "sub-test", working: true, lastReply: "Found three\nflaky tests."}}
-	if !slices.Equal(got, want) {
-		t.Fatalf("query rows = %+v, want %+v", got, want)
+	tool := (&claudetool.SubagentTool{
+		ParentConversationID: f.parentID,
+		Controller:           ctrl,
+	}).Tool()
+	if strings.Contains(tool.Description, "sqlite3") {
+		t.Fatalf("description with controller should not mention sqlite3:\n%s", tool.Description)
+	}
+	if !strings.Contains(tool.Description, `action "list"`) || !strings.Contains(tool.Description, `action "cancel"`) {
+		t.Fatalf("description with controller should document list/cancel actions:\n%s", tool.Description)
+	}
+	out := tool.Run(ctx, json.RawMessage(`{"action":"list"}`))
+	if out.Error != nil {
+		t.Fatalf("list action error: %v", out.Error)
+	}
+	var got []claudetool.SubagentInfo
+	if err := json.Unmarshal([]byte(out.LLMContent[0].Text), &got); err != nil {
+		t.Fatalf("unmarshal list output %q: %v", out.LLMContent[0].Text, err)
+	}
+	if len(got) != 1 || got[0].Slug != "sub-test" || !got[0].Working {
+		t.Fatalf("list action = %+v, want [{Slug:sub-test Working:true}]", got)
 	}
 }
 

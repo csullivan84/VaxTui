@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -370,9 +371,14 @@ func (l *RunConfig) doWithRetry(ctx context.Context, req *llm.Request) (*llm.Res
 			"error", err,
 			"attempt", attempt,
 			"max_retries", maxRetries)
+		resume := llm.PauseStallTimeout(ctx)
+		t := time.NewTimer(sleep)
 		select {
-		case <-time.After(sleep):
+		case <-t.C:
+			resume()
 		case <-ctx.Done():
+			t.Stop()
+			resume()
 			return nil, ctx.Err()
 		}
 	}
@@ -385,13 +391,55 @@ var (
 )
 
 // withStallTimeout returns a context that is canceled with errStalled once
-// timeout passes without llm.ReportProgress being called on it.
+// timeout passes without llm.ReportProgress being called on it. Retry backoffs
+// suspend the timer via llm.PauseStallTimeout and resume it with a fresh
+// timeout window.
 func withStallTimeout(ctx context.Context, timeout time.Duration) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
-	timer := time.AfterFunc(timeout, func() { cancel(errStalled) })
-	ctx = llm.WithProgress(ctx, func() { timer.Reset(timeout) })
-	return ctx, func() {
+	var mu sync.Mutex
+	stopped := false
+	paused := 0
+	deadline := time.Now().Add(timeout)
+	timer := time.AfterFunc(timeout, func() {
+		mu.Lock()
+		fire := !stopped && paused == 0 && !time.Now().Before(deadline)
+		mu.Unlock()
+		if fire {
+			cancel(errStalled)
+		}
+	})
+	resetLocked := func() {
+		if stopped || paused > 0 {
+			return
+		}
+		deadline = time.Now().Add(timeout)
+		timer.Reset(timeout)
+	}
+	ctx = llm.WithProgress(ctx, func() {
+		mu.Lock()
+		resetLocked()
+		mu.Unlock()
+	})
+	ctx = llm.WithStallPause(ctx, func() func() {
+		mu.Lock()
+		paused++
 		timer.Stop()
+		mu.Unlock()
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				mu.Lock()
+				paused--
+				resetLocked()
+				mu.Unlock()
+			})
+		}
+	})
+	return ctx, func() {
+		mu.Lock()
+		stopped = true
+		timer.Stop()
+		mu.Unlock()
 		cancel(nil)
 	}
 }

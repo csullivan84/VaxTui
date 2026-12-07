@@ -586,8 +586,11 @@ func (s *InteractionsService) Do(ctx context.Context, ir *llm.Request) (*llm.Res
 		return nil, fmt.Errorf("failed to build Gemini Interactions request: %w", err)
 	}
 
-	if reqJSON, err := json.MarshalIndent(interReq, "", "  "); err == nil {
-		slog.DebugContext(ctx, "gemini_interactions_request_json", "request", string(reqJSON))
+	debug := slog.Default().Enabled(ctx, slog.LevelDebug)
+	if debug {
+		if reqJSON, err := json.MarshalIndent(interReq, "", "  "); err == nil {
+			slog.DebugContext(ctx, "gemini_interactions_request_json", "request", string(reqJSON))
+		}
 	}
 
 	client := interactions.Client{
@@ -609,8 +612,10 @@ func (s *InteractionsService) Do(ctx context.Context, ir *llm.Request) (*llm.Res
 		endTime = time.Now()
 
 		if apiCallErr == nil {
-			if resJSON, err := json.MarshalIndent(interRes, "", "  "); err == nil {
-				slog.DebugContext(ctx, "gemini_interactions_response_json", "response", string(resJSON))
+			if debug {
+				if resJSON, err := json.MarshalIndent(interRes, "", "  "); err == nil {
+					slog.DebugContext(ctx, "gemini_interactions_response_json", "response", string(resJSON))
+				}
 			}
 			break
 		}

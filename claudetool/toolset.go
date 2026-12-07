@@ -81,6 +81,9 @@ type ToolSetConfig struct {
 	// SubagentRunner is the runner for subagent conversations.
 	// If set, the subagent tool will be available.
 	SubagentRunner SubagentRunner
+	// SubagentController, if set, enables native list and cancel actions on
+	// the subagent tool.
+	SubagentController SubagentController
 	// SubagentDB is the database for subagent conversations.
 	SubagentDB SubagentDB
 	// ParentMessenger, if set, provides the message_parent tool. The server
@@ -323,6 +326,7 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 			ParentConversationID: cfg.ParentConversationID,
 			WorkingDir:           wd,
 			Runner:               cfg.SubagentRunner,
+			Controller:           cfg.SubagentController,
 			AvailableModels:      availableModels,
 			ParentReasoning:      cfg.ReasoningLevel,
 			DBPath:               cfg.DBPath,

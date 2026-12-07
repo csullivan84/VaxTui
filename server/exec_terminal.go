@@ -296,7 +296,7 @@ type terminalDTO struct {
 // database so detach/move operations remain atomic.
 func (s *Server) terminalOwners(ctx context.Context) (map[string]terminalOwner, error) {
 	owners := make(map[string]terminalOwner)
-	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
+	err := s.db.Queries(ctx, func(q *generated.Queries) error {
 		herds, err := q.ListHerds(ctx)
 		if err != nil {
 			return err

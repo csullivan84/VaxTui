@@ -16,8 +16,7 @@ import (
 //
 // It is a copy of the pool in exe's sqlite package (sqlite/sqlite.go in the
 // exe repository), which Shelley cannot import because it is published on
-// its own. A fix to either belongs in both. It still lags upstream, which
-// has more fixes to port (e.g. here a Tx whose callback panics commits).
+// its own. A fix to either belongs in both.
 //
 // We deliberately minimize our use of database/sql machinery because
 // the semantics do not match SQLite well.
@@ -239,8 +238,7 @@ func (p *Pool) Close() error {
 // releaseConns hands the pool's connections back to db, whose Close then
 // closes them: sql.DB.Close skips checked-out connections, which would keep
 // their files open. Readers go first so the writer closes last and can
-// checkpoint and remove the WAL. A connection dropped after a failed BEGIN
-// is not in its channel and stays open.
+// checkpoint and remove the WAL.
 func (p *Pool) releaseConns() error {
 	var err error
 	for _, ch := range []chan *sql.Conn{p.readers, p.writer} {
@@ -312,12 +310,9 @@ func (p *Pool) Tx(ctx context.Context, fn func(ctx context.Context, tx *Tx) erro
 	// If the context is closed, we want BEGIN to succeed and then
 	// we roll it back later.
 	if _, err := conn.ExecContext(context.WithoutCancel(ctx), "BEGIN IMMEDIATE;"); err != nil {
-		if strings.Contains(err.Error(), "SQLITE_BUSY") {
-			p.writer <- conn
-			return fmt.Errorf("Tx begin: %w", err)
-		}
-		// unrecoverable error, this will lock everything up
-		return fmt.Errorf("Tx LEAK %w", err)
+		p.writer <- conn
+		p.checkDiskFull(err)
+		return fmt.Errorf("Tx begin: %w", err)
 	}
 	tx := &Tx{
 		Rx:  &Rx{conn: conn, p: p, caller: callerOfCaller(1)},
@@ -326,8 +321,9 @@ func (p *Pool) Tx(ctx context.Context, fn func(ctx context.Context, tx *Tx) erro
 	tx.ctx = context.WithValue(ctx, CtxKey, tx)
 
 	committed := false
+	fnDone := false
 	defer func() {
-		if err == nil {
+		if fnDone && err == nil {
 			_, err = tx.conn.ExecContext(tx.ctx, "COMMIT;")
 			if err != nil {
 				err = fmt.Errorf("Tx: commit: %w", err)
@@ -335,7 +331,7 @@ func (p *Pool) Tx(ctx context.Context, fn func(ctx context.Context, tx *Tx) erro
 				committed = true
 			}
 		}
-		if err != nil {
+		if !fnDone || err != nil {
 			err = p.rollback(tx.ctx, "Tx", err, tx.conn)
 			// always return conn,
 			// either the entire database is closed or the conn is fine.
@@ -350,11 +346,12 @@ func (p *Pool) Tx(ctx context.Context, fn func(ctx context.Context, tx *Tx) erro
 		return ctxErr // fast path for canceled context
 	}
 	err = fn(tx.ctx, tx)
+	fnDone = true
 
 	return err
 }
 
-func (p *Pool) Rx(ctx context.Context, fn func(ctx context.Context, rx *Rx) error) error {
+func (p *Pool) Rx(ctx context.Context, fn func(ctx context.Context, rx *Rx) error) (err error) {
 	checkNoTx(ctx, "Rx")
 	if !p.operations.begin() {
 		return errors.New("sqlite: database is closing")
@@ -370,17 +367,13 @@ func (p *Pool) Rx(ctx context.Context, fn func(ctx context.Context, rx *Rx) erro
 	// If the context is closed, we want BEGIN to succeed and then
 	// we roll it back later.
 	if _, err := conn.ExecContext(context.WithoutCancel(ctx), "BEGIN;"); err != nil {
-		if strings.Contains(err.Error(), "SQLITE_BUSY") {
-			p.readers <- conn
-			return fmt.Errorf("Rx begin: %w", err)
-		}
-		// an unrecoverable error, e.g. tx-inside-tx misuse or IOERR
-		return fmt.Errorf("Rx LEAK: %w", err)
+		p.readers <- conn
+		p.checkDiskFull(err)
+		return fmt.Errorf("Rx begin: %w", err)
 	}
 	rx := &Rx{conn: conn, p: p, caller: callerOfCaller(1)}
 	rx.ctx = context.WithValue(ctx, CtxKey, rx)
 
-	var err error
 	defer func() {
 		err = p.rollback(rx.ctx, "Rx", err, rx.conn)
 		// always return conn,

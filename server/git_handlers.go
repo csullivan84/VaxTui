@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -1221,11 +1222,55 @@ func (s *Server) handleGitAmendMessage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+// gitFetchWorktreeTimeout bounds the best-effort origin fetch before creating
+// a worktree. Overridden in tests.
+var gitFetchWorktreeTimeout = 10 * time.Second
+
+func gitBranchExists(ctx context.Context, gitRoot, branch string) bool {
+	cmd := exec.CommandContext(ctx, "git", "show-ref", "--verify", "--quiet", "refs/heads/"+branch)
+	cmd.Dir = gitRoot
+	return cmd.Run() == nil
+}
+
+func gitCommitExists(ctx context.Context, gitRoot, ref string) bool {
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+	cmd.Dir = gitRoot
+	return cmd.Run() == nil
+}
+
+// resolveWorktreeBase picks the starting commit/branch for a new worktree:
+// requestedBase if provided, else origin's HEAD via symbolic-ref, else
+// origin/main, origin/master, or HEAD.
+func resolveWorktreeBase(ctx context.Context, gitRoot, requestedBase string) (string, error) {
+	if requestedBase != "" {
+		if !safeRef(requestedBase) || !gitCommitExists(ctx, gitRoot, requestedBase) {
+			return "", errors.New("invalid base ref")
+		}
+		return requestedBase, nil
+	}
+	symCmd := exec.CommandContext(ctx, "git", "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
+	symCmd.Dir = gitRoot
+	if out, err := symCmd.Output(); err == nil {
+		ref := strings.TrimPrefix(strings.TrimSpace(string(out)), "refs/remotes/")
+		if ref != "" && gitCommitExists(ctx, gitRoot, ref) {
+			return ref, nil
+		}
+	}
+	for _, candidate := range []string{"origin/main", "origin/master"} {
+		if gitCommitExists(ctx, gitRoot, candidate) {
+			return candidate, nil
+		}
+	}
+	return "HEAD", nil
+}
+
 // handleGitCreateWorktree creates a new git worktree.
 // The worktree is created as a sibling of the repo directory with name repo-YYYY-MM-DD-N.
 func (s *Server) handleGitCreateWorktree(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Cwd string `json:"cwd"` // current working directory (must be in a git repo)
+		Cwd    string `json:"cwd"`    // current working directory (must be in a git repo)
+		Branch string `json:"branch"` // optional explicit branch name
+		Base   string `json:"base"`   // optional explicit base ref
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -1235,6 +1280,8 @@ func (s *Server) handleGitCreateWorktree(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "cwd is required", http.StatusBadRequest)
 		return
 	}
+
+	ctx := r.Context()
 
 	// Find the repo root (main repo, not worktree)
 	gitRoot, err := getGitRoot(req.Cwd)
@@ -1249,13 +1296,33 @@ func (s *Server) handleGitCreateWorktree(w http.ResponseWriter, r *http.Request)
 		mainRoot = root
 	}
 
+	req.Branch = strings.TrimSpace(req.Branch)
+	req.Base = strings.TrimSpace(req.Base)
+	if req.Branch != "" {
+		if !safeRef(req.Branch) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid branch name"})
+			return
+		}
+		checkBranch := exec.CommandContext(ctx, "git", "check-ref-format", "--branch", req.Branch)
+		checkBranch.Dir = mainRoot
+		if err := checkBranch.Run(); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid branch name"})
+			return
+		}
+		if gitBranchExists(ctx, mainRoot, req.Branch) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "branch already exists"})
+			return
+		}
+	}
+
 	// Worktrees are siblings of the repo dir: ../reponame-YYYY-MM-DD-N
 	repoName := filepath.Base(mainRoot)
 	parentDir := filepath.Dir(mainRoot)
 	dateStr := time.Now().Format("2006-01-02")
 
-	// Find next available suffix
+	// Find next available suffix avoiding both existing directories and existing branches.
 	var worktreePath string
+	var branchName string
 	for i := 1; i <= 100; i++ {
 		var name string
 		if i == 1 {
@@ -1265,37 +1332,50 @@ func (s *Server) handleGitCreateWorktree(w http.ResponseWriter, r *http.Request)
 		}
 		candidate := filepath.Join(parentDir, name)
 		_, err := os.Stat(candidate)
-		if os.IsNotExist(err) {
-			worktreePath = candidate
-			break
+		if err == nil {
+			continue
 		}
-		if err != nil {
+		if !os.IsNotExist(err) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to check path: " + err.Error()})
 			return
 		}
+		if req.Branch == "" && gitBranchExists(ctx, mainRoot, name) {
+			continue
+		}
+		worktreePath = candidate
+		if req.Branch != "" {
+			branchName = req.Branch
+		} else {
+			branchName = name
+		}
+		break
 	}
 	if worktreePath == "" {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "too many worktrees for today"})
 		return
 	}
 
-	// Fetch origin first (best-effort)
-	fetchCmd := exec.Command("git", "fetch", "origin")
+	// Fetch origin first (best-effort, bounded so unreachable remotes or
+	// credential prompts cannot hang worktree creation).
+	fetchCtx, cancel := context.WithTimeout(ctx, gitFetchWorktreeTimeout)
+	fetchCmd := exec.CommandContext(fetchCtx, "git", "fetch", "origin")
 	fetchCmd.Dir = mainRoot
-	fetchCmd.Run() // ignore errors
+	fetchCmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	fetchCmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	fetchCmd.Cancel = func() error { return syscall.Kill(-fetchCmd.Process.Pid, syscall.SIGTERM) }
+	fetchCmd.WaitDelay = time.Second
+	if err := fetchCmd.Run(); err != nil && fetchCmd.Process != nil {
+		stopProcessGroup(fetchCmd.Process.Pid)
+	}
+	cancel()
 
-	// Determine the branch name from the worktree path
-	branchName := filepath.Base(worktreePath)
-
-	// Create the worktree with a new branch based on origin/main (or HEAD)
-	base := "HEAD"
-	checkCmd := exec.Command("git", "rev-parse", "--verify", "origin/main")
-	checkCmd.Dir = mainRoot
-	if err := checkCmd.Run(); err == nil {
-		base = "origin/main"
+	base, err := resolveWorktreeBase(ctx, mainRoot, req.Base)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
 	}
 
-	cmd := exec.Command("git", "worktree", "add", "-b", branchName, worktreePath, base)
+	cmd := exec.CommandContext(ctx, "git", "worktree", "add", "-b", branchName, worktreePath, base)
 	cmd.Dir = mainRoot
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -1303,7 +1383,7 @@ func (s *Server) handleGitCreateWorktree(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]string{"path": worktreePath})
+	writeJSON(w, http.StatusOK, map[string]string{"path": worktreePath, "branch": branchName})
 }
 
 // GitGraphCommit is a single commit node in the graph view.

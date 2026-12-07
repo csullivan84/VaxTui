@@ -18,11 +18,11 @@ import (
 const readOnlyHelperArg = "readonly-exec"
 
 // readOnlyArgv runs argv through this binary's helper, which lets it
-// write only readOnlyWritable. Landlock grants by path and cannot deny a
-// directory inside a granted one, so a working directory inside one is
-// refused. Landlock does not stop connections to the Shelley server.
-func readOnlyArgv(argv []string, wd, exitPath string, env ShelleyEnv) ([]string, error) {
-	writable := readOnlyWritable()
+// write only readOnlyWritable(privateTmp) — never blanket /tmp or
+// ~/.config/shelley. Landlock grants by path and cannot deny a directory
+// inside a granted one, so a working directory inside one is refused.
+func readOnlyArgv(argv []string, wd, exitPath, privateTmp string, env ShelleyEnv) ([]string, error) {
+	writable := readOnlyWritable(privateTmp)
 	wd = realPath(wd)
 	if i := slices.IndexFunc(writable, func(d string) bool { return within(wd, d) }); i >= 0 {
 		return nil, fmt.Errorf("read-only bash cannot keep %s read-only: it is inside %s, which commands may write", wd, writable[i])
@@ -59,6 +59,27 @@ func ReadOnlyHelperMain() {
 	)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "read-only bash needs Landlock (Linux 6.2 or later): %v\n", err)
+		os.Exit(126)
+	}
+	// Stack tighter restrictions where the kernel's Landlock ABI supports them:
+	// - V4+: block TCP bind/connect (prevents reaching the Shelley HTTP port)
+	// - V6+: scope signals and abstract UNIX sockets to this sandbox domain
+	// - V9+: restrict pathname UNIX domain sockets (blocks Shelley's UNIX socket)
+	//   and V5+ device ioctl (preserving ioctl on /dev).
+	if err := landlock.V4.BestEffort().RestrictNet(); err != nil {
+		fmt.Fprintf(os.Stderr, "read-only bash Landlock network restriction failed: %v\n", err)
+		os.Exit(126)
+	}
+	if err := landlock.V6.BestEffort().RestrictScoped(); err != nil {
+		fmt.Fprintf(os.Stderr, "read-only bash Landlock IPC scope restriction failed: %v\n", err)
+		os.Exit(126)
+	}
+	if err := landlock.V9.BestEffort().RestrictPaths(
+		landlock.RODirs("/"),
+		landlock.RWDirs(writable...).WithRefer().IgnoreIfMissing(),
+		landlock.RWDirs("/dev").WithIoctlDev().IgnoreIfMissing(),
+	); err != nil {
+		fmt.Fprintf(os.Stderr, "read-only bash Landlock unix-socket restriction failed: %v\n", err)
 		os.Exit(126)
 	}
 	path, err := exec.LookPath(argv[0])

@@ -337,3 +337,35 @@ func TestReadCodeSearchCallerCancellation(t *testing.T) {
 		t.Fatalf("caller cancellation was swallowed: %v", err)
 	}
 }
+
+func TestReadCodeLongLine(t *testing.T) {
+	dir := t.TempDir()
+	// Line 2 is >128KB (exceeds bufio.Scanner's 64KB default limit) and has a
+	// multi-byte UTF-8 character straddling the 1200-byte clip boundary.
+	hugeLine := strings.Repeat("a", 1199) + "日" + strings.Repeat("b", 130*1024)
+	readCodeTestWrite(t, dir, "huge.txt", "before\n"+hugeLine+"\nafter\n")
+
+	out := readCodeTestRun(t, t.Context(), dir, readCodeInput{
+		Reads: []readCodeReadRequest{{Path: "huge.txt", From: 1, To: 3}},
+	})
+	if out.Error != nil {
+		t.Fatalf("reading file with >128KB line failed: %v", out.Error)
+	}
+	text := readCodeTestText(out)
+	for _, want := range []string{"1 │ before", "2 │ ", "[line clipped]", "3 │ after", "Result incomplete"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q in output:\n%s", want, text)
+		}
+	}
+
+	// Skipping a >128KB line before req.From must also succeed.
+	skipOut := readCodeTestRun(t, t.Context(), dir, readCodeInput{
+		Reads: []readCodeReadRequest{{Path: "huge.txt", From: 3, To: 3}},
+	})
+	if skipOut.Error != nil {
+		t.Fatalf("skipping >128KB line failed: %v", skipOut.Error)
+	}
+	if got := readCodeTestText(skipOut); !strings.Contains(got, "3 │ after") || strings.Contains(got, "[line clipped]") {
+		t.Fatalf("unexpected output when skipping huge line:\n%s", got)
+	}
+}

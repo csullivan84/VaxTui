@@ -1,7 +1,9 @@
 package exescroll
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -20,8 +22,13 @@ const (
 	messageAttach = 3
 	messageDetach = 4
 
+	replayScreen     = 1
 	replayScrollback = 2
 	maxFrame         = 4 * 1024 * 1024
+
+	snapshotInitialTimeout = 500 * time.Millisecond
+	snapshotDrainTimeout   = 25 * time.Millisecond
+	clearScreenPreamble    = "\x1bc\x1b[3J"
 )
 
 // MessageKind identifies output and command-exit events from a session.
@@ -105,6 +112,56 @@ func (c *Client) SendResize(cols, rows uint16) error {
 func (c *Client) Close() error {
 	_ = c.writeFrame(messageDetach, nil)
 	return c.conn.Close()
+}
+
+// Snapshot attaches briefly to an exe-scroll session without resizing its PTY,
+// reads the replayed visible screen bytes, and detaches.
+func Snapshot(socket string) ([]byte, error) {
+	conn, err := sockdial.Dial(socket, snapshotInitialTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("exe-scroll: snapshot: %w", err)
+	}
+	defer conn.Close()
+	return snapshotConn(conn)
+}
+
+func snapshotConn(conn net.Conn) ([]byte, error) {
+	client := &Client{conn: conn}
+	_ = conn.SetWriteDeadline(time.Now().Add(snapshotInitialTimeout))
+	if err := client.writeFrame(messageAttach, []byte{replayScreen}); err != nil {
+		return nil, err
+	}
+	if err := client.writeFrame(messageDetach, nil); err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	_ = conn.SetReadDeadline(time.Now().Add(snapshotInitialTimeout))
+	for {
+		typ, payload, err := readFrame(conn)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return out.Bytes(), nil
+			}
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() && out.Len() > 0 {
+				return out.Bytes(), nil
+			}
+			return nil, err
+		}
+		if typ != messageData {
+			continue
+		}
+		if out.Len()+len(payload) > maxFrame {
+			out.Write(payload[:maxFrame-out.Len()])
+			return out.Bytes(), nil
+		}
+		out.Write(payload)
+		// exe-scroll writes a 6-byte clear-screen preamble followed by the
+		// rendered screen; once body bytes arrive, tighten the drain deadline.
+		if out.Len() > len(clearScreenPreamble) {
+			_ = conn.SetReadDeadline(time.Now().Add(snapshotDrainTimeout))
+		}
+	}
 }
 
 func (c *Client) writeFrame(typ byte, payload []byte) error {

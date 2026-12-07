@@ -23,7 +23,7 @@ const readOnlyBashDescription = `Executes shell commands via bash --login -c, re
 Shell state (cwd, variables, aliases) does not persist; commands start in the working directory.
 
 This bash is read-only: commands can write only temp and cache directories
-($TMPDIR, /tmp and the user cache), so builds and tests that write into the
+($TMPDIR and the user cache), so builds and tests that write into the
 working directory fail; say so in your findings. Every command runs in the
 foreground until it exits; anything it leaves running is stopped. Do not
 stop or signal processes you did not start, and do not touch
@@ -54,9 +54,9 @@ func (b *BashTool) readOnlyTool() *llm.Tool {
 }
 
 // sandbox makes cmd, a job wrapper about to start in wd that records its
-// exit status in exitPath, run read-only.
-func (b *BashTool) sandbox(cmd *exec.Cmd, wd, exitPath string) error {
-	args, err := readOnlyArgv(cmd.Args, wd, exitPath, b.Env)
+// exit status in exitPath, run read-only with its own private temp dir.
+func (b *BashTool) sandbox(cmd *exec.Cmd, wd, exitPath, privateTmp string) error {
+	args, err := readOnlyArgv(cmd.Args, wd, exitPath, privateTmp, b.Env)
 	if err != nil {
 		return err
 	}
@@ -66,19 +66,36 @@ func (b *BashTool) sandbox(cmd *exec.Cmd, wd, exitPath string) error {
 	}
 	cmd.Path, cmd.Args = path, args
 	env := slices.DeleteFunc(cmd.Env, func(kv string) bool {
-		return strings.HasPrefix(kv, "SHELLEY_URL=") || strings.HasPrefix(kv, "SHELLEY_PORT=") || strings.HasPrefix(kv, "SHELLEY_SOCKET=")
+		return strings.HasPrefix(kv, "SHELLEY_URL=") ||
+			strings.HasPrefix(kv, "SHELLEY_PORT=") ||
+			strings.HasPrefix(kv, "SHELLEY_SOCKET=") ||
+			strings.HasPrefix(kv, "TMPDIR=") ||
+			strings.HasPrefix(kv, "TEMP=") ||
+			strings.HasPrefix(kv, "TMP=")
 	})
+	if privateTmp != "" {
+		env = append(env, "TMPDIR="+privateTmp)
+	}
 	cmd.Env = append(env, "GIT_OPTIONAL_LOCKS=0") // git status would write index.lock
 	return nil
 }
 
-// readOnlyWritable is where a read-only command may write: the temp
-// directories, the user cache (build caches) and /dev, with symlinks
-// resolved, since both sandboxes match real paths.
-func readOnlyWritable() []string {
-	dirs := []string{os.TempDir(), "/tmp", "/dev"}
-	if runtime.GOOS == "darwin" {
-		dirs = append(dirs, "/private/var/folders") // the per-user temp and cache folders
+// readOnlyWritable is where a read-only command may write: on Linux, only the
+// job's private temp directory, the user cache (build caches), and /dev — never
+// blanket /tmp (so sibling shelley-jobs logs and other /tmp files cannot be
+// overwritten). Symlinks are resolved since both sandboxes match real paths.
+func readOnlyWritable(privateTmp string) []string {
+	var dirs []string
+	if privateTmp != "" {
+		dirs = append(dirs, privateTmp)
+	}
+	if runtime.GOOS == "linux" {
+		dirs = append(dirs, "/dev")
+	} else {
+		dirs = append(dirs, os.TempDir(), "/tmp", "/dev")
+		if runtime.GOOS == "darwin" {
+			dirs = append(dirs, "/private/var/folders") // the per-user temp and cache folders
+		}
 	}
 	if cache, err := os.UserCacheDir(); err == nil {
 		dirs = append(dirs, cache)

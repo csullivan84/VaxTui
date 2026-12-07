@@ -2,6 +2,7 @@ package claudetool
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
@@ -64,20 +65,35 @@ type SubagentDB interface {
 	GetOrCreateSubagentConversation(ctx context.Context, slug, parentID, cwd string) (conversationID, actualSlug string, err error)
 }
 
+// SubagentInfo summarizes a delegated subagent conversation.
+type SubagentInfo struct {
+	Slug           string `json:"slug"`
+	ConversationID string `json:"conversation_id"`
+	Working        bool   `json:"working"`
+	LastReply      string `json:"last_reply,omitempty"`
+}
+
+// SubagentController is an optional interface for listing and cancelling
+// subagent conversations directly through the subagent tool.
+type SubagentController interface {
+	ListSubagents(ctx context.Context, parentConversationID string) ([]SubagentInfo, error)
+	CancelSubagent(ctx context.Context, parentConversationID, slug string) (string, error)
+}
+
 // SubagentTool provides the ability to spawn and interact with subagent conversations.
 type SubagentTool struct {
 	DB                   SubagentDB
 	ParentConversationID string
 	WorkingDir           *MutableWorkingDir
 	Runner               SubagentRunner
+	Controller           SubagentController
 	AvailableModels      []AvailableModel // Models the agent can choose from
 	// ParentReasoning is the parent conversation's user-facing reasoning level
 	// (one of "off", "minimal", "low", "medium", "high", "xhigh", "max",
 	// or "" for the service default). Subagents inherit this when the "reasoning"
 	// parameter is not specified.
 	ParentReasoning string
-	// DBPath is the Shelley database, named in the description's query
-	// for listing subagents.
+	// DBPath is the Shelley database path (retained on ToolSetConfig).
 	DBPath    string
 	slugLocks sync.Map // map[string]*sync.Mutex
 }
@@ -91,12 +107,14 @@ func (s *SubagentTool) lockSlug(slug string) func() {
 
 const subagentName = "subagent"
 
-// subagentListQuery lists the conversation's delegated subagents with their
-// working state and latest reply. Workers and /btw readers have a kind; a
-// distilled conversation's source is a user-initiated child.
-const subagentListQuery = `SELECT slug, agent_working, (SELECT json_extract(c.value, '$.Text') FROM messages m, json_each(m.llm_data, '$.Content') c WHERE m.conversation_id = s.conversation_id AND m.type = 'agent' AND json_extract(c.value, '$.Type') = 2 ORDER BY m.sequence_id DESC, c.key DESC LIMIT 1) AS last_reply FROM conversations s WHERE parent_conversation_id = '$SHELLEY_CONVERSATION_ID' AND NOT user_initiated AND json_extract(conversation_options, '$.kind') IS NULL`
-
 func (s *SubagentTool) description() string {
+	inspect := `To list your subagents and whether each is working:
+shelley client subagents "$SHELLEY_CONVERSATION_ID"`
+	if s.Controller != nil {
+		inspect = `To list your subagents, whether each is working, and its latest reply, call
+this tool with action "list". To stop a running subagent, call this tool with
+action "cancel" and its slug.`
+	}
 	return `Delegate tasks to independent conversations, including parallel or
 output-heavy work whose details should not fill your context.
 
@@ -107,8 +125,7 @@ The tool returns immediately; the subagent works in the background and reports
 back with messages. Its messages will wake you, so end your turn rather than
 checking on subagents.
 
-To list your subagents, whether each is working, and its latest reply:
-sqlite3 -json "` + s.DBPath + `" "` + subagentListQuery + `"
+` + inspect + `
 
 Subagents do not inherit your conversation. When writing prompts for subagents,
 convey intent, nuance, and operational details — not just prescriptive instructions.
@@ -149,10 +166,22 @@ func (s *SubagentTool) subagentInputSchema() string {
       "enum": [%s]
     }`, strings.Join(reasoningEnum, ", "))
 
+	actionProp := ""
+	requiredClause := `
+  "required": ["slug", "prompt"],`
+	if s.Controller != nil {
+		actionProp = `
+    "action": {
+      "type": "string",
+      "description": "Action to perform (default: 'send'). Use 'list' to inspect subagents, 'cancel' to stop a running subagent by slug, or 'send' to start or message one.",
+      "enum": ["send", "list", "cancel"]
+    },`
+		requiredClause = ""
+	}
+
 	return fmt.Sprintf(`{
-  "type": "object",
-  "required": ["slug", "prompt"],
-  "properties": {
+  "type": "object",%s
+  "properties": {%s
     "slug": {
       "type": "string",
       "description": "A short identifier for this subagent (e.g., 'research-api', 'test-runner')"
@@ -162,12 +191,13 @@ func (s *SubagentTool) subagentInputSchema() string {
       "description": "The message to send to the subagent. If it is still working, it receives the message during its current turn without being interrupted."
     }%s%s
   }
-}`, modelProp, reasoningProp)
+}`, requiredClause, actionProp, modelProp, reasoningProp)
 }
 
 type subagentInput struct {
-	Slug      string `json:"slug"`
-	Prompt    string `json:"prompt"`
+	Action    string `json:"action,omitempty"`
+	Slug      string `json:"slug,omitempty"`
+	Prompt    string `json:"prompt,omitempty"`
 	Model     string `json:"model,omitempty"`
 	Reasoning string `json:"reasoning,omitempty"`
 }
@@ -183,6 +213,68 @@ func (s *SubagentTool) Tool() *llm.Tool {
 }
 
 func (s *SubagentTool) run(ctx context.Context, req subagentInput) llm.ToolOut {
+	action := req.Action
+	if action == "" {
+		action = "send"
+	}
+	switch action {
+	case "list":
+		return s.runList(ctx)
+	case "cancel":
+		return s.runCancel(ctx, req)
+	case "send":
+		return s.runSend(ctx, req)
+	default:
+		return llm.ErrorfToolOut("unknown action %q; expected send, list, or cancel", action)
+	}
+}
+
+func (s *SubagentTool) runList(ctx context.Context) llm.ToolOut {
+	if s.Controller == nil {
+		return llm.ErrorfToolOut("subagent list is not available")
+	}
+	subs, err := s.Controller.ListSubagents(ctx, s.ParentConversationID)
+	if err != nil {
+		return llm.ErrorfToolOut("list subagents: %w", err)
+	}
+	if subs == nil {
+		subs = []SubagentInfo{}
+	}
+	data, err := json.Marshal(subs)
+	if err != nil {
+		return llm.ErrorfToolOut("marshal subagents: %w", err)
+	}
+	return llm.ToolOut{LLMContent: llm.TextContent(string(data))}
+}
+
+func (s *SubagentTool) runCancel(ctx context.Context, req subagentInput) llm.ToolOut {
+	if s.Controller == nil {
+		return llm.ErrorfToolOut("subagent cancel is not available")
+	}
+	if req.Slug == "" {
+		return llm.ErrorfToolOut("slug is required")
+	}
+	req.Slug = sanitizeSlug(req.Slug)
+	if req.Slug == "" {
+		return llm.ErrorfToolOut("slug must contain alphanumeric characters")
+	}
+	unlockSlug := s.lockSlug(req.Slug)
+	defer unlockSlug()
+
+	msg, err := s.Controller.CancelSubagent(ctx, s.ParentConversationID, req.Slug)
+	if err != nil {
+		return llm.ErrorfToolOut("cancel subagent %q: %w", req.Slug, err)
+	}
+	if msg == "" {
+		msg = fmt.Sprintf("Cancelled subagent '%s'.", req.Slug)
+	}
+	return llm.ToolOut{
+		LLMContent: llm.TextContent(msg),
+		Display:    SubagentDisplayData{Slug: req.Slug},
+	}
+}
+
+func (s *SubagentTool) runSend(ctx context.Context, req subagentInput) llm.ToolOut {
 	// Validate slug
 	if req.Slug == "" {
 		return llm.ErrorfToolOut("slug is required")

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -217,7 +216,7 @@ func (s *Server) conversationExists(ctx context.Context, conversationID *string)
 	if conversationID == nil || *conversationID == "" {
 		return true, nil
 	}
-	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
+	err := s.db.Queries(ctx, func(q *generated.Queries) error {
 		_, err := q.GetConversation(ctx, *conversationID)
 		return err
 	})
@@ -293,6 +292,14 @@ func decodeCloseMode(r *http.Request) (bool, error) {
 // --- Presentation ---
 
 func (s *Server) herdToAPI(ctx context.Context, h generated.Herd, withMembers bool) (herdAPI, error) {
+	rows, err := s.listHerdMemberRows(ctx, h.ID)
+	if err != nil {
+		return herdAPI{}, err
+	}
+	return s.herdToAPIWithMembers(ctx, h, rows, withMembers), nil
+}
+
+func (s *Server) herdToAPIWithMembers(ctx context.Context, h generated.Herd, rows []generated.HerdMember, withMembers bool) herdAPI {
 	api := herdAPI{
 		ID:             h.ID,
 		Name:           h.Name,
@@ -304,15 +311,15 @@ func (s *Server) herdToAPI(ctx context.Context, h generated.Herd, withMembers bo
 		CreatedAt:      h.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:      h.UpdatedAt.UTC().Format(time.RFC3339),
 	}
-	members, err := s.listMemberAPIs(ctx, h.ID, withMembers)
-	if err != nil {
-		return api, err
+	members := make([]herdMemberAPI, 0, len(rows))
+	for _, row := range rows {
+		members = append(members, s.memberToAPIWithOutput(ctx, row, withMembers))
 	}
 	api.Summary = summarizeMembers(members)
 	if withMembers {
 		api.Members = members
 	}
-	return api, nil
+	return api
 }
 
 func summarizeMembers(members []herdMemberAPI) herdSummaryAPI {
@@ -340,13 +347,18 @@ func summarizeMembers(members []herdMemberAPI) herdSummaryAPI {
 	return sum
 }
 
-func (s *Server) listMemberAPIs(ctx context.Context, herdID string, includeOutput bool) ([]herdMemberAPI, error) {
+func (s *Server) listHerdMemberRows(ctx context.Context, herdID string) ([]generated.HerdMember, error) {
 	var rows []generated.HerdMember
-	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
+	err := s.db.Queries(ctx, func(q *generated.Queries) error {
 		var err error
 		rows, err = q.ListHerdMembers(ctx, herdID)
 		return err
 	})
+	return rows, err
+}
+
+func (s *Server) listMemberAPIs(ctx context.Context, herdID string, includeOutput bool) ([]herdMemberAPI, error) {
+	rows, err := s.listHerdMemberRows(ctx, herdID)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +404,7 @@ func (s *Server) memberToAPIWithOutput(ctx context.Context, m generated.HerdMemb
 			}
 			api.AgeSeconds = &age
 			if includeOutput {
-				api.RecentOutput = recentTerminalOutput(sess.LogFile)
+				api.RecentOutput = s.terminals.RecentOutput(sess)
 			}
 		} else if m.DesiredState == "open" || m.TerminalID != nil {
 			// Expected a terminal but it is gone.
@@ -438,81 +450,37 @@ func (s *Server) conversationAttention(ctx context.Context, conversationID strin
 	return conv.Slug, "quiet"
 }
 
-func recentTerminalOutput(logFile string) string {
-	if logFile == "" {
-		return ""
-	}
-	f, err := os.Open(logFile)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.Size() == 0 {
-		return ""
-	}
-	const tailBytes int64 = 4096
-	start := info.Size() - tailBytes
-	if start < 0 {
-		start = 0
-	}
-	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		return ""
-	}
-	data, err := io.ReadAll(io.LimitReader(f, tailBytes))
-	if err != nil || len(data) == 0 {
-		return ""
-	}
-	text := string(data)
-	// Strip most control characters except newline/tab.
-	var b strings.Builder
-	for _, r := range text {
-		if r == '\n' || r == '\t' || (r >= 32 && r != 127) {
-			b.WriteRune(r)
-		} else {
-			b.WriteByte(' ')
-		}
-	}
-	lines := strings.Split(b.String(), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(lines[i])
-		if line != "" {
-			if len(line) > 160 {
-				return line[len(line)-160:]
-			}
-			return line
-		}
-	}
-	return ""
-}
-
 // --- Handlers ---
 
 func (s *Server) handleListHerds(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	includeArchived := r.URL.Query().Get("archived") == "1" || r.URL.Query().Get("archived") == "true"
 	var rows []generated.Herd
-	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
+	var allMembers []generated.HerdMember
+	err := s.db.Queries(ctx, func(q *generated.Queries) error {
 		var err error
 		if includeArchived {
 			rows, err = q.ListHerds(ctx)
 		} else {
 			rows, err = q.ListActiveHerds(ctx)
 		}
+		if err != nil {
+			return err
+		}
+		allMembers, err = q.ListAllHerdMembers(ctx)
 		return err
 	})
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "list_failed", err.Error(), nil)
 		return
 	}
+	membersByHerd := make(map[string][]generated.HerdMember, len(rows))
+	for _, m := range allMembers {
+		membersByHerd[m.HerdID] = append(membersByHerd[m.HerdID], m)
+	}
 	out := make([]herdAPI, 0, len(rows))
 	for _, h := range rows {
-		api, err := s.herdToAPI(ctx, h, false)
-		if err != nil {
-			writeAPIError(w, http.StatusInternalServerError, "list_failed", err.Error(), nil)
-			return
-		}
-		out = append(out, api)
+		out = append(out, s.herdToAPIWithMembers(ctx, h, membersByHerd[h.ID], false))
 	}
 	// Sort: needs_user, working, then updated_at (already mostly by updated).
 	sortHerds(out)
@@ -601,7 +569,7 @@ func isUniqueNameErr(err error) bool {
 
 func (s *Server) loadHerd(ctx context.Context, herdID string) (generated.Herd, error) {
 	var h generated.Herd
-	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
+	err := s.db.Queries(ctx, func(q *generated.Queries) error {
 		var err error
 		h, err = q.GetHerd(ctx, herdID)
 		return err
@@ -822,7 +790,7 @@ func (s *Server) addLiveTerminalMember(w http.ResponseWriter, r *http.Request, h
 
 	// Existing membership?
 	var existing *generated.HerdMember
-	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
+	err := s.db.Queries(ctx, func(q *generated.Queries) error {
 		m, err := q.GetHerdMemberByTerminal(ctx, &tid)
 		if err == nil {
 			existing = &m
@@ -954,7 +922,7 @@ func (s *Server) addLiveTerminalMember(w http.ResponseWriter, r *http.Request, h
 
 func (s *Server) loadMember(ctx context.Context, herdID, memberID string) (generated.HerdMember, error) {
 	var m generated.HerdMember
-	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
+	err := s.db.Queries(ctx, func(q *generated.Queries) error {
 		var err error
 		m, err = q.GetHerdMember(ctx, memberID)
 		return err
@@ -1398,12 +1366,7 @@ func (s *Server) handleHerdOpenAll(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusConflict, "herd_archived", "archived herds cannot open members", map[string]any{"herd_id": herdID})
 		return
 	}
-	var members []generated.HerdMember
-	err = s.db.QueriesTx(ctx, func(q *generated.Queries) error {
-		var err error
-		members, err = q.ListHerdMembers(ctx, herdID)
-		return err
-	})
+	members, err := s.listHerdMemberRows(ctx, herdID)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "open_failed", err.Error(), map[string]any{"herd_id": herdID})
 		return
@@ -1435,12 +1398,7 @@ func (s *Server) handleHerdCloseAll(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, "bad_close_mode", err.Error(), map[string]any{"herd_id": herdID})
 		return
 	}
-	var members []generated.HerdMember
-	err = s.db.QueriesTx(ctx, func(q *generated.Queries) error {
-		var err error
-		members, err = q.ListHerdMembers(ctx, herdID)
-		return err
-	})
+	members, err := s.listHerdMemberRows(ctx, herdID)
 	if err != nil {
 		writeAPIError(w, http.StatusInternalServerError, "close_failed", err.Error(), map[string]any{"herd_id": herdID})
 		return

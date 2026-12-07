@@ -462,6 +462,63 @@ func TestAttachOrSpawnDoesNotRestartUnknownTerminal(t *testing.T) {
 	}
 }
 
+func TestHandleListHerdsBatchesMembersAcrossMultipleHerds(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	srv.terminals.SetSpawner(InProcessSpawner)
+
+	h1 := createTestHerd(t, srv, "alpha")
+	h2 := createTestHerd(t, srv, "beta")
+	h3 := createTestHerd(t, srv, "gamma-archived")
+
+	addRecipeMember(t, srv, h1, "m1", recipeAPI{Command: "bash", Cwd: t.TempDir(), Env: map[string]string{}})
+	addRecipeMember(t, srv, h1, "m2", recipeAPI{Command: "bash", Cwd: t.TempDir(), Env: map[string]string{}})
+	addRecipeMember(t, srv, h2, "m3", recipeAPI{Command: "bash", Cwd: t.TempDir(), Env: map[string]string{}})
+	addRecipeMember(t, srv, h3, "m4", recipeAPI{Command: "bash", Cwd: t.TempDir(), Env: map[string]string{}})
+
+	patchReq := httptest.NewRequest("PATCH", "/api/herds/"+h3, strings.NewReader(`{"lifecycle":"archived"}`))
+	patchReq.SetPathValue("herd_id", h3)
+	patchW := httptest.NewRecorder()
+	srv.handlePatchHerd(patchW, patchReq)
+	if patchW.Code != http.StatusOK {
+		t.Fatalf("archive herd: %d %s", patchW.Code, patchW.Body.String())
+	}
+
+	// Active-only list
+	w := httptest.NewRecorder()
+	srv.handleListHerds(w, httptest.NewRequest("GET", "/api/herds", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("list herds: %d %s", w.Code, w.Body.String())
+	}
+	var active []herdAPI
+	if err := json.Unmarshal(w.Body.Bytes(), &active); err != nil {
+		t.Fatal(err)
+	}
+	if len(active) != 2 {
+		t.Fatalf("want 2 active herds, got %d", len(active))
+	}
+	totals := map[string]int{}
+	for _, h := range active {
+		totals[h.Name] = h.Summary.Total
+	}
+	if totals["alpha"] != 2 || totals["beta"] != 1 {
+		t.Fatalf("unexpected member summaries: %+v", totals)
+	}
+
+	// Including archived
+	w = httptest.NewRecorder()
+	srv.handleListHerds(w, httptest.NewRequest("GET", "/api/herds?archived=1", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("list archived herds: %d %s", w.Code, w.Body.String())
+	}
+	var all []herdAPI
+	if err := json.Unmarshal(w.Body.Bytes(), &all); err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 3 {
+		t.Fatalf("want 3 herds with archived=1, got %d", len(all))
+	}
+}
+
 func createTestHerd(t *testing.T, srv *Server, name string) string {
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{"name": name, "default_command": "bash"})

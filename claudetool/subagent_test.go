@@ -393,3 +393,96 @@ func TestSubagentTool_ReasoningOverride_Invalid(t *testing.T) {
 		t.Errorf("expected error to mention invalid level, got %v", result.Error)
 	}
 }
+
+type mockSubagentController struct {
+	subs          []SubagentInfo
+	listErr       error
+	cancelMsg     string
+	cancelErr     error
+	lastCancelArg string
+}
+
+func (m *mockSubagentController) ListSubagents(_ context.Context, _ string) ([]SubagentInfo, error) {
+	return m.subs, m.listErr
+}
+
+func (m *mockSubagentController) CancelSubagent(_ context.Context, _, slug string) (string, error) {
+	m.lastCancelArg = slug
+	return m.cancelMsg, m.cancelErr
+}
+
+func TestSubagentTool_ListAndCancelActions(t *testing.T) {
+	ctrl := &mockSubagentController{
+		subs:      []SubagentInfo{{Slug: "worker-a", ConversationID: "c1", Working: true, LastReply: "in progress"}},
+		cancelMsg: "Cancelled worker-a.",
+	}
+	tool := &SubagentTool{
+		DB:                   newMockSubagentDB(),
+		ParentConversationID: "parent-123",
+		WorkingDir:           NewMutableWorkingDir("/tmp"),
+		Runner:               &mockSubagentRunner{response: "started"},
+		Controller:           ctrl,
+	}
+	llmTool := tool.Tool()
+
+	if !strings.Contains(string(llmTool.InputSchema), `"action"`) {
+		t.Fatalf("expected action in schema when Controller is set: %s", llmTool.InputSchema)
+	}
+	if !strings.Contains(llmTool.Description, `action "list"`) || !strings.Contains(llmTool.Description, `action "cancel"`) {
+		t.Fatalf("expected description to mention list and cancel actions:\n%s", llmTool.Description)
+	}
+
+	// List
+	out := llmTool.Run(t.Context(), json.RawMessage(`{"action":"list"}`))
+	if out.Error != nil {
+		t.Fatalf("list error: %v", out.Error)
+	}
+	var got []SubagentInfo
+	if err := json.Unmarshal([]byte(out.LLMContent[0].Text), &got); err != nil {
+		t.Fatalf("unmarshal list: %v", err)
+	}
+	if len(got) != 1 || got[0].Slug != "worker-a" || !got[0].Working {
+		t.Fatalf("list = %+v", got)
+	}
+
+	// Cancel
+	out = llmTool.Run(t.Context(), json.RawMessage(`{"action":"cancel","slug":"Worker A"}`))
+	if out.Error != nil {
+		t.Fatalf("cancel error: %v", out.Error)
+	}
+	if ctrl.lastCancelArg != "worker-a" {
+		t.Errorf("cancel slug = %q, want worker-a", ctrl.lastCancelArg)
+	}
+	if out.LLMContent[0].Text != "Cancelled worker-a." {
+		t.Errorf("cancel output = %q", out.LLMContent[0].Text)
+	}
+
+	// Default action (omitted) still sends
+	out = llmTool.Run(t.Context(), json.RawMessage(`{"slug":"worker-b","prompt":"go"}`))
+	if out.Error != nil {
+		t.Fatalf("default send error: %v", out.Error)
+	}
+
+	// Unknown action fails
+	out = llmTool.Run(t.Context(), json.RawMessage(`{"action":"bogus"}`))
+	if out.Error == nil {
+		t.Fatal("expected error for unknown action")
+	}
+
+	// Nil controller rejects list/cancel and describes shelley client subagents
+	noCtrl := (&SubagentTool{
+		DB:                   newMockSubagentDB(),
+		ParentConversationID: "parent-123",
+		WorkingDir:           NewMutableWorkingDir("/tmp"),
+		Runner:               &mockSubagentRunner{response: "ok"},
+	}).Tool()
+	if strings.Contains(noCtrl.Description, "sqlite3") || !strings.Contains(noCtrl.Description, "shelley client subagents") {
+		t.Errorf("unexpected description without controller:\n%s", noCtrl.Description)
+	}
+	if out := noCtrl.Run(t.Context(), json.RawMessage(`{"action":"list"}`)); out.Error == nil {
+		t.Fatal("expected error for list without controller")
+	}
+	if out := noCtrl.Run(t.Context(), json.RawMessage(`{"action":"cancel","slug":"a"}`)); out.Error == nil {
+		t.Fatal("expected error for cancel without controller")
+	}
+}

@@ -34,7 +34,7 @@ type workspaceRequest struct {
 
 func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
 	var workspaces []generated.Workspace
-	err := s.db.QueriesTx(r.Context(), func(q *generated.Queries) error {
+	err := s.db.Queries(r.Context(), func(q *generated.Queries) error {
 		var err error
 		workspaces, err = q.ListWorkspaces(r.Context())
 		return err
@@ -49,7 +49,7 @@ func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetWorkspace(w http.ResponseWriter, r *http.Request) {
 	slug := strings.ToLower(strings.TrimSpace(r.PathValue("slug")))
 	var workspace generated.Workspace
-	err := s.db.QueriesTx(r.Context(), func(q *generated.Queries) error {
+	err := s.db.Queries(r.Context(), func(q *generated.Queries) error {
 		var err error
 		workspace, err = q.GetWorkspaceBySlug(r.Context(), slug)
 		return err
@@ -225,7 +225,7 @@ func (s *Server) workspaceForTerminal(ctx context.Context, workspaceID, cwd stri
 		return generated.Workspace{}, errors.New("workspace_id is required for a new terminal")
 	}
 	var workspace generated.Workspace
-	err := s.db.QueriesTx(ctx, func(q *generated.Queries) error {
+	err := s.db.Queries(ctx, func(q *generated.Queries) error {
 		var err error
 		workspace, err = q.GetWorkspace(ctx, workspaceID)
 		return err

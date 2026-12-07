@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -271,6 +272,8 @@ func readCodeSearch(ctx context.Context, root *os.Root, dir string, req readCode
 	return truncated, nil
 }
 
+const readCodeMaxLineBytes = 1200
+
 func readCodeRead(root *os.Root, req readCodeReadRequest, add func(string) bool) (bool, error) {
 	if req.From < 1 || req.To < req.From || req.To-req.From >= 300 || req.To > 1000000 {
 		return false, fmt.Errorf("expected 1 <= from <= to <= 1000000, at most 300 lines")
@@ -291,21 +294,31 @@ func readCodeRead(root *os.Root, req readCodeReadRequest, add func(string) bool)
 		return false, err
 	}
 	defer f.Close()
-	scan := bufio.NewScanner(f)
+	r := bufio.NewReader(f)
 	truncated := false
 	line := 0
-	for line < req.To && scan.Scan() {
+	for line < req.To {
+		capture := line+1 >= req.From
+		raw, clipped, hasLine, hasNul, err := readCodeLine(r, capture, readCodeMaxLineBytes)
+		if err != nil {
+			return false, err
+		}
+		if !hasLine {
+			break
+		}
 		line++
-		if line < req.From {
+		if !capture {
 			continue
 		}
-		text := scan.Text()
-		if !utf8.ValidString(text) || strings.IndexByte(text, 0) >= 0 {
+		if hasNul || (!clipped && !utf8.Valid(raw)) || (clipped && !validUTF8Prefix(raw, readCodeMaxLineBytes)) {
 			return false, fmt.Errorf("source is not UTF-8 text")
 		}
-		if len(text) > 1200 {
-			text = strings.ToValidUTF8(text[:1200], "") + " … [line clipped]"
+		var text string
+		if clipped {
+			text = strings.ToValidUTF8(string(raw[:readCodeMaxLineBytes]), "") + " … [line clipped]"
 			truncated = true
+		} else {
+			text = string(raw)
 		}
 		row := fmt.Sprintf("  %d │ %s", line, text)
 		if line == req.From {
@@ -315,11 +328,72 @@ func readCodeRead(root *os.Root, req readCodeReadRequest, add func(string) bool)
 			return true, nil
 		}
 	}
-	if err := scan.Err(); err != nil {
-		return false, err
-	}
 	if line < req.From {
 		return false, fmt.Errorf("from line %d is past EOF (%d lines)", req.From, line)
 	}
 	return truncated, nil
+}
+
+// readCodeLine reads one line from r via ReadSlice without buffering unbounded
+// lines in RAM. When capture is false, bytes are discarded without allocating.
+// When capture is true, at most maxBytes+utf8.UTFMax bytes are retained so
+// UTF-8 validation and clipping remain accurate when a rune straddles maxBytes.
+func readCodeLine(r *bufio.Reader, capture bool, maxBytes int) (line []byte, clipped, hasLine, hasNul bool, err error) {
+	capLimit := maxBytes + utf8.UTFMax
+	if capture {
+		line = make([]byte, 0, min(capLimit, 256))
+	}
+	overflowed := false
+	sawData := false
+	for {
+		chunk, rerr := r.ReadSlice('\n')
+		hasNewline := rerr == nil
+		if len(chunk) > 0 {
+			sawData = true
+		}
+		if hasNewline && len(chunk) > 0 && chunk[len(chunk)-1] == '\n' {
+			chunk = chunk[:len(chunk)-1]
+		}
+		if capture {
+			if !hasNul && bytes.IndexByte(chunk, 0) >= 0 {
+				hasNul = true
+			}
+			if !overflowed && len(chunk) > 0 {
+				rem := capLimit - len(line)
+				if len(chunk) <= rem {
+					line = append(line, chunk...)
+				} else {
+					line = append(line, chunk[:rem]...)
+					overflowed = true
+				}
+			}
+		}
+		if rerr == bufio.ErrBufferFull {
+			continue
+		}
+		if rerr != nil && rerr != io.EOF {
+			return nil, false, false, false, rerr
+		}
+		if rerr == io.EOF && !sawData {
+			return nil, false, false, false, nil
+		}
+		if capture {
+			if hasNewline && !overflowed && len(line) > 0 && line[len(line)-1] == '\r' {
+				line = line[:len(line)-1]
+			}
+			clipped = overflowed || len(line) > maxBytes
+		}
+		return line, clipped, true, hasNul, nil
+	}
+}
+
+func validUTF8Prefix(b []byte, limit int) bool {
+	for i := 0; i < len(b) && i < limit; {
+		r, size := utf8.DecodeRune(b[i:])
+		if r == utf8.RuneError && size == 1 {
+			return false
+		}
+		i += size
+	}
+	return true
 }

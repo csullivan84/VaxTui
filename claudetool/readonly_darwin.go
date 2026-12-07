@@ -11,8 +11,8 @@ import (
 // lies inside one; writes to other jobs' files; signals to processes
 // outside the sandbox; and connections to the Shelley server's sockets and
 // port. exitPath is the job's own exit file, which its wrapper writes.
-func readOnlyArgv(argv []string, wd, exitPath string, env ShelleyEnv) ([]string, error) {
-	return append([]string{"/usr/bin/sandbox-exec", "-p", darwinReadOnlyProfile(readOnlyWritable(), realPath(wd), exitPath, env)}, argv...), nil
+func readOnlyArgv(argv []string, wd, exitPath, privateTmp string, env ShelleyEnv) ([]string, error) {
+	return append([]string{"/usr/bin/sandbox-exec", "-p", darwinReadOnlyProfile(readOnlyWritable(privateTmp), realPath(wd), exitPath, env)}, argv...), nil
 }
 
 func darwinReadOnlyProfile(writable []string, wd, exitPath string, env ShelleyEnv) string {

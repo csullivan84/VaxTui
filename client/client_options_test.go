@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -47,10 +48,10 @@ func TestToolOverridesFlag(t *testing.T) {
 }
 
 func TestBuildConversationOptions(t *testing.T) {
-	if options, err := buildConversationOptions("", nil, false, false); err != nil || options != nil {
+	if options, err := buildConversationOptions("", "", nil, false, false); err != nil || options != nil {
 		t.Fatalf("empty options = %#v, %v; want nil, nil", options, err)
 	}
-	options, err := buildConversationOptions("high", map[string]string{"bash": "off"}, true, true)
+	options, err := buildConversationOptions("fast", "high", map[string]string{"bash": "off"}, true, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +59,7 @@ func TestBuildConversationOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"tool_overrides":{"bash":"off"},"disable_all_tools":true,"thinking_level":"high","disable_notifications":true}`
+	want := `{"profile":"fast","tool_overrides":{"bash":"off"},"disable_all_tools":true,"thinking_level":"high","disable_notifications":true}`
 	if string(got) != want {
 		t.Fatalf("options JSON = %s, want %s", got, want)
 	}
@@ -292,4 +293,149 @@ func TestCollectConversationUsageIncludesDescendants(t *testing.T) {
 			t.Errorf("per_model missing %q: %+v", model, summary.PerModel)
 		}
 	}
+}
+
+func TestClientSubcommandsCancelForkSubagentsProfilesAndChatProfileSkill(t *testing.T) {
+	if argsEnv := os.Getenv("SHELLEY_CLIENT_SUBCMD_HELPER"); argsEnv != "" {
+		var args []string
+		if err := json.Unmarshal([]byte(argsEnv), &args); err != nil {
+			t.Fatal(err)
+		}
+		Run(args)
+		os.Exit(0)
+	}
+
+	var mu sync.Mutex
+	var gotChatBody map[string]any
+	var gotForkBody map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/conversations/new", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Shelley-Request") != "1" {
+			http.Error(w, "missing header", http.StatusForbidden)
+			return
+		}
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		gotChatBody = body
+		mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(map[string]any{"conversation_id": "conv-1"})
+	})
+	mux.HandleFunc("POST /api/conversation/{id}/cancel", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Shelley-Request") != "1" {
+			http.Error(w, "missing header", http.StatusForbidden)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"status": "cancelled", "cancelled_subagents": 2})
+	})
+	mux.HandleFunc("POST /api/conversation/{id}/fork", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Shelley-Request") != "1" {
+			http.Error(w, "missing header", http.StatusForbidden)
+			return
+		}
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		gotForkBody = body
+		mu.Unlock()
+		w.WriteHeader(http.StatusCreated)
+		json.NewEncoder(w).Encode(map[string]any{"conversation_id": "conv-forked", "slug": "orig-fork"})
+	})
+	mux.HandleFunc("GET /api/conversation/{id}/subagents", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode([]map[string]any{
+			{"conversation_id": "sub-1", "slug": "worker-1", "agent_working": true},
+		})
+	})
+	mux.HandleFunc("GET /api/profiles", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode([]map[string]any{
+			{"name": "default", "default": true, "model": "predictable"},
+			{"name": "fast", "default": false, "model": "claude-haiku"},
+		})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	runHelper := func(t *testing.T, args ...string) string {
+		t.Helper()
+		raw, err := json.Marshal(append([]string{"-url", srv.URL}, args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^TestClientSubcommandsCancelForkSubagentsProfilesAndChatProfileSkill$")
+		cmd.Env = append(os.Environ(), "SHELLEY_CLIENT_SUBCMD_HELPER="+string(raw))
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("args %v failed: %v\nstderr: %s", args, err, stderr.String())
+		}
+		return stdout.String()
+	}
+
+	t.Run("chat with profile and skills", func(t *testing.T) {
+		out := runHelper(t, "chat", "-p", "hi", "-profile", "fast", "-skill", "alpha", "-skill", "beta")
+		if !strings.Contains(out, `"conversation_id":"conv-1"`) {
+			t.Fatalf("stdout = %q", out)
+		}
+		mu.Lock()
+		chatBody := gotChatBody
+		mu.Unlock()
+		opts, _ := chatBody["conversation_options"].(map[string]any)
+		if opts["profile"] != "fast" {
+			t.Fatalf("conversation_options = %#v, want profile=fast", opts)
+		}
+		skills, _ := chatBody["skills"].([]any)
+		if !reflect.DeepEqual(skills, []any{"alpha", "beta"}) {
+			t.Fatalf("skills = %#v, want [alpha beta]", skills)
+		}
+	})
+
+	t.Run("cancel", func(t *testing.T) {
+		out := runHelper(t, "cancel", "conv-1")
+		if !strings.Contains(out, `"status":"cancelled"`) || !strings.Contains(out, `"cancelled_subagents":2`) {
+			t.Fatalf("cancel stdout = %q", out)
+		}
+	})
+
+	t.Run("fork with seq", func(t *testing.T) {
+		out := runHelper(t, "fork", "-seq", "5", "conv-1")
+		if !strings.Contains(out, `"conversation_id":"conv-forked"`) {
+			t.Fatalf("fork stdout = %q", out)
+		}
+		mu.Lock()
+		forkBody := gotForkBody
+		mu.Unlock()
+		if forkBody["sequence_id"] != float64(5) {
+			t.Fatalf("fork body = %#v, want sequence_id=5", forkBody)
+		}
+	})
+
+	t.Run("fork with message", func(t *testing.T) {
+		out := runHelper(t, "fork", "-message", "msg-9", "conv-1")
+		if !strings.Contains(out, `"conversation_id":"conv-forked"`) {
+			t.Fatalf("fork stdout = %q", out)
+		}
+		mu.Lock()
+		forkBody := gotForkBody
+		mu.Unlock()
+		if forkBody["message_id"] != "msg-9" {
+			t.Fatalf("fork body = %#v, want message_id=msg-9", forkBody)
+		}
+	})
+
+	t.Run("subagents", func(t *testing.T) {
+		out := runHelper(t, "subagents", "conv-1")
+		if !strings.Contains(out, `"conversation_id":"sub-1"`) || !strings.Contains(out, `"agent_working":true`) {
+			t.Fatalf("subagents stdout = %q", out)
+		}
+	})
+
+	t.Run("profiles", func(t *testing.T) {
+		out := runHelper(t, "profiles")
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		if len(lines) != 2 || !strings.Contains(out, `"name":"default"`) || !strings.Contains(out, `"name":"fast"`) {
+			t.Fatalf("profiles stdout = %q", out)
+		}
+	})
 }

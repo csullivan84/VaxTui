@@ -197,8 +197,10 @@ func (db *DB) Migrate(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("failed to load executed migrations: %w", err)
 		}
-	} else if !errors.Is(err, sql.ErrNoRows) {
+	} else if errors.Is(err, sql.ErrNoRows) {
 		slog.Info("migrations table not found, running all migrations")
+	} else {
+		return fmt.Errorf("check migrations table: %w", err)
 	}
 
 	for _, m := range migrations {
