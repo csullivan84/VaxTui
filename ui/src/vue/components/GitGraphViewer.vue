@@ -11,7 +11,16 @@
                     `canOpenDiff` prop, mirroring the optional React callback) -->
 <template>
   <div v-if="isOpen" class="diff-viewer-overlay" @click="emit('close')">
-    <div class="diff-viewer-container git-graph-container" @click.stop>
+    <div
+      ref="dialogRef"
+      class="diff-viewer-container git-graph-container"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Git graph"
+      tabindex="-1"
+      @click.stop
+      @keydown="onDialogKeydown"
+    >
       <div class="git-graph-toolbar">
         <div
           class="git-graph-scope"
@@ -84,7 +93,7 @@
               :class="`git-graph-row${c.hash === selected ? ' git-graph-row-selected' : ''}`"
               :style="{ height: `${ROW_H}px` }"
               role="listitem"
-              tabindex="0"
+              :tabindex="c.hash === selected || (!selected && i === 0) ? 0 : -1"
               :aria-label="`Commit ${c.shortHash || c.hash.slice(0, 7)}: ${c.subject}`"
               @click="selectCommit(c.hash)"
               @keydown="onCommitRowKeydown($event, c.hash)"
@@ -93,6 +102,7 @@
               <span class="git-graph-hash">{{ c.shortHash }}</span>
               <svg
                 class="git-graph-svg"
+                aria-hidden="true"
                 :width="rowWidth(i)"
                 :height="ROW_H"
                 :style="{ width: `${rowWidth(i)}px`, height: `${ROW_H}px` }"
@@ -184,7 +194,8 @@
           </div>
           <div
             :class="`git-graph-detail${sheetOpen ? ' git-graph-detail-sheet-open' : ''}`"
-            role="dialog"
+            :role="sheetOpen && !isDesktop ? 'dialog' : 'region'"
+            :aria-modal="sheetOpen && !isDesktop ? 'true' : undefined"
             aria-label="Commit details"
             :style="isDesktop ? { width: `${detailWidth}px` } : undefined"
           >
@@ -330,6 +341,12 @@
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { api } from "../../services/api";
 import { announceA11y } from "../../services/a11yAnnouncer";
+import {
+  isTopModal,
+  popModalEscape,
+  pushModalEscape,
+  trapFocusOnTab,
+} from "../composables/modalEscapeStack";
 import type { GitGraphResponse, GitCommitDetail } from "../../types";
 import CommitTourAction from "./CommitTourAction.vue";
 import GitRepoPicker from "./GitRepoPicker.vue";
@@ -420,6 +437,7 @@ onUnmounted(() => {
   else mq.removeListener(onMqChange);
 });
 
+const dialogRef = ref<HTMLDivElement | null>(null);
 const bodyRef = ref<HTMLDivElement | null>(null);
 let isDragging = false;
 function onDividerMouseDown(e: MouseEvent) {
@@ -597,23 +615,36 @@ function onCommitRowKeydown(event: KeyboardEvent, hash: string) {
   selectCommit(hash);
 }
 
-// Esc handling (React effect on [isOpen, covered, onClose, sheetOpen]).
-function onEscKey(e: KeyboardEvent) {
-  if (e.key === "Escape") {
-    // If the mobile bottom sheet is open, close it first instead of tearing
-    // down the whole viewer.
-    if (sheetOpen.value && window.matchMedia("(max-width: 768px)").matches) {
-      sheetOpen.value = false;
-      return;
-    }
-    emit("close");
+// Esc handling + focus trap via the shared modal Escape stack.
+function handleEscape() {
+  // If the mobile bottom sheet is open, close it first instead of tearing
+  // down the whole viewer.
+  if (sheetOpen.value && window.matchMedia("(max-width: 768px)").matches) {
+    sheetOpen.value = false;
+    return;
   }
+  emit("close");
 }
+
+function onDialogKeydown(e: KeyboardEvent) {
+  if (isTopModal(handleEscape)) trapFocusOnTab(dialogRef.value, e);
+}
+
 watch(
-  [() => props.isOpen, () => props.covered],
-  ([open, covered]) => {
-    window.removeEventListener("keydown", onEscKey);
-    if (open && !covered) window.addEventListener("keydown", onEscKey);
+  () => props.isOpen,
+  (open) => {
+    popModalEscape(handleEscape);
+    if (open) {
+      pushModalEscape(handleEscape, {
+        shouldHandle: () => !props.covered,
+        container: () => dialogRef.value,
+      });
+      void nextTick(() => {
+        if (dialogRef.value && !dialogRef.value.contains(document.activeElement)) {
+          dialogRef.value.focus();
+        }
+      });
+    }
   },
   { immediate: true },
 );
@@ -621,22 +652,29 @@ watch(
 // Arrow/j/k/Enter navigation (React effect on
 // [isOpen, commits, selected, selectCommit, onOpenDiff, cwd]).
 function onNavKey(e: KeyboardEvent) {
-  if (e.defaultPrevented) return;
+  if (e.defaultPrevented || !isTopModal(handleEscape)) return;
   const target = e.target;
   if (target instanceof Element) {
     if (target.closest("input, textarea, select")) return;
     if (e.key === "Enter" && target.closest("a, button")) return;
   }
   if (!commits.value.length) return;
+  const focusWasInList = target instanceof Element && target.closest(".git-graph-list") !== null;
   const idx = commits.value.findIndex((c) => c.hash === selected.value);
   if (e.key === "ArrowDown" || e.key === "j") {
     e.preventDefault();
     const next = commits.value[Math.min(commits.value.length - 1, Math.max(0, idx + 1))];
-    if (next) selectCommit(next.hash);
+    if (next) {
+      selectCommit(next.hash);
+      if (focusWasInList) void nextTick(() => rowRefs.get(next.hash)?.focus());
+    }
   } else if (e.key === "ArrowUp" || e.key === "k") {
     e.preventDefault();
     const prev = commits.value[Math.max(0, idx - 1)];
-    if (prev) selectCommit(prev.hash);
+    if (prev) {
+      selectCommit(prev.hash);
+      if (focusWasInList) void nextTick(() => rowRefs.get(prev.hash)?.focus());
+    }
   } else if (e.key === "Enter" && selected.value && props.canOpenDiff) {
     e.preventDefault();
     emit("open-diff", selected.value, cwd.value);
@@ -651,7 +689,7 @@ watch(
   { immediate: true },
 );
 onUnmounted(() => {
-  window.removeEventListener("keydown", onEscKey);
+  popModalEscape(handleEscape);
   window.removeEventListener("keydown", onNavKey);
 });
 

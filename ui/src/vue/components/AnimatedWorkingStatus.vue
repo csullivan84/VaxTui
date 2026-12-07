@@ -1,6 +1,6 @@
 <!-- Working text yields to controls based on its allocated width, not the viewport. -->
 <template>
-  <span class="status-message animated-working" role="status">
+  <span class="status-message animated-working">
     <span class="sr-only">Agent working...</span>
     <span
       v-for="(char, idx) in chars"

@@ -13,11 +13,21 @@
        cwd-change        -> onCwdChange(cwd) -->
 <template>
   <div v-if="isOpen" class="diff-viewer-overlay">
-    <div ref="containerRef" class="diff-viewer-container">
+    <div
+      ref="containerRef"
+      class="diff-viewer-container"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Diff viewer"
+      tabindex="-1"
+      @keydown="onDialogKeydown"
+    >
       <!-- Toast notifications -->
       <div
         v-if="saveStatus !== 'idle'"
         :class="`diff-viewer-toast diff-viewer-toast-${saveStatus}`"
+        :role="saveStatus === 'error' ? 'alert' : 'status'"
+        :aria-live="saveStatus === 'error' ? 'assertive' : 'polite'"
       >
         <template v-if="saveStatus === 'saving'">💾 Saving...</template>
         <template v-else-if="saveStatus === 'saved'">✅ Saved</template>
@@ -26,6 +36,8 @@
       <div
         v-if="amendStatus !== 'idle'"
         :class="`diff-viewer-toast diff-viewer-toast-${amendStatus}`"
+        :role="amendStatus === 'error' ? 'alert' : 'status'"
+        :aria-live="amendStatus === 'error' ? 'assertive' : 'polite'"
       >
         <template v-if="amendStatus === 'saving'">💾 Amending...</template>
         <template v-else-if="amendStatus === 'saved'">✅ Amended</template>
@@ -63,6 +75,7 @@
               <select
                 :value="selectedFile || ''"
                 class="diff-viewer-select"
+                aria-label="Commit messages and changed files"
                 :disabled="files.length === 0"
                 @change="selectedFile = ($event.target as HTMLSelectElement).value || null"
               >
@@ -185,9 +198,12 @@
                 />
               </div>
               <div v-if="diffView === 'files'" class="diff-viewer-selector-group">
-                <label class="diff-viewer-selector-label">Commit messages and changed files</label>
+                <label :for="fileSelectId" class="diff-viewer-selector-label"
+                  >Commit messages and changed files</label
+                >
                 <div class="diff-viewer-file-selector-wrapper">
                   <select
+                    :id="fileSelectId"
                     :value="selectedFile || ''"
                     class="diff-viewer-select"
                     :disabled="files.length === 0"
@@ -277,6 +293,7 @@
                   v-tooltip.top="'Comment mode'"
                   :class="`diff-viewer-mode-btn ${mode === 'comment' ? 'active' : ''}`"
                   aria-label="Comment mode"
+                  :aria-pressed="mode === 'comment'"
                   @click="mode = 'comment'"
                 >
                   💬
@@ -285,6 +302,7 @@
                   v-tooltip.top="'Edit mode'"
                   :class="`diff-viewer-mode-btn ${mode === 'edit' ? 'active' : ''}`"
                   aria-label="Edit mode"
+                  :aria-pressed="mode === 'edit'"
                   @click="mode = 'edit'"
                 >
                   ✏️
@@ -406,11 +424,18 @@
               />
             </div>
             <div class="diff-viewer-sidebar-commits-scroll">
-              <ul class="diff-viewer-commit-list" role="listbox" aria-label="Commits">
-                <li v-if="sidebarCommits.length === 0" class="diff-viewer-file-list-empty">
-                  No commits
-                </li>
-                <li v-for="(d, idx) in sidebarCommits" :key="d.id">
+              <div v-if="sidebarCommits.length === 0" class="diff-viewer-file-list-empty">
+                No commits
+              </div>
+              <ul
+                v-else
+                ref="commitListRef"
+                class="diff-viewer-commit-list"
+                role="listbox"
+                aria-label="Commits"
+                @keydown="onCommitListKeydown"
+              >
+                <li v-for="(d, idx) in sidebarCommits" :key="d.id" role="none">
                   <button
                     type="button"
                     :class="commitItemClass(d, idx)"
@@ -421,6 +446,9 @@
                     "
                     role="option"
                     :aria-selected="selectedDiff === d.id"
+                    :tabindex="commitOptionTabIndex(idx)"
+                    :data-commit-index="idx"
+                    @focus="focusedCommitIdx = idx"
                     @click="onCommitListClick(d)"
                   >
                     <div class="diff-viewer-commit-list-line1">
@@ -715,6 +743,7 @@
           :aria-label="
             mode === 'comment' ? 'Comment mode (tap to switch)' : 'Edit mode (tap to switch)'
           "
+          :aria-pressed="mode === 'comment'"
           @click="mode = mode === 'comment' ? 'edit' : 'comment'"
         >
           {{ mode === "comment" ? "💬" : "✏️" }}
@@ -795,7 +824,17 @@
 
 <script setup lang="ts">
 import { vAriaDisabled } from "../utils/ariaDisabled";
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from "vue";
+import {
+  computed,
+  inject,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  useId,
+  watch,
+} from "vue";
 import type * as Monaco from "monaco-editor";
 import { api, type GitTourResponse } from "../../services/api";
 import { announceA11y } from "../../services/a11yAnnouncer";
@@ -804,7 +843,13 @@ import {
   followScreenReaderMode,
   monacoAccessibilitySupport,
 } from "../composables/monacoScreenReader";
-import { isDarkModeActive } from "../../services/theme";
+import { useDarkMode } from "../../services/theme";
+import {
+  isTopModal,
+  popModalEscape,
+  pushModalEscape,
+  trapFocusOnTab,
+} from "../composables/modalEscapeStack";
 import { buildTourCommentBlock, type TourCommentTarget } from "../composables/tourComments";
 import {
   highlightQuote,
@@ -930,6 +975,10 @@ const DIR_ICON =
   '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" /></svg>';
 
 // --- Reactive state (mirrors React useState) ---
+const isDark = useDarkMode();
+const fileSelectId = useId();
+const commitListRef = ref<HTMLUListElement | null>(null);
+const focusedCommitIdx = ref(0);
 const diffs = ref<GitDiffInfo[]>([]);
 const gitRoot = ref<string | null>(null);
 const showDirPicker = ref(false);
@@ -1591,7 +1640,7 @@ function createEditor() {
   const monaco = monacoMod;
   const initMobile = isMobileVal;
   diffEditor = monaco.editor.createDiffEditor(editorContainerRef.value, {
-    theme: isDarkModeActive() ? "vs-dark" : "vs",
+    theme: isDark.value ? "vs-dark" : "vs",
     readOnly: true,
     dragAndDrop: false,
     originalEditable: false,
@@ -2217,51 +2266,48 @@ function saveImmediately() {
   saveCurrentFile();
 }
 
-// --- Theme observer ---
-let themeObserver: MutationObserver | null = null;
+// Announce save and amend outcomes to screen readers.
+watch(saveStatus, (status) => {
+  if (status === "saved") announceA11y("Saved.");
+  else if (status === "error") announceA11y("Error saving.", "assertive");
+});
+watch(amendStatus, (status) => {
+  if (status === "saved") announceA11y("Commit message amended.");
+  else if (status === "error") announceA11y("Error amending commit message.", "assertive");
+});
+
+// --- Theme sync ---
 watch(
-  monacoLoaded,
-  () => {
-    if (!monacoMod) return;
-    themeObserver?.disconnect();
-    const updateMonacoTheme = () => {
-      const theme = isDarkModeActive() ? "vs-dark" : "vs";
-      monacoMod?.editor.setTheme(theme);
-    };
-    themeObserver = new MutationObserver((mutations) => {
-      for (const mutation of mutations) {
-        if (mutation.attributeName === "class") updateMonacoTheme();
-      }
-    });
-    themeObserver.observe(document.documentElement, { attributes: true });
+  [monacoLoaded, isDark],
+  ([loaded, dark]) => {
+    if (loaded && monacoMod) monacoMod.editor.setTheme(dark ? "vs-dark" : "vs");
   },
   { immediate: true },
 );
 
+// --- Escape stack + focus trap ---
+function shouldHandleEscape(): boolean {
+  // If Monaco's find widget is open, let Monaco close it instead of DiffViewer.
+  return !editorContainerRef.value?.querySelector(".find-widget.visible");
+}
+
+function handleEscape() {
+  if (tourCommentTarget.value) {
+    tourCommentTarget.value = null;
+  } else if (showCommentDialog.value) {
+    showCommentDialog.value = null;
+  } else {
+    requestClose();
+  }
+}
+
+function onDialogKeydown(e: KeyboardEvent) {
+  if (isTopModal(handleEscape)) trapFocusOnTab(containerRef.value, e);
+}
+
 // --- Keyboard shortcuts (capture phase) ---
 function handleKeyDown(e: KeyboardEvent) {
-  if (e.key === "Escape") {
-    // If Monaco's find widget is open, let Monaco close it.
-    const findWidget = editorContainerRef.value?.querySelector(".find-widget.visible");
-    if (findWidget) return;
-    // If a nested overlay (commit/dir picker, or the image annotation view a
-    // tour screenshot opened) is open, let it handle Escape.
-    if (
-      document.querySelector(".commit-picker-popover") ||
-      document.querySelector(".commit-picker-modal") ||
-      document.querySelector(".image-comment-overlay")
-    ) {
-      return;
-    }
-    if (tourCommentTarget.value) {
-      tourCommentTarget.value = null;
-    } else if (showCommentDialog.value) {
-      showCommentDialog.value = null;
-    } else {
-      requestClose();
-    }
-    return;
-  }
+  if (!isTopModal(handleEscape)) return;
   if (diffView.value === "tour") return;
   if ((e.ctrlKey || e.metaKey) && e.key === "s") {
     e.preventDefault();
@@ -2323,10 +2369,19 @@ function handleKeyDown(e: KeyboardEvent) {
 watch(
   () => props.isOpen,
   (open) => {
+    popModalEscape(handleEscape);
+    window.removeEventListener("keydown", handleKeyDown, true);
     if (open) {
+      pushModalEscape(handleEscape, {
+        shouldHandle: shouldHandleEscape,
+        container: () => containerRef.value,
+      });
       window.addEventListener("keydown", handleKeyDown, true);
-    } else {
-      window.removeEventListener("keydown", handleKeyDown, true);
+      void nextTick(() => {
+        if (containerRef.value && !containerRef.value.contains(document.activeElement)) {
+          containerRef.value.focus();
+        }
+      });
     }
   },
   { immediate: true },
@@ -2547,6 +2602,37 @@ const sidebarCommits = computed<GitDiffInfo[]>(() => {
 const sidebarSelIdx = computed(() =>
   selectedDiff.value ? sidebarCommits.value.findIndex((d) => d.id === selectedDiff.value) : -1,
 );
+watch(
+  [sidebarSelIdx, () => sidebarCommits.value.length],
+  ([selIdx, len]) => {
+    if (selIdx >= 0) focusedCommitIdx.value = selIdx;
+    else if (focusedCommitIdx.value >= len) focusedCommitIdx.value = Math.max(0, len - 1);
+  },
+  { immediate: true },
+);
+function commitOptionTabIndex(idx: number): number {
+  const active =
+    focusedCommitIdx.value >= 0 && focusedCommitIdx.value < sidebarCommits.value.length
+      ? focusedCommitIdx.value
+      : 0;
+  return idx === active ? 0 : -1;
+}
+function onCommitListKeydown(e: KeyboardEvent) {
+  const count = sidebarCommits.value.length;
+  if (count === 0) return;
+  let nextIdx: number | null = null;
+  if (e.key === "ArrowDown") nextIdx = Math.min(count - 1, focusedCommitIdx.value + 1);
+  else if (e.key === "ArrowUp") nextIdx = Math.max(0, focusedCommitIdx.value - 1);
+  else if (e.key === "Home") nextIdx = 0;
+  else if (e.key === "End") nextIdx = count - 1;
+  if (nextIdx === null) return;
+  e.preventDefault();
+  focusedCommitIdx.value = nextIdx;
+  const target = commitListRef.value?.querySelector<HTMLButtonElement>(
+    `button[data-commit-index="${nextIdx}"]`,
+  );
+  target?.focus();
+}
 function inSidebarRange(idx: number): boolean {
   if (sidebarSelIdx.value < 0) return false;
   if (selectedDiff.value === "working") return idx === sidebarSelIdx.value;
@@ -2616,11 +2702,11 @@ onMounted(() => {
   window.addEventListener("resize", handleResize);
 });
 onUnmounted(() => {
+  popModalEscape(handleEscape);
   cancelScheduledMonacoLoad();
   tourContentsResizeObserver?.disconnect();
   window.removeEventListener("resize", handleResize);
   window.removeEventListener("keydown", handleKeyDown, true);
-  themeObserver?.disconnect();
   diffUpdateDisposable?.dispose();
   if (saveTimeout) clearTimeout(saveTimeout);
   if (amendTimeout) clearTimeout(amendTimeout);

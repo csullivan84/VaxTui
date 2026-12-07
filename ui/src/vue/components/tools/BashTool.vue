@@ -9,18 +9,15 @@
      mode that keeps tool bodies expanded. -->
 <template>
   <div class="bash-tool" :data-testid="isComplete ? 'tool-call-completed' : 'tool-call-running'">
-    <div
+    <button
+      type="button"
       class="bash-tool-header"
-      role="button"
-      tabindex="0"
       :aria-expanded="isExpanded"
-      :aria-controls="detailsId"
+      :aria-controls="hasEverExpanded ? detailsId : undefined"
       :aria-label="toggleLabel"
       @click="toggleExpanded"
-      @keydown.enter.prevent="toggleExpanded"
-      @keydown.space.prevent="toggleExpanded"
     >
-      <div class="bash-tool-summary">
+      <span class="bash-tool-summary">
         <!-- The header's aria-label carries the running state; the dot is visual. -->
         <span
           v-if="commandRunning"
@@ -55,18 +52,11 @@
           <ToolStatusIcon v-if="hasError" state="error" class="bash-tool-error" />
           <ToolStatusIcon v-else state="ok" class="bash-tool-success" />
         </template>
-      </div>
-      <button
-        type="button"
-        class="bash-tool-toggle"
-        tabindex="-1"
-        :aria-label="toggleLabel"
-        :aria-expanded="isExpanded"
-        @click.stop="toggleExpanded"
-      >
+      </span>
+      <span class="bash-tool-toggle" aria-hidden="true">
         <ToolChevron :expanded="isExpanded" />
-      </button>
-    </div>
+      </span>
+    </button>
 
     <!-- The summary is read first inside the output regions below; this copy
          is for sighted readers of a collapsed card, so it stays out of the
@@ -109,6 +99,7 @@
     </div>
 
     <div
+      v-if="hasEverExpanded"
       v-show="isExpanded"
       :id="detailsId"
       class="bash-tool-details"
@@ -230,7 +221,13 @@ const outputLabelId = `bash-out-label-${uid}`;
 const { screenReaderMode } = useScreenReaderMode();
 
 // Details panel — collapsed by default (expanded in screen-reader mode).
+// Lazy-mounted on first expand so collapsed cards don't eagerly run ansiToHtml()
+// or mount <HighlightedCode>.
 const isExpanded = useToolExpanded();
+const hasEverExpanded = ref(isExpanded.value);
+watch(isExpanded, (expanded) => {
+  if (expanded) hasEverExpanded.value = true;
+});
 // Streaming preview — expanded to show full streaming output.
 const previewExpanded = ref(false);
 const previewRef = ref<InstanceType<typeof AnsiText> | null>(null);
@@ -385,6 +382,15 @@ const lineCount = computed(() =>
 </script>
 
 <style scoped>
+button.bash-tool-header {
+  width: 100%;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
 .bash-tool-running-dot {
   width: 7px;
   height: 7px;

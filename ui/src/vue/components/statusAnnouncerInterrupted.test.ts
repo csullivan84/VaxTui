@@ -4,33 +4,160 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import vuePlugin from "esbuild-plugin-vue3";
 import { mountVueComponent } from "../../../scripts/vue-component-test";
+import { A11Y_ANNOUNCE_EVENT } from "../../services/a11yAnnouncer";
 
+// Deterministic fake timers for StatusAnnouncer's clear-then-set timer (no sleeps).
+interface ScheduledTimer {
+  id: number;
+  fireAt: number;
+  fn: () => void;
+}
+let fakeNow = 0;
+let nextTimerId = 1;
+let scheduledTimers: ScheduledTimer[] = [];
+const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
+
+function installFakeTimers() {
+  fakeNow = 0;
+  nextTimerId = 1;
+  scheduledTimers = [];
+  globalThis.setTimeout = ((fn: () => void, delay = 0) => {
+    const id = nextTimerId++;
+    scheduledTimers.push({ id, fireAt: fakeNow + Number(delay), fn });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+    scheduledTimers = scheduledTimers.filter((t) => t.id !== (id as unknown as number));
+  }) as typeof clearTimeout;
+}
+
+function advanceFakeTimers(ms: number) {
+  const target = fakeNow + ms;
+  for (;;) {
+    const due = scheduledTimers.filter((t) => t.fireAt <= target).sort((a, b) => a.fireAt - b.fireAt);
+    if (due.length === 0) break;
+    const next = due[0];
+    scheduledTimers = scheduledTimers.filter((t) => t.id !== next.id);
+    fakeNow = next.fireAt;
+    next.fn();
+  }
+  fakeNow = target;
+}
+
+function restoreRealTimers() {
+  globalThis.setTimeout = realSetTimeout;
+  globalThis.clearTimeout = realClearTimeout;
+  scheduledTimers = [];
+}
+
+installFakeTimers();
 const fixture = await mountVueComponent("src/vue/components/StatusAnnouncer.vue", {
   agentWorking: false,
   interrupted: false,
 });
-try {
-  fixture.props.interrupted = true;
+const flushWithCommit = async () => {
   await fixture.flush();
-  const region = fixture.container.querySelector('[data-testid="status-announcer"]');
-  assert.equal(region?.textContent?.trim(), "Conversation interrupted. Continue is available.");
-  assert.equal(region?.getAttribute("aria-live"), "polite");
-  assert.equal(region?.getAttribute("aria-atomic"), "true");
+  advanceFakeTimers(35);
+  await fixture.flush();
+};
+try {
+  const polite = fixture.container.querySelector('[data-testid="status-announcer-polite"]');
+  const assertive = fixture.container.querySelector('[data-testid="status-announcer-assertive"]');
+  assert.ok(polite, "polite live region exists persistently");
+  assert.ok(assertive, "assertive live region exists persistently");
+  assert.equal(polite.getAttribute("aria-live"), "polite");
+  assert.equal(polite.getAttribute("aria-atomic"), "true");
+  assert.equal(polite.getAttribute("aria-hidden"), null, "polite region is never aria-hidden");
+  assert.equal(assertive.getAttribute("aria-live"), "assertive");
+  assert.equal(assertive.getAttribute("aria-atomic"), "true");
+  assert.equal(assertive.getAttribute("aria-hidden"), null, "assertive region is never aria-hidden");
+
+  fixture.props.interrupted = true;
+  await flushWithCommit();
+  assert.equal(polite.textContent?.trim(), "Conversation interrupted. Continue is available.");
+
   fixture.props.agentWorking = true;
   fixture.props.interrupted = false;
-  await fixture.flush();
+  await flushWithCommit();
   fixture.props.agentWorking = false;
   fixture.props.interrupted = true;
-  await fixture.flush();
-  assert.equal(region?.textContent?.trim(), "Conversation interrupted. Continue is available.");
+  await flushWithCommit();
+  assert.equal(polite.textContent?.trim(), "Conversation interrupted. Continue is available.");
   assert.ok(
-    !region?.textContent?.includes("finished"),
+    !polite.textContent?.includes("finished"),
     "interruption is not announced as successful completion",
   );
+
+  // Suspension while reviewing transcript: background polite updates defer,
+  // but assertive alerts and immediate user-action feedback speak at once,
+  // and polite updates never clobber an active assertive alert.
+  const transcript = fixture.document.createElement("div");
+  transcript.setAttribute("data-a11y-transcript", "");
+  const messageBtn = fixture.document.createElement("button");
+  transcript.append(messageBtn);
+  fixture.document.body.append(transcript);
+  try {
+    messageBtn.focus();
+    messageBtn.dispatchEvent(new fixture.window.FocusEvent("focusin", { bubbles: true }));
+
+    fixture.window.dispatchEvent(
+      new fixture.window.CustomEvent(A11Y_ANNOUNCE_EVENT, {
+        detail: { text: "Background update", politeness: "polite" },
+      }),
+    );
+    await flushWithCommit();
+    assert.notEqual(
+      polite.textContent?.trim(),
+      "Background update",
+      "background polite updates suspend while reviewing transcript",
+    );
+
+    fixture.window.dispatchEvent(
+      new fixture.window.CustomEvent(A11Y_ANNOUNCE_EVENT, {
+        detail: { text: "Urgent failure", politeness: "assertive" },
+      }),
+    );
+    await flushWithCommit();
+    assert.equal(
+      assertive.textContent?.trim(),
+      "Urgent failure",
+      "assertive alerts bypass transcript-review suspension",
+    );
+
+    fixture.window.dispatchEvent(
+      new fixture.window.CustomEvent(A11Y_ANNOUNCE_EVENT, {
+        detail: { text: "Copied message.", politeness: "polite", immediate: true },
+      }),
+    );
+    await flushWithCommit();
+    assert.equal(
+      polite.textContent?.trim(),
+      "Copied message.",
+      "direct user-action feedback bypasses transcript-review suspension",
+    );
+    assert.equal(
+      assertive.textContent?.trim(),
+      "Urgent failure",
+      "polite updates never overwrite the assertive channel",
+    );
+
+    messageBtn.blur();
+    fixture.document.body.focus();
+    messageBtn.dispatchEvent(new fixture.window.FocusEvent("focusout", { bubbles: true }));
+    await flushWithCommit();
+    assert.equal(
+      polite.textContent?.trim(),
+      "While you were reviewing: Background update",
+      "deferred background update catches up when leaving transcript",
+    );
+  } finally {
+    transcript.remove();
+  }
 } finally {
   fixture.close();
 }
-console.log("StatusAnnouncer rendered interrupted-turn contract passed");
+console.log("StatusAnnouncer rendered interrupted-turn and dual-channel contract passed");
 
 // ChatInterface gives both components the same error/stream state. Compile a
 // parent with the real StatusAnnouncer and ChatStatusContent (rather than
@@ -137,17 +264,21 @@ pairApp.mount(pairContainer);
 const flushPair = async () => {
   await vue.nextTick();
   await Promise.resolve();
+  advanceFakeTimers(35);
   await vue.nextTick();
 };
 try {
+  const polite = () => pairContainer.querySelector<HTMLElement>('[data-testid="status-announcer-polite"]');
+  const assertive = () =>
+    pairContainer.querySelector<HTMLElement>('[data-testid="status-announcer-assertive"]');
+
   for (const streamStatus of ["connected", "disconnected", "reconnecting"]) {
     const message = `Fixture error while ${streamStatus}`;
     pairProps.streamStatus = streamStatus;
     pairProps.error = message;
     await flushPair();
-    const announcer = pairContainer.querySelector<HTMLElement>('[data-testid="status-announcer"]');
-    assert.equal(announcer?.textContent?.trim(), message, `${streamStatus} error is announced`);
-    assert.equal(announcer?.getAttribute("aria-live"), "assertive");
+    assert.equal(assertive()?.textContent?.trim(), message, `${streamStatus} error is announced`);
+    assert.equal(assertive()?.getAttribute("aria-live"), "assertive");
     assert.equal(pairContainer.querySelectorAll('[role="alert"], [aria-live="assertive"]').length, 1);
     assert.equal(pairContainer.querySelector(".status-error")?.textContent?.trim(), message);
     pairProps.error = null;
@@ -161,10 +292,7 @@ try {
     pairContainer.querySelector(".status-no-models")?.textContent?.trim(),
     "Fixture model setup error",
   );
-  assert.equal(
-    pairContainer.querySelector('[data-testid="status-announcer"]')?.textContent?.trim(),
-    "Fixture model setup error",
-  );
+  assert.equal(assertive()?.textContent?.trim(), "Fixture model setup error");
   assert.equal(pairContainer.querySelectorAll('[role="alert"], [aria-live="assertive"]').length, 1);
   pairProps.error = null;
   pairProps.noModels = false;
@@ -174,15 +302,15 @@ try {
   pairProps.interrupted = true;
   await flushPair();
   assert.equal(
-    pairContainer.querySelector('[data-testid="status-announcer"]')?.textContent?.trim(),
+    polite()?.textContent?.trim(),
     "Conversation interrupted. Continue is available.",
   );
   assert.equal(
     [...pairContainer.querySelectorAll<HTMLElement>('[role="status"], [aria-live]')].filter(
       (element) => element.getAttribute("aria-live") !== "off",
     ).length,
-    1,
-    "the canonical announcer is the only live interruption owner",
+    2,
+    "StatusAnnouncer owns the only two non-off live regions (polite + assertive)",
   );
   const visibleInterrupted = pairContainer.querySelector('[data-testid="conversation-interrupted"]');
   assert.match(visibleInterrupted?.textContent ?? "", /Conversation Interrupted/);
@@ -196,22 +324,20 @@ try {
   await flushPair();
   pairProps.streamStatus = "reconnecting";
   await flushPair();
-  assert.equal(pairContainer.querySelector('[data-testid="status-announcer"]')?.textContent?.trim(), "Reconnecting");
+  assert.equal(polite()?.textContent?.trim(), "Reconnecting");
   pairProps.streamStatus = "disconnected";
   await flushPair();
-  assert.equal(pairContainer.querySelector('[data-testid="status-announcer"]')?.textContent?.trim(), "Disconnected");
-  assert.equal(pairContainer.querySelector('[data-testid="status-announcer"]')?.getAttribute("aria-live"), "assertive");
+  assert.equal(assertive()?.textContent?.trim(), "Disconnected");
   pairProps.streamStatus = "connected";
   await flushPair();
-  assert.equal(pairContainer.querySelector('[data-testid="status-announcer"]')?.textContent?.trim(), "Connected");
+  assert.equal(polite()?.textContent?.trim(), "Connected");
 
   pairProps.agentWorking = true;
   await flushPair();
-  assert.equal(pairContainer.querySelector('[data-testid="status-announcer"]')?.textContent?.trim(), "Agent working");
-  assert.match(
-    pairContainer.querySelector('[data-testid="agent-thinking"]')?.textContent ?? "",
-    /Agent working/,
-  );
+  assert.equal(polite()?.textContent?.trim(), "Agent working");
+  const agentThinking = pairContainer.querySelector('[data-testid="agent-thinking"]');
+  assert.match(agentThinking?.textContent ?? "", /Agent working/);
+  assert.equal(agentThinking?.getAttribute("role"), null, "AnimatedWorkingStatus has no rogue role=status");
   const visibleWorking = pairContainer.querySelector('[role="status"][aria-label="Agent status"]');
   assert.equal(visibleWorking?.getAttribute("aria-live"), "off");
   assert.equal(visibleWorking?.querySelector("button")?.getAttribute("aria-label"), "Stop");
@@ -219,14 +345,15 @@ try {
     [...pairContainer.querySelectorAll<HTMLElement>('[role="status"], [aria-live]')].filter(
       (element) => element.closest("[aria-live]")?.getAttribute("aria-live") !== "off",
     ).length,
-    1,
-    "the canonical announcer is the only non-off live working owner",
+    2,
+    "StatusAnnouncer owns the only non-off live regions while working",
   );
   pairProps.agentWorking = false;
   await flushPair();
-  assert.equal(pairContainer.querySelector('[data-testid="status-announcer"]')?.textContent?.trim(), "Agent finished");
+  assert.equal(polite()?.textContent?.trim(), "Agent finished");
 } finally {
   pairApp.unmount();
   pairContainer.remove();
+  restoreRealTimers();
 }
 console.log("StatusAnnouncer + ChatStatusContent canonical announcement contract passed");

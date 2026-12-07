@@ -21,49 +21,43 @@
      per-button classes remain as selector hooks for tests. -->
 <template>
   <div class="patch-tool" :data-testid="isComplete ? 'tool-call-completed' : 'tool-call-running'">
-    <div
-      class="patch-tool-header"
-      role="button"
-      tabindex="0"
-      :aria-expanded="isExpanded"
-      :aria-label="toggleLabel"
-      @click="isExpanded = !isExpanded"
-      @keydown.enter.prevent="isExpanded = !isExpanded"
-      @keydown.space.prevent="isExpanded = !isExpanded"
-    >
-      <div class="patch-tool-summary">
-        <span class="patch-tool-emoji" :class="{ running: isRunning }" aria-hidden="true">🖋️</span>
-        <button
-          v-if="showOpenInEditor"
-          type="button"
-          class="patch-tool-filename patch-tool-open-file"
-          :title="`Open ${filename} in workspace`"
-          @click.stop="openInEditor"
-        >
-          {{ filename }}
-        </button>
-        <span v-else class="patch-tool-filename" :title="filename">{{ filename }}</span>
-        <ToolStatusIcon
-          v-if="isComplete && hasError"
-          state="error"
-          class="patch-tool-error"
-          label="Patch failed"
-        />
-        <ToolStatusIcon
-          v-if="isComplete && !hasError"
-          state="ok"
-          class="patch-tool-success"
-          label="Patch applied"
-        />
-      </div>
-      <div class="patch-tool-header-controls">
+    <div class="patch-tool-header">
+      <button
+        type="button"
+        class="patch-tool-toggle"
+        :aria-expanded="isExpanded"
+        :aria-controls="detailsId"
+        :aria-label="toggleLabel"
+        @click="isExpanded = !isExpanded"
+      >
+        <span class="patch-tool-summary">
+          <span class="patch-tool-emoji" :class="{ running: isRunning }" aria-hidden="true">🖋️</span>
+          <span class="patch-tool-filename" :title="filename">{{ filename }}</span>
+          <ToolStatusIcon
+            v-if="isComplete && hasError"
+            state="error"
+            class="patch-tool-error"
+            label="Patch failed"
+          />
+          <ToolStatusIcon
+            v-if="isComplete && !hasError"
+            state="ok"
+            class="patch-tool-success"
+            label="Patch applied"
+          />
+        </span>
+        <span class="patch-tool-icon-btn patch-tool-chevron" aria-hidden="true">
+          <ToolChevron :expanded="isExpanded" />
+        </span>
+      </button>
+      <div v-if="showOpenInEditor || showDiffToggle" class="patch-tool-header-controls">
         <button
           v-if="showOpenInEditor"
           v-tooltip.top="'Open in editor'"
           class="patch-tool-icon-btn patch-tool-open-editor"
           type="button"
-          aria-label="Open in editor"
-          @click.stop="openInEditor"
+          :aria-label="`Open ${filename} in editor`"
+          @click="openInEditor"
         >
           <svg
             width="14"
@@ -86,7 +80,7 @@
           class="patch-tool-icon-btn patch-tool-diff-mode-toggle"
           type="button"
           :aria-label="sideBySide ? 'Switch to inline diff' : 'Switch to side-by-side diff'"
-          @click.stop="toggleSideBySide"
+          @click="toggleSideBySide"
         >
           <svg
             width="14"
@@ -106,28 +100,28 @@
             <path v-else d="M3 9.3h18M3 14.7h18" />
           </svg>
         </button>
-        <button
-          type="button"
-          class="patch-tool-icon-btn patch-tool-toggle"
-          tabindex="-1"
-          :aria-label="toggleLabel"
-          :aria-expanded="isExpanded"
-          @click.stop="isExpanded = !isExpanded"
-        >
-          <ToolChevron :expanded="isExpanded" />
-        </button>
       </div>
     </div>
 
     <ToolAccessibleBody
       :expanded="isExpanded"
       :label="outputLabel"
+      :summary="patchSummary"
       :plain-text="collapsedPlainText"
+      :body-id="detailsId"
       body-class="patch-tool-details"
     >
       <RunningToolTime v-if="isRunning && isExpanded" :start-time="toolInvokedAt" />
       <div v-if="isComplete && !hasError && hasDiff" class="patch-tool-section">
-        <div v-if="patchFiles.length > 1" class="patch-tool-diffs-container patch-tool-file-list">
+        <pre
+          v-if="screenReaderMode"
+          class="patch-tool-raw-diff"
+          data-testid="patch-tool-linear-diff"
+        >{{ linearDiffText }}</pre>
+        <div
+          v-else-if="patchFiles.length > 1"
+          class="patch-tool-diffs-container patch-tool-file-list"
+        >
           <PatchFileDiff
             v-for="file in patchFiles"
             :key="file.path"
@@ -185,10 +179,11 @@ mobileQuery.addEventListener("change", (event) => (isMobile.value = event.matche
 </script>
 
 <script setup lang="ts">
-import { computed, ref, watch, onMounted, onUnmounted } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import type { LLMContent } from "../../../types";
 import { announceToolA11y } from "../../../services/a11yAnnouncer";
 import { useToolExpanded } from "../../composables/toolDetail";
+import { useScreenReaderMode } from "../../composables/screenReaderMode";
 import ToolAccessibleBody from "./ToolAccessibleBody.vue";
 import type {
   FileContents,
@@ -199,12 +194,13 @@ import type {
   FileDiffOptions,
 } from "@pierre/diffs";
 import { getSingularPatch, parseDiffFromFile } from "@pierre/diffs";
-import { isDarkModeActive } from "../../../services/theme";
+import { useDarkMode } from "../../../services/theme";
 import { useSideBySidePreference } from "../../composables/diffViewPreference";
 import { useFileDiffInstance } from "../../composables/fileDiffInstance";
 import { extractChangedSymbols } from "../../../utils/changedSymbols";
 import { useNearViewport } from "../../composables/nearViewport";
 import { useOpenFileEditor } from "../../composables/fileEditor";
+import { linearDiff } from "../linearDiff";
 import ToolChevron from "./ToolChevron.vue";
 import RunningToolTime from "./RunningToolTime.vue";
 import ToolStatusIcon from "./ToolStatusIcon.vue";
@@ -297,6 +293,9 @@ const props = defineProps<{
 }>();
 
 // State
+const uid = useId();
+const detailsId = `patch-details-${uid}`;
+const { screenReaderMode } = useScreenReaderMode();
 // Prefer expanded by default on success (visual diffs); errors / SR mode also expand.
 const isExpanded = useToolExpanded();
 if (!props.hasError) {
@@ -311,6 +310,16 @@ const toggleLabel = computed(
     (machine.value ? ` on ${machine.value}` : "") +
     toolOutcomeSuffix(isComplete.value, props.hasError),
 );
+const patchSummary = computed(() => {
+  if (!isComplete.value) return "";
+  if (props.hasError) return `${filename.value}: patch failed`;
+  const counts = `+${lineChanges.value.additions} −${lineChanges.value.deletions} lines`;
+  const symbols = changedSymbols.value;
+  const symbolText = symbols.length
+    ? `, changed symbols: ${symbols.slice(0, 12).join(", ")}${symbols.length > 12 ? ", …" : ""}`
+    : "";
+  return `${counts}${symbolText}`;
+});
 const collapsedPlainText = computed(() => {
   if (!isComplete.value) return "";
   if (props.hasError) return errorMessage.value || "Patch failed";
@@ -319,20 +328,11 @@ const collapsedPlainText = computed(() => {
   const symbolSummary = symbols.length
     ? `\nChanged symbols (heuristic): ${symbols.slice(0, 12).join(", ")}${symbols.length > 12 ? ", …" : ""}`
     : "";
-  return rawDiff.value ? `${summary}${symbolSummary}\n\n${rawDiff.value}` : `${summary}${symbolSummary}`;
+  return linearDiffText.value
+    ? `${summary}${symbolSummary}\n\n${linearDiffText.value}`
+    : `${summary}${symbolSummary}`;
 });
 
-watch(
-  () => [props.isRunning, isComplete.value] as const,
-  ([running, complete], prev) => {
-    if (prev?.[0] && !running && complete) {
-      void announceToolA11y(
-        "patch",
-        props.hasError ? `Patch failed: ${filename.value}` : `Patch applied: ${filename.value}`,
-      );
-    }
-  },
-);
 const { sideBySidePreference, setSideBySidePreference } = useSideBySidePreference();
 const sideBySide = computed(() => !isMobile.value && sideBySidePreference.value);
 // Host element for the FileDiff renderer's <diffs-container>.
@@ -342,23 +342,9 @@ const diffHostEl = ref<HTMLElement | null>(null);
 // otherwise dominate whole-page layout (window resizes).
 const nearViewport = useNearViewport(diffHostEl);
 
-// Reactive theme tracking (mirrors the React useThemeType hook)
-const themeType = ref<ThemeTypes>(isDarkModeActive() ? "dark" : "light");
-
-let themeObserver: MutationObserver | null = null;
-onMounted(() => {
-  themeObserver = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      if (mutation.attributeName === "class") {
-        themeType.value = isDarkModeActive() ? "dark" : "light";
-      }
-    }
-  });
-  themeObserver.observe(document.documentElement, { attributes: true });
-});
-onUnmounted(() => {
-  themeObserver?.disconnect();
-});
+// Shared reactive dark-mode state (replaces per-instance MutationObserver).
+const isDark = useDarkMode();
+const themeType = computed<ThemeTypes>(() => (isDark.value ? "dark" : "light"));
 
 function toggleSideBySide() {
   setSideBySidePreference(!sideBySidePreference.value);
@@ -435,8 +421,26 @@ const filename = computed(() =>
     : displayData.value?.path || path.value || "patch",
 );
 
+watch(
+  () => [props.isRunning, isComplete.value] as const,
+  ([running, complete], prev) => {
+    if (prev?.[0] && !running && complete) {
+      void announceToolA11y(
+        "patch",
+        props.hasError ? `Patch failed: ${filename.value}` : `Patch applied: ${filename.value}`,
+      );
+    }
+  },
+);
+
 const showDiffToggle = computed(
-  () => !isMobile.value && isExpanded.value && isComplete.value && !props.hasError && hasDiff.value,
+  () =>
+    !screenReaderMode.value &&
+    !isMobile.value &&
+    isExpanded.value &&
+    isComplete.value &&
+    !props.hasError &&
+    hasDiff.value,
 );
 
 // Path to open in the editor: the display data's path (absolutized by the patch
@@ -462,6 +466,24 @@ function openInEditor() {
 const rawDiff = computed(() => {
   if (!displayData.value) return "";
   return displayData.value.diff ?? "";
+});
+
+// Clean linear text diff for screen-reader mode and collapsed sr-only body.
+const linearDiffText = computed(() => {
+  if (rawDiff.value) return rawDiff.value;
+  const dd = displayData.value;
+  if (dd?.oldContent != null && dd?.newContent != null) {
+    return linearDiff(dd.oldContent, dd.newContent)
+      .map((edit) =>
+        edit.kind === "added"
+          ? `+${edit.text}`
+          : edit.kind === "removed"
+            ? `-${edit.text}`
+            : ` ${edit.text}`,
+      )
+      .join("\n");
+  }
+  return "";
 });
 
 const changedSymbols = computed(() => extractChangedSymbols(rawDiff.value));
@@ -564,6 +586,7 @@ const placeholderHeight = computed(() => {
 // so we don't render hidden diffs.
 const { rendered } = useFileDiffInstance(diffHostEl, () => {
   if (
+    screenReaderMode.value ||
     !nearViewport.value ||
     !isExpanded.value ||
     !isComplete.value ||
@@ -577,3 +600,26 @@ const { rendered } = useFileDiffInstance(diffHostEl, () => {
   return { fileDiff: fd, options: diffOptions.value };
 });
 </script>
+
+<style scoped>
+.patch-tool-header {
+  gap: 0.25rem;
+  cursor: default;
+}
+
+.patch-tool-toggle {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+</style>

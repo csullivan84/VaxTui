@@ -22,7 +22,7 @@ export const en: TranslationKeys = {
   noticeAvailable: "available",
   noticeOutOf: "out of",
   memoryWaitingDetail: "Processes spent {percent}% of the last minute waiting for memory.",
-  investigateWithShelley: "Investigate with Shelley",
+  investigateWithShelley: "Investigate with VaxTui",
   noticeDraftExplanation: "Starts a new chat with a message you can edit before sending.",
   hookFailureDetails: "Hook failure details",
   endOfTurnHook: "End-of-turn hook",
@@ -33,7 +33,7 @@ export const en: TranslationKeys = {
   affectedChat: "Affected chat",
   troubleshootHookNewChat: "Troubleshoot this hook in a new chat",
   hookTroubleshootExplanation:
-    "Shelley can read the hook script and logs to find what failed and suggest a fix.",
+    "VaxTui can read the hook script and logs to find what failed and suggest a fix.",
   resizeDiskOnExe: "Resize disk on exe.dev",
   opensInNewTab: "opens in a new tab",
   loading: "Loading...",
@@ -52,7 +52,7 @@ export const en: TranslationKeys = {
   dismiss: "Dismiss",
   retry: "Retry",
   failedToLoadConversations: "Failed to load conversations. Please refresh the page.",
-  shelleyUpdated: "Shelley was updated",
+  shelleyUpdated: "VaxTui was updated",
   reloadPage: "Reload",
 
   // Chat Header & Actions
@@ -207,7 +207,7 @@ export const en: TranslationKeys = {
   recordingTooShort: "The recording was too short to encode. Please try again.",
   recordingFailed: "Recording failed",
   recordingUnavailable:
-    "Recording needs transcription. Set OPENAI_API_KEY or connect an exe.dev LLM integration, then restart Shelley.",
+    "Recording needs transcription. Set OPENAI_API_KEY, then restart VaxTui.",
   recordingRetained: "Recording kept",
   recordingDiscard: "Discard recording",
   recordingInvalidResponse: "The recording server returned an invalid response",
@@ -363,7 +363,7 @@ export const en: TranslationKeys = {
   loadingMcpServers: "Loading MCP servers...",
   noMcpServers: "No MCP servers registered",
   noMcpServersHint:
-    "Add one here, or ask Shelley to. The agent uses MCP servers through the shelley mcp command.",
+    "Add one here, or ask VaxTui to. The agent uses MCP servers through the shelley mcp command.",
   columnDescription: "Description",
   mcpTools: "Tools",
   mcpToolsTitle: "{name} tools",
@@ -446,7 +446,7 @@ export const en: TranslationKeys = {
   exeDevManaged: "exe.dev managed",
   availableModels: "Available models",
   noProvidersEnabled: "No providers are enabled for this integration.",
-  browseModelsInShelley: "Browse models in Shelley",
+  browseModelsInShelley: "Browse models in VaxTui",
   repository: "Repository",
   copyCloneCommand: "Copy clone command",
   copy: "Copy",
@@ -466,7 +466,7 @@ export const en: TranslationKeys = {
   copyGuide: "Copy guide",
   integrationAccountNote: "Account details are redacted; changes require your exe.dev account.",
   allIntegrations: "All integrations",
-  defaultTestMessage: "Test from Shelley",
+  defaultTestMessage: "Test from VaxTui",
   modelChat: "chat",
   modelEmbeddings: "embeddings",
   modelTranscription: "transcription",
@@ -496,18 +496,18 @@ export const en: TranslationKeys = {
   updateAvailable: "Update available",
 
   // Welcome / Empty State
-  welcomeTitle: "Shelley Agent",
+  welcomeTitle: "VaxTui",
   welcomeSubtitle: "",
   welcomeMessage:
-    "Shelley is an agent, running on {hostname}. If you build a web site with Shelley, you can use exe.dev's proxy features (see {docsLink}) to visit it over the web at {proxyLink}. Shelley is {openSourceLink} and {customizeLink}.",
+    "VaxTui is an agent, running on {hostname}. If you build a web site with VaxTui, you can use exe.dev's proxy features (see {docsLink}) to visit it over the web at {proxyLink}. VaxTui is {openSourceLink} and {customizeLink}.",
   welcomeMessageLocal:
-    "Shelley is an agent, running on {hostname}. Shelley is {openSourceLink} and {customizeLink}.",
+    "VaxTui is an agent, running on {hostname}. VaxTui is {openSourceLink} and {customizeLink}.",
   welcomeOpenSource: "open-source",
   welcomeCustomize: "can be customized",
   sendMessageToStart: "Send a message to start the conversation.",
   noModelsTitle: "No AI models available",
   noModelsExeNote:
-    "Shelley gets its models from the exe.dev llm integration. Run one of these to fix it:",
+    "VaxTui gets its models from the exe.dev llm integration. Run one of these to fix it:",
   noModelsAddLink: "Click here to add models",
   noModelsExeRefresh: "Then Refresh in the model picker.",
   noModelSelectedPlaceholder: "No model available",

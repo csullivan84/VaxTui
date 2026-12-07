@@ -92,7 +92,9 @@
       <!-- Browser notifications -->
       <div v-if="notificationSupported" class="model-card notifications-card">
         <div>
-          <div class="notifications-card-title">{{ t("browserNotifications") }}</div>
+          <div :id="browserTitleId" class="notifications-card-title">
+            {{ t("browserNotifications") }}
+          </div>
           <div class="notifications-card-description">
             {{
               browserPermission === "denied"
@@ -109,6 +111,7 @@
             severity="secondary"
             size="small"
             label="Enable"
+            :aria-label="`Enable ${t('browserNotifications')}`"
             @click="enableBrowser"
           />
           <Button
@@ -116,6 +119,8 @@
             size="small"
             :severity="browserEnabled ? undefined : 'secondary'"
             :label="browserEnabled ? t('on') : t('off')"
+            :aria-labelledby="browserTitleId"
+            :aria-pressed="browserEnabled"
             @click="toggleBrowser"
           />
           <Button
@@ -123,6 +128,7 @@
             size="small"
             severity="secondary"
             label="Test"
+            :aria-label="`Test ${t('browserNotifications')}`"
             @click="testBrowser"
           />
           <span v-if="browserPermission === 'denied'" class="notifications-denied-text">
@@ -131,32 +137,18 @@
         </div>
       </div>
 
-      <!-- exe.dev push notifications (auto-configured) -->
-      <div v-if="exeNotifyAvailable" class="model-card notifications-card">
-        <div>
-          <div class="notifications-card-title">{{ t("exeDevPushNotifications") }}</div>
-          <div class="notifications-card-description">
-            {{ t("exeDevPushNotificationsDescription") }}
-          </div>
-        </div>
-        <Button
-          size="small"
-          :severity="exeNotifyEnabled ? undefined : 'secondary'"
-          :label="exeNotifyEnabled ? t('on') : t('off')"
-          @click="handleToggleExeNotify"
-        />
-      </div>
-
       <!-- Favicon -->
       <div class="model-card notifications-card">
         <div>
-          <div class="notifications-card-title">{{ t("faviconBadge") }}</div>
+          <div :id="faviconTitleId" class="notifications-card-title">{{ t("faviconBadge") }}</div>
           <div class="notifications-card-description">Tab icon changes when agent finishes</div>
         </div>
         <Button
           size="small"
           :severity="faviconEnabled ? undefined : 'secondary'"
           :label="faviconEnabled ? t('on') : t('off')"
+          :aria-labelledby="faviconTitleId"
+          :aria-pressed="faviconEnabled"
           @click="toggleFavicon"
         />
       </div>
@@ -227,7 +219,9 @@
       <div v-for="ch in channels" :key="ch.channel_id" class="model-card notifications-card">
         <div class="notifications-channel-content">
           <div class="notifications-channel-header">
-            <span class="notifications-channel-name">{{ ch.display_name }}</span>
+            <span :id="`channel-title-${ch.channel_id}`" class="notifications-channel-name">{{
+              ch.display_name
+            }}</span>
             <span class="notifications-channel-type-badge">{{
               getTypeLabel(ch.channel_type)
             }}</span>
@@ -238,11 +232,31 @@
             size="small"
             :severity="ch.enabled ? undefined : 'secondary'"
             :label="ch.enabled ? t('on') : t('off')"
+            :aria-labelledby="`channel-title-${ch.channel_id}`"
+            :aria-pressed="ch.enabled"
             @click="handleToggleEnabled(ch)"
           />
-          <Button severity="secondary" size="small" :label="t('edit')" @click="handleEdit(ch)" />
-          <Button severity="secondary" size="small" @click="handleDelete(ch.channel_id)">
-            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <Button
+            severity="secondary"
+            size="small"
+            :label="t('edit')"
+            :aria-label="`${t('edit')} ${ch.display_name}`"
+            @click="handleEdit(ch)"
+          />
+          <Button
+            severity="secondary"
+            size="small"
+            :aria-label="`Delete ${ch.display_name}`"
+            @click="handleDelete(ch.channel_id)"
+          >
+            <svg
+              width="14"
+              height="14"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
               <path
                 stroke-linecap="round"
                 stroke-linejoin="round"
@@ -261,7 +275,7 @@
 import { vAriaDisabled } from "../utils/ariaDisabled";
 import { useSounds } from "../composables/sounds";
 import { SOUND_NAMES, type SoundKind } from "../../services/notifications/handlers/sound";
-import { computed, reactive, ref, watch } from "vue";
+import { computed, reactive, ref, useId, watch } from "vue";
 import Modal from "./Modal.vue";
 import Button from "primevue/button";
 import InputText from "primevue/inputtext";
@@ -269,7 +283,6 @@ import { inputFieldDt } from "./configFieldDt";
 import { useI18n } from "../composables/i18n";
 import ConfigFieldInput from "./ConfigFieldInput.vue";
 import {
-  api,
   notificationChannelsApi,
   type NotificationChannelAPI,
   type ChannelTypeInfo,
@@ -295,6 +308,8 @@ const props = defineProps<{ isOpen: boolean }>();
 const emit = defineEmits<{ (e: "close"): void }>();
 
 const { t } = useI18n();
+const browserTitleId = useId();
+const faviconTitleId = useId();
 
 function getChannelTypes(): ChannelTypeInfo[] {
   return window.__SHELLEY_INIT__?.notification_channel_types || [];
@@ -327,9 +342,6 @@ function saveQuietHours() {
   setQuietHours({ ...quietHours });
   announceA11y(quietHoursDescription.value);
 }
-
-const exeNotifyAvailable = window.__SHELLEY_INIT__?.exe_notify_available ?? false;
-const exeNotifyEnabled = ref(true);
 
 const showForm = ref(false);
 const editingChannelId = ref<string | null>(null);
@@ -374,18 +386,6 @@ async function loadChannels() {
     error.value = err instanceof Error ? err.message : "Failed to load channels";
   } finally {
     loading.value = false;
-  }
-}
-
-async function handleToggleExeNotify() {
-  const newVal = !exeNotifyEnabled.value;
-  exeNotifyEnabled.value = newVal;
-  try {
-    error.value = null;
-    await api.setSetting("exe_notify", newVal ? "true" : "false");
-  } catch (err) {
-    exeNotifyEnabled.value = !newVal;
-    error.value = err instanceof Error ? err.message : "Failed to update setting";
   }
 }
 
@@ -567,12 +567,6 @@ watch(
       browserPermission.value = getBrowserNotificationState();
       browserEnabled.value = isChannelEnabled("browser");
       faviconEnabled.value = isChannelEnabled("favicon");
-      if (exeNotifyAvailable) {
-        api
-          .getSettings()
-          .then((settings) => (exeNotifyEnabled.value = settings.exe_notify !== "false"))
-          .catch(() => {});
-      }
     } else {
       handleCancel();
     }

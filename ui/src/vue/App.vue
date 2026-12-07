@@ -9,10 +9,24 @@
      (synchronous) API and needs no worker pool, so no provider is rendered
      here. -->
 <template>
+  <StatusAnnouncer
+    :chat-active="chatAnnouncerState.active && !herdsRouteActive"
+    :agent-working="chatAnnouncerState.agentWorking"
+    :interrupted="chatAnnouncerState.interrupted"
+    :stream-status="streamStatus"
+    :error="chatAnnouncerState.error"
+    :tools-completed="chatAnnouncerState.toolsCompleted"
+    :assistant-preview="chatAnnouncerState.assistantPreview"
+    :turn-cancelled="chatAnnouncerState.turnCancelled"
+    :tool-stats="chatAnnouncerState.toolStats"
+    :cancelled-subagents="chatAnnouncerState.cancelledSubagents"
+    :still-running="chatAnnouncerState.stillRunning"
+  />
+
   <div v-if="onboardingLoading" class="loading-container">
     <div class="loading-content">
       <div class="spinner" style="margin: 0 auto 1rem" />
-      <p class="text-secondary">Loading Shelley…</p>
+      <p class="text-secondary">Loading VaxTui…</p>
     </div>
   </div>
 
@@ -85,7 +99,7 @@
         @pointerleave="onDrawerPointerLeave"
       />
 
-      <div class="main-content">
+      <main class="main-content">
         <HerdsPage
           v-if="herdsRouteActive"
           :herd-id="herdsRouteId"
@@ -175,7 +189,7 @@
             />
           </template>
         </WorkspaceShell>
-      </div>
+      </main>
 
       <CommandPalette
         :is-open="commandPaletteOpen"
@@ -253,12 +267,6 @@
             commandPaletteOpen = false;
           }
         "
-        @open-integrations-modal="
-          () => {
-            integrationsModalOpen = true;
-            commandPaletteOpen = false;
-          }
-        "
         @open-notifications-modal="
           () => {
             notificationsModalOpen = true;
@@ -314,22 +322,6 @@
         "
       />
 
-      <IntegrationsModal
-        :is-open="integrationsModalOpen"
-        @open-models-modal="
-          () => {
-            integrationsModalOpen = false;
-            modelsModalMode = 'manage';
-          }
-        "
-        @close="
-          () => {
-            integrationsModalOpen = false;
-            focusMessageInputIfUnfocused();
-          }
-        "
-      />
-
       <NotificationsModal
         :is-open="notificationsModalOpen"
         @close="
@@ -369,7 +361,7 @@
       <FileFinderModal
         :is-open="fileFinderOpen"
         :initial-dir="finderDir"
-        @close="fileFinderOpen = false"
+        @close="closeFileFinder"
         @select="openFileInEditor"
       />
 
@@ -410,8 +402,8 @@ import CommandPalette from "./components/CommandPalette.vue";
 import HerdsPage from "./components/HerdsPage.vue";
 import ModelsModal from "./components/ModelsModal.vue";
 import McpServersModal from "./components/McpServersModal.vue";
-import IntegrationsModal from "./components/IntegrationsModal.vue";
 import NotificationsModal from "./components/NotificationsModal.vue";
+import StatusAnnouncer from "./components/StatusAnnouncer.vue";
 import FeatureFlagsModal from "./components/FeatureFlagsModal.vue";
 import SecretsModal from "./components/SecretsModal.vue";
 import FaviconEmojiPicker from "./components/FaviconEmojiPicker.vue";
@@ -440,7 +432,11 @@ import {
   serverUnreachable,
   unreachableSince,
 } from "../services/serverReachability";
-import { announceA11y } from "../services/a11yAnnouncer";
+import {
+  announceA11y,
+  StatusAnnouncerStateKey,
+  type StatusAnnouncerChatState,
+} from "../services/a11yAnnouncer";
 import { spendAnnouncement } from "../utils/dailySpend";
 import type { DailySpendStatus } from "../generated-types";
 import { ReadMarks } from "../utils/readMarks";
@@ -527,7 +523,7 @@ function navigateHerd(id: string | null) {
   herdsRouteId.value = id;
   if (id) window.history.pushState({}, "", `/herds/${id}`);
   else window.history.pushState({}, "", "/herds");
-  document.title = id ? `Herd - Shelley Agent` : "Herds - Shelley Agent";
+  document.title = id ? `Herd - VaxTui` : "Herds - VaxTui";
 }
 
 function leaveHerds() {
@@ -583,7 +579,7 @@ function updatePageTitle(conversation: Conversation | undefined) {
   const parts: string[] = [];
   if (conversation?.slug && !isGeneratedId(conversation.slug)) parts.push(conversation.slug);
   if (hostname) parts.push(hostname);
-  parts.push("Shelley Agent");
+  parts.push("VaxTui");
   document.title = parts.join(" - ");
 }
 
@@ -592,6 +588,20 @@ const banner = window.__SHELLEY_INIT__?.banner;
 const uiUpdated = ref(false);
 provide(UiUpdatedKey, uiUpdated);
 const reloadPage = () => window.location.reload();
+
+const chatAnnouncerState = reactive<StatusAnnouncerChatState>({
+  active: false,
+  agentWorking: false,
+  interrupted: false,
+  error: null,
+  toolsCompleted: 0,
+  assistantPreview: "",
+  turnCancelled: false,
+  toolStats: null,
+  cancelledSubagents: 0,
+  stillRunning: "",
+});
+provide(StatusAnnouncerStateKey, chatAnnouncerState);
 
 // ---- state ----
 const conversations = shallowRef<ConversationWithState[]>([]);
@@ -654,7 +664,6 @@ function takeMcpLoginResult() {
   window.history.replaceState(window.history.state, "", url);
   return { name, error };
 }
-const integrationsModalOpen = ref(false);
 const notificationsModalOpen = ref(false);
 const featureFlagsModalOpen = ref(false);
 // Open, on the secret whose pill was activated if any.
@@ -692,6 +701,7 @@ function closeSecretsModal() {
 const faviconEmojiPickerOpen = ref(false);
 // Fuzzy file finder (Cmd/Ctrl+P) + the generic editor it opens.
 const fileFinderOpen = ref(false);
+let fileFinderOrigin: HTMLElement | null = null;
 const workspaceOpenRequest = ref<{ path: string; nonce: number } | null>(null);
 const workspacePane = ref<"chat" | "files" | "workbench">("chat");
 const terminalAutoFocusId = ref<string | null>(null);
@@ -1190,7 +1200,7 @@ async function loadWorkspaces() {
     if (!selected) {
       const initialPath =
         window.__SHELLEY_INIT__?.default_cwd || window.__SHELLEY_INIT__?.home_dir || "";
-      if (!initialPath) throw new Error("Shelley did not provide an initial workspace path");
+      if (!initialPath) throw new Error("VaxTui did not provide an initial workspace path");
       selected = await api.ensureWorkspace(initialPath);
       workspaces.value = [selected];
     }
@@ -1210,7 +1220,7 @@ async function loadOnboarding() {
     onboardingStatus.value = await api.getOnboarding();
   } catch (cause) {
     onboardingError.value =
-      cause instanceof Error ? cause.message : "Failed to load Shelley onboarding";
+      cause instanceof Error ? cause.message : "Failed to load VaxTui onboarding";
   } finally {
     onboardingLoading.value = false;
   }
@@ -1387,12 +1397,26 @@ function onCommandPaletteClose() {
 
 // Open the fuzzy file finder (also reachable via the command palette).
 function openFileFinder() {
+  const active = document.activeElement;
+  fileFinderOrigin =
+    active instanceof HTMLElement && !active.closest('[role="dialog"]') ? active : null;
   commandPaletteOpen.value = false;
   fileFinderOpen.value = true;
 }
 
+function closeFileFinder() {
+  const origin = fileFinderOrigin;
+  fileFinderOpen.value = false;
+  fileFinderOrigin = null;
+  void nextTick(() => {
+    if (origin?.isConnected) origin.focus();
+    else focusMessageInputIfUnfocused();
+  });
+}
+
 // Finder selected a file: close it and open that path in the Workbench editor.
 function openFileInEditor(absPath: string) {
+  fileFinderOrigin = null;
   fileFinderOpen.value = false;
   workspaceOpenRequest.value = { path: absPath, nonce: Date.now() };
 }
@@ -1606,7 +1630,7 @@ function handleKeyDown(e: KeyboardEvent) {
   // shortcut, which all major browsers let us preventDefault).
   if (comboMatches(e, MENU_COMBOS.editFile)) {
     e.preventDefault();
-    fileFinderOpen.value = true;
+    openFileFinder();
     return;
   }
 
@@ -1760,35 +1784,44 @@ onMounted(() => {
     cancelled = true;
   };
 
-  loadConversations();
-
-  globalStreamHandle = connectGlobalStream({
-    getHash: () => conversationListHash,
-    onListPatch: handleConversationListPatch,
-    onConversationReads: (reads) => readMarks.snapshot(reads, drawerCurrentConversationId.value),
-    onConversationRead: (read) => readMarks.read(read),
-    onConversationUnread: (mark) => readMarks.mark(mark, drawerCurrentConversationId.value),
-    onNotificationEvent: handleNotificationEvent,
-    onModelsChanged: () => modelsRefreshTrigger.value++,
-    onStatusChange: (status) => {
-      streamStatus.value = status;
-      streamOpen = status === "connected";
-      if (status === "connected") serverReachable();
-      else serverUnreachable();
-    },
-    onResourceSnapshot: replaceResourceStatuses,
-    onResourceStatus: applyResourceStatus,
-    onHookHealthSnapshot: (status) => (hookHealth.value = status),
-    onHookHealth: applyHookHealth,
-    onDailySpend: (status) => (dailySpend.value = status),
-    onHerdAttention: (status) => applyHerdAttention(status, currentConversationId.value),
-    onMcpServerStatus: applyMcpServerStatus,
-    onStaleBuild: () => (uiUpdated.value = true),
-    onReconnect: () => {
-      readMarks.reconnected();
-      reconnectNonce.value++;
-    },
-  });
+  // Deduplicate startup conversation-list delivery: wait for the initial REST
+  // snapshot to populate `conversationListHash` before opening /api/stream2 so
+  // the server does not send a second full list snapshot over SSE.
+  let unmounted = false;
+  const startGlobalStream = () => {
+    if (unmounted || globalStreamHandle) return;
+    globalStreamHandle = connectGlobalStream({
+      getHash: () => conversationListHash,
+      onListPatch: handleConversationListPatch,
+      onConversationReads: (reads) => readMarks.snapshot(reads, drawerCurrentConversationId.value),
+      onConversationRead: (read) => readMarks.read(read),
+      onConversationUnread: (mark) => readMarks.mark(mark, drawerCurrentConversationId.value),
+      onNotificationEvent: handleNotificationEvent,
+      onModelsChanged: () => modelsRefreshTrigger.value++,
+      onStatusChange: (status) => {
+        streamStatus.value = status;
+        streamOpen = status === "connected";
+        if (status === "connected") serverReachable();
+        else serverUnreachable();
+      },
+      onResourceSnapshot: replaceResourceStatuses,
+      onResourceStatus: applyResourceStatus,
+      onHookHealthSnapshot: (status) => (hookHealth.value = status),
+      onHookHealth: applyHookHealth,
+      onDailySpend: (status) => (dailySpend.value = status),
+      onHerdAttention: (status) => applyHerdAttention(status, currentConversationId.value),
+      onMcpServerStatus: applyMcpServerStatus,
+      onStaleBuild: () => (uiUpdated.value = true),
+      onReconnect: () => {
+        readMarks.reconnected();
+        reconnectNonce.value++;
+      },
+    });
+  };
+  void loadConversations().finally(startGlobalStream);
+  cancelStartupStream = () => {
+    unmounted = true;
+  };
 
   document.addEventListener("keydown", handleTerminalShortcut, true);
   document.addEventListener("keydown", handleKeyDown);
@@ -1797,11 +1830,13 @@ onMounted(() => {
 });
 
 let terminalsHydrationCancel: (() => void) | null = null;
+let cancelStartupStream: (() => void) | null = null;
 
 onUnmounted(() => {
   document.removeEventListener("visibilitychange", acknowledgeOpenConversation);
   window.removeEventListener("focus", acknowledgeOpenConversation);
   terminalsHydrationCancel?.();
+  cancelStartupStream?.();
   globalStreamHandle?.close();
   globalStreamHandle = null;
   document.removeEventListener("keydown", handleTerminalShortcut, true);

@@ -24,6 +24,7 @@
         class="ff-dir-btn"
         type="button"
         :title="`Working directory: ${dir}\nClick to change`"
+        :aria-label="`Working directory: ${displayDir}. Change directory`"
         @click="showDirPicker = true"
       >
         <svg
@@ -52,7 +53,12 @@
         v-model="query"
         :placeholder="loading ? 'Searching…' : 'Filter files, or type a path…'"
         spellcheck="false"
+        role="combobox"
         aria-label="Filter files"
+        aria-autocomplete="list"
+        :aria-controls="listboxId"
+        :aria-expanded="isOpen"
+        :aria-activedescendant="activeOptionId"
         @keydown="handleKey"
       />
 
@@ -62,14 +68,24 @@
         Searching <code class="ff-scope-path">{{ tildifyPath(scopeDir) }}</code>
       </div>
 
-      <div v-if="error" class="grp-error">{{ error }}</div>
+      <div v-if="error" class="grp-error" role="alert">{{ error }}</div>
 
-      <div class="grp-list" ref="listRef">
+      <div
+        :id="listboxId"
+        class="grp-list"
+        ref="listRef"
+        role="listbox"
+        aria-label="Matching files"
+      >
         <button
           v-for="(hit, idx) in matches"
           :key="hit.path"
+          :id="optionId(idx)"
           :data-idx="idx"
           type="button"
+          role="option"
+          :aria-selected="idx === activeIdx"
+          tabindex="-1"
           :class="`grp-row${idx === activeIdx ? ' grp-row-active' : ''}`"
           @mouseenter="activeIdx = idx"
           @click="pick(hit.path)"
@@ -113,6 +129,10 @@
            admits the slower git-grep pass is still out looking. -->
       <div v-if="grepPending" class="ff-grep-pending">Searching file contents…</div>
       <div v-if="truncated" class="grp-truncated">Showing top results — keep typing to narrow.</div>
+      <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {{ statusAnnouncement }}
+        <span v-if="selectionAnnouncement"> {{ selectionAnnouncement }}</span>
+      </div>
     </div>
 
     <DirectoryPickerModal
@@ -125,7 +145,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import Modal from "./Modal.vue";
 import DirectoryPickerModal from "./DirectoryPickerModal.vue";
 import { api } from "../../services/api";
@@ -170,6 +190,36 @@ const activeIdx = ref(0);
 const showDirPicker = ref(false);
 const inputRef = ref<HTMLInputElement | null>(null);
 const listRef = ref<HTMLDivElement | null>(null);
+const listboxId = useId();
+
+function optionId(idx: number): string {
+  return `${listboxId}-option-${idx}`;
+}
+
+const activeOptionId = computed(() =>
+  matches.value[activeIdx.value] ? optionId(activeIdx.value) : undefined,
+);
+
+const statusAnnouncement = computed(() => {
+  if (error.value) return "";
+  if (loading.value) return "Searching…";
+  const count = matches.value.length;
+  if (grepPending.value) {
+    return count > 0
+      ? `${count} ${count === 1 ? "file" : "files"}. Searching file contents…`
+      : "Searching file contents…";
+  }
+  if (count === 0) {
+    return matchQuery.value ? "No matching files." : "No files in this directory.";
+  }
+  return `${count} ${count === 1 ? "file" : "files"}${truncated.value ? ", showing top results" : ""}.`;
+});
+
+const selectionAnnouncement = computed(() => {
+  const hit = matches.value[activeIdx.value];
+  if (!hit) return "";
+  return hit.snippet ? `${hit.path}, line ${hit.line}: ${hit.snippet}.` : `${hit.path}.`;
+});
 
 let searchTimeout: number | null = null;
 let abortController: AbortController | null = null;
@@ -338,7 +388,9 @@ function handleKey(e: KeyboardEvent) {
   if (isImeComposing(e)) return;
   if (e.key === "ArrowDown") {
     e.preventDefault();
-    activeIdx.value = Math.min(matches.value.length - 1, activeIdx.value + 1);
+    if (matches.value.length > 0) {
+      activeIdx.value = Math.min(matches.value.length - 1, activeIdx.value + 1);
+    }
   } else if (e.key === "ArrowUp") {
     e.preventDefault();
     activeIdx.value = Math.max(0, activeIdx.value - 1);

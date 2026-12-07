@@ -37,7 +37,6 @@ export type MenuActionId =
   | "export"
   | "editAgentsMd"
   | "editFile"
-  | "checkVersion"
   | "brevity"
   | "recordAudio"
   | "recordScreen";
@@ -60,7 +59,6 @@ export const MENU_COMBOS: Record<MenuActionId, Combo> = {
   export: { mod: "mod", shift: true, code: "KeyE", label: "E" },
   editAgentsMd: { mod: "mod", shift: true, code: "Comma", label: "," },
   editFile: { mod: "mod", shift: false, code: "KeyP", label: "P" },
-  checkVersion: { mod: "mod", shift: true, code: "KeyU", label: "U" },
   // The palette also works when a browser or extension claims the shortcut.
   brevity: { mod: "mod", shift: true, code: "KeyY", label: "Y" },
   recordAudio: { mod: "mod", shift: true, code: "KeyM", label: "M" },
@@ -76,7 +74,6 @@ export const CHAT_INTERFACE_ACTIONS: readonly MenuActionId[] = [
   "archive",
   "export",
   "editAgentsMd",
-  "checkVersion",
   "brevity",
 ];
 

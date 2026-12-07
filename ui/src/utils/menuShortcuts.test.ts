@@ -32,7 +32,6 @@ const ids: MenuActionId[] = [
   "export",
   "editAgentsMd",
   "editFile",
-  "checkVersion",
   "brevity",
   "recordAudio",
   "recordScreen",
@@ -55,7 +54,6 @@ assert(menuShortcutLabel("archive", false) === "Ctrl+Shift+X", "archive label");
 assert(menuShortcutLabel("export", false) === "Ctrl+Shift+E", "export label");
 assert(menuShortcutLabel("editAgentsMd", false) === "Ctrl+Shift+,", "editAgentsMd label");
 assert(menuShortcutLabel("editFile", false) === "Ctrl+P", "editFile label");
-assert(menuShortcutLabel("checkVersion", false) === "Ctrl+Shift+U", "checkVersion label");
 assert(menuShortcutLabel("diffs", true) === "⌘⇧D", "macOS command label");
 assert(
   menuShortcutLabel("terminal", true) === "⌃` / ⌃⇧@ (JIS)",
@@ -234,7 +232,7 @@ assert(
 assert(!CHAT_INTERFACE_ACTIONS.includes("commandPalette"), "list excludes commandPalette");
 assert(!CHAT_INTERFACE_ACTIONS.includes("editFile"), "list excludes editFile");
 assert(CHAT_INTERFACE_ACTIONS.includes("brevity"), "list includes brevity");
-assert(CHAT_INTERFACE_ACTIONS.length === 8, "eight ChatInterface-owned actions");
+assert(CHAT_INTERFACE_ACTIONS.length === 7, "seven ChatInterface-owned actions");
 
 if (failed > 0) {
   console.error(`\n${failed} assertion(s) failed, ${passed} passed`);

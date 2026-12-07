@@ -62,7 +62,7 @@
       :class="`${messageClasses} msg-container-relative`"
       data-testid="message"
       :data-message-id="message.message_id"
-      role="alert"
+      role="article"
       aria-label="Error message"
       @click="handleMessageClick($event, 'main')"
       @mouseenter="hoveredActionKey = 'main'"
@@ -70,7 +70,9 @@
     >
       <h2 class="sr-only">Error message</h2>
       <MessageActionBar
-        v-if="actionBarVisible('main') && (hasCopyAction || hasUsageAction || hasForkAction)"
+        v-if="hasCopyAction || hasUsageAction || hasForkAction"
+        :visible="actionBarVisible('main')"
+        copy-label="Copy error message"
         :on-copy="hasCopyAction ? () => handleCopy(messageText) : undefined"
         :on-show-usage="hasUsageAction ? handleShowUsage : undefined"
         :on-fork="hasForkAction ? handleFork : undefined"
@@ -112,7 +114,9 @@
     >
       <h2 class="sr-only">Tool message</h2>
       <MessageActionBar
-        v-if="actionBarVisible('main') && (hasCopyAction || hasUsageAction || hasForkAction)"
+        v-if="hasCopyAction || hasUsageAction || hasForkAction"
+        :visible="actionBarVisible('main')"
+        copy-label="Copy tool message"
         :on-copy="hasCopyAction ? () => handleCopy(messageText) : undefined"
         :on-show-usage="hasUsageAction ? handleShowUsage : undefined"
         :on-fork="hasForkAction ? handleFork : undefined"
@@ -176,8 +180,12 @@
           @mouseleave="hoveredActionKey = null"
         >
           <MessageActionBar
-            v-if="
-              actionBarVisible(entity.key) && (entity.copyText || hasUsageAction || hasForkAction)
+            v-if="entity.copyText || hasUsageAction || hasForkAction"
+            :visible="actionBarVisible(entity.key)"
+            :copy-label="
+              entity.kind === 'thinking'
+                ? 'Copy thinking'
+                : `Copy ${messageLandmarkLabel.toLowerCase()}`
             "
             :on-copy="entity.copyText ? () => handleCopy(entity.copyText) : undefined"
             :on-show-usage="hasUsageAction ? handleShowUsage : undefined"

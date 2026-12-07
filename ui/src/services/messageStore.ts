@@ -107,6 +107,10 @@ type RotateMsg = { type: "rotated" };
 
 const DEFAULT_DB_NAME = "shelley-messages";
 const DB_VERSION = 4;
+/** Maximum number of conversations whose full `messages` arrays stay hot in
+ *  memory; older unfocused persisted conversations are evicted back to IDB
+ *  while keeping their sequence metadata in `hot`. */
+const DEFAULT_MAX_HOT_CONVERSATIONS = 12;
 
 /**
  * How long to wait for indexedDB.open() before giving up on the cache for
@@ -498,6 +502,8 @@ export interface MessageStoreOptions {
   readTimeoutMs?: number;
   /** Override page visibility. Tests only. */
   isPageVisible?: () => boolean;
+  /** Override max hot conversations with retained message arrays. Tests only. */
+  maxHotConversations?: number;
 }
 
 export class MessageStore {
@@ -509,6 +515,7 @@ export class MessageStore {
   private readonly txTimeoutMs: number;
   private readonly readTimeoutMs: number;
   private readonly isPageVisible: () => boolean;
+  private readonly maxHotConversations: number;
   private dbPromise: Promise<IDBPDatabase<ShelleyDB>> | null = null;
   /**
    * When indexedDB.open() last blew its deadline; 0 if it hasn't. Drives the
@@ -516,7 +523,18 @@ export class MessageStore {
    */
   private openTimedOutAt = 0;
   private hot = new Map<string, ConversationCacheRecord>();
+  /** Per-conversation message_id sets for O(1) monotonic-append checks. */
+  private hotMsgIds = new Map<string, Set<string>>();
+  /** LRU order (oldest first) of conversations with non-empty `messages` in `hot`. */
+  private hotMessageLru = new Set<string>();
+  /** Conversations known to have their latest messages safely stored in IDB. */
+  private persistedIds = new Set<string>();
+  /** Conversations whose in-memory messages have unpersisted mutations. */
+  private dirtyIds = new Set<string>();
   private transient = new Map<string, TransientState>();
+  /** Conversation ids awaiting an rAF-coalesced stream-delta transient notification. */
+  private pendingTransientNotifyIds = new Set<string>();
+  private transientFrameId: number | null = null;
   /**
    * Conversations whose IDB row has been read (or proven absent) — i.e.
    * `hot` is authoritative for them. Only hydrate() and the paths that
@@ -576,6 +594,10 @@ export class MessageStore {
     this.isPageVisible =
       opts.isPageVisible ??
       (() => typeof document === "undefined" || document.visibilityState === "visible");
+    this.maxHotConversations = Math.max(
+      1,
+      opts.maxHotConversations ?? DEFAULT_MAX_HOT_CONVERSATIONS,
+    );
     if (typeof BroadcastChannel !== "undefined") {
       this.rotateChannel = new BroadcastChannel(ROTATE_CHANNEL);
       // Node implements BroadcastChannel via libuv and keeps the event
@@ -598,6 +620,7 @@ export class MessageStore {
           this.dbPromise = null;
         }
         this.hydrated.clear();
+        this.persistedIds.clear();
       };
     }
   }
@@ -824,6 +847,7 @@ export class MessageStore {
    * releases the BroadcastChannel so per-test stores don't leak channel
    * subscriptions across tests. */
   async close(): Promise<void> {
+    this.cancelPendingTransientFrame();
     await this.settle();
     if (this.rotateChannel) {
       this.rotateChannel.close();
@@ -883,7 +907,10 @@ export class MessageStore {
     const prev = this.writeChains.get(id);
     const p = (prev ? prev.then(op, op) : op()).finally(() => {
       // Only clear the chain if nothing was queued behind us.
-      if (this.writeChains.get(id) === p) this.writeChains.delete(id);
+      if (this.writeChains.get(id) === p) {
+        this.writeChains.delete(id);
+        this.evictHotMessagesIfNeeded();
+      }
     });
     this.writeChains.set(id, p);
     return this.track(p);
@@ -1135,6 +1162,10 @@ export class MessageStore {
       // it was already hydrated and refreshed in memory.
       if (this.refreshAfterReconnect) rec.needsRefresh = true;
       this.hot.set(id, rec);
+      this.hotMsgIds.set(id, new Set(rec.messages.map((m) => m.message_id)));
+      this.persistedIds.add(id);
+      if (!hot || hot.messages.length === 0) this.dirtyIds.delete(id);
+      if (rec.messages.length > 0) this.touchHotMessages(id);
       this.notify(id);
       cacheDiag("hit", hot ? "hydrate.merged" : "hydrate.loaded", {
         conversation_id: id,
@@ -1150,7 +1181,9 @@ export class MessageStore {
   // ── Peek / isHydrated ──────────────────────────────────────────────────────
 
   peek(id: string): ConversationCacheRecord | null {
-    return this.hot.get(id) ?? null;
+    const rec = this.hot.get(id) ?? null;
+    if (rec && rec.messages.length > 0) this.touchHotMessages(id, false);
+    return rec;
   }
 
   isHydrated(id: string): boolean {
@@ -1201,8 +1234,6 @@ export class MessageStore {
     if (incoming.length === 0) return;
     perfCount("store.upsertMessages");
     const rec = this.hot.get(id) ?? emptyRecord(id);
-    const byMsgId = new Map<string, Message>();
-    for (const m of rec.messages) byMsgId.set(m.message_id, m);
     // An append must continue the history we already hold. If the first
     // genuinely-new message skips past our tail, messages were committed
     // while we weren't listening (dropped SSE frames, a burst delivered to a
@@ -1222,10 +1253,40 @@ export class MessageStore {
         id,
       );
     }
-    for (const m of incoming) byMsgId.set(m.message_id, m);
 
-    // Rebuild sorted array (dedup by message_id, sort by sequence_id).
-    const merged = Array.from(byMsgId.values()).sort((a, b) => a.sequence_id - b.sequence_id);
+    // Fast path: strictly monotonic append of unseen message_ids past the
+    // existing tail avoids O(N) Map construction + O(N log N) sort on every
+    // streamed message in long conversations.
+    let idSet = this.hotMsgIds.get(id);
+    if (!idSet) {
+      idSet = new Set<string>();
+      for (const m of rec.messages) idSet.add(m.message_id);
+      this.hotMsgIds.set(id, idSet);
+    }
+    let lastSeq = rec.messages.length > 0 ? rec.messages[rec.messages.length - 1].sequence_id : -1;
+    let monotonic = true;
+    const batchIds = incoming.length > 1 ? new Set<string>() : null;
+    for (const m of incoming) {
+      if (m.sequence_id <= lastSeq || idSet.has(m.message_id) || batchIds?.has(m.message_id)) {
+        monotonic = false;
+        break;
+      }
+      lastSeq = m.sequence_id;
+      batchIds?.add(m.message_id);
+    }
+
+    let merged: Message[];
+    if (monotonic) {
+      merged = rec.messages.concat(incoming);
+      for (const m of incoming) idSet.add(m.message_id);
+    } else {
+      const byMsgId = new Map<string, Message>();
+      for (const m of rec.messages) byMsgId.set(m.message_id, m);
+      for (const m of incoming) byMsgId.set(m.message_id, m);
+      // Rebuild sorted array (dedup by message_id, sort by sequence_id).
+      merged = Array.from(byMsgId.values()).sort((a, b) => a.sequence_id - b.sequence_id);
+      this.hotMsgIds.set(id, new Set(byMsgId.keys()));
+    }
     rec.messages = merged;
     if (merged.length > 0) {
       rec.minSequenceId = merged[0].sequence_id;
@@ -1233,6 +1294,8 @@ export class MessageStore {
     }
     rec.updatedAt = Date.now();
     this.hot.set(id, rec);
+    this.dirtyIds.add(id);
+    if (merged.length > 0) this.touchHotMessages(id);
     // NB: no this.hydrated.add(id) — a live stream message for a
     // conversation we haven't focused yet must not suppress the disk read.
     // hydrate() merges the two (mergeRecords).
@@ -1245,9 +1308,22 @@ export class MessageStore {
     const snapshotKnown = rec.maxSequenceIdKnown;
     const snapshotConv = rec.conversation;
     const snapshotCtx = rec.contextWindowSize;
-    this.queueWrite(id, () =>
-      this._persistUpsert(id, snapshotIncoming, snapshotKnown, snapshotConv, snapshotCtx),
-    ).catch((err) =>
+    const snapshotMaxSeq = rec.maxSequenceId;
+    this.queueWrite(id, async () => {
+      const persisted = await this._persistUpsert(
+        id,
+        snapshotIncoming,
+        snapshotKnown,
+        snapshotConv,
+        snapshotCtx,
+      );
+      if (persisted) {
+        this.persistedIds.add(id);
+        if ((this.hot.get(id)?.maxSequenceId ?? -1) <= snapshotMaxSeq) {
+          this.dirtyIds.delete(id);
+        }
+      }
+    }).catch((err) =>
       cacheDiag("fail", "persist.upsert_failed", { conversation_id: id, error: String(err) }, id),
     );
   }
@@ -1258,10 +1334,10 @@ export class MessageStore {
     knownHint: number,
     convHint: Conversation | null,
     ctxHint: number,
-  ): Promise<void> {
-    if (!this.canPersist(id, "upsert")) return;
+  ): Promise<boolean> {
+    if (!this.canPersist(id, "upsert")) return false;
     const material = await this.getKey();
-    if (!material) return;
+    if (!material) return false;
     const db = await this.db();
     // Snapshot the existing meta row in its own readonly tx (crypto.subtle
     // awaits would auto-commit a readwrite one). Its payload supplies the
@@ -1289,8 +1365,7 @@ export class MessageStore {
         conversation_id: id,
         messages: hot.messages.length,
       });
-      await this._persistFullHistory(id, { ...hot });
-      return;
+      return await this._persistFullHistory(id, { ...hot });
     }
     incoming = backfillFromHot(hot?.messages ?? [], incoming, diskMax);
     // Encrypt OUTSIDE the IDB tx — crypto.subtle returns promises and
@@ -1315,13 +1390,13 @@ export class MessageStore {
           : ctxHint,
     };
     const { iv, ct } = await wrapJSON(material.key, payload, this.metaAAD(id));
-    if (!this.canPersist(id, "upsert")) return;
+    if (!this.canPersist(id, "upsert")) return false;
 
     // Now a single RW tx — no non-IDB awaits inside.
     const tx = db.transaction(["messages", "conversation_meta", "keys_meta"], "readwrite");
     if (!(await this.verifyKeyInTx(tx.objectStore("keys_meta"), material.keyId))) {
       tx.abort();
-      return;
+      return false;
     }
     const msgs = tx.objectStore("messages");
     const metaStore = tx.objectStore("conversation_meta");
@@ -1399,6 +1474,7 @@ export class MessageStore {
     };
     await metaStore.put(metaRow);
     await tx.done;
+    return true;
   }
 
   // ── applyIncrementalTail ─────────────────────────────────────────────────
@@ -1528,13 +1604,25 @@ export class MessageStore {
       updatedAt: Date.now(),
     };
     this.hot.set(id, rec);
+    this.hotMsgIds.set(id, new Set(messages.map((m) => m.message_id)));
+    this.dirtyIds.add(id);
+    if (messages.length > 0) this.touchHotMessages(id);
     // Safe to claim hydrated here: _persistFullHistory replaces the whole
     // conversation's rows, so there is nothing left on disk to read.
     this.hydrated.add(id);
     this.clearRecordedStreaming(id, messages);
     this.notify(id);
 
-    this.queueWrite(id, () => this._persistFullHistory(id, rec)).catch((err) =>
+    const snapshotMaxSeq = rec.maxSequenceId;
+    this.queueWrite(id, async () => {
+      const persisted = await this._persistFullHistory(id, rec);
+      if (persisted) {
+        this.persistedIds.add(id);
+        if ((this.hot.get(id)?.maxSequenceId ?? -1) <= snapshotMaxSeq) {
+          this.dirtyIds.delete(id);
+        }
+      }
+    }).catch((err) =>
       cacheDiag(
         "fail",
         "persist.full_history_failed",
@@ -1544,10 +1632,10 @@ export class MessageStore {
     );
   }
 
-  private async _persistFullHistory(id: string, rec: ConversationCacheRecord): Promise<void> {
-    if (!this.canPersist(id, "full_history")) return;
+  private async _persistFullHistory(id: string, rec: ConversationCacheRecord): Promise<boolean> {
+    if (!this.canPersist(id, "full_history")) return false;
     const material = await this.getKey();
-    if (!material) return;
+    if (!material) return false;
     // Encrypt all message rows + the meta payload OUTSIDE the IDB tx.
     const encMsgs: MessageRow[] = [];
     for (let i = 0; i < rec.messages.length; i += CRYPTO_BATCH) {
@@ -1569,12 +1657,12 @@ export class MessageStore {
       context_window_size: rec.contextWindowSize,
     };
     const { iv, ct } = await wrapJSON(material.key, payload, this.metaAAD(id));
-    if (!this.canPersist(id, "full_history")) return;
+    if (!this.canPersist(id, "full_history")) return false;
 
     const tx = db.transaction(["messages", "conversation_meta", "keys_meta"], "readwrite");
     if (!(await this.verifyKeyInTx(tx.objectStore("keys_meta"), material.keyId))) {
       tx.abort();
-      return;
+      return false;
     }
     const msgs = tx.objectStore("messages");
     const metaStore = tx.objectStore("conversation_meta");
@@ -1615,6 +1703,7 @@ export class MessageStore {
     };
     await metaStore.put(row);
     await tx.done;
+    return true;
   }
   // ── setConversation ────────────────────────────────────────────────────────
 
@@ -1857,14 +1946,14 @@ export class MessageStore {
     if (!text) return;
     const t = this.prepareStreaming(id, messageId);
     t.streamingText = t.streamingText + text;
-    this.notifyTransient(id);
+    this.scheduleTransientNotify(id);
   }
 
   appendStreamThinking(id: string, text: string, messageId?: string): void {
     if (!text) return;
     const t = this.prepareStreaming(id, messageId);
     t.streamingThinking = t.streamingThinking + text;
-    this.notifyTransient(id);
+    this.scheduleTransientNotify(id);
   }
 
   resetStreaming(id: string): void {
@@ -1949,6 +2038,11 @@ export class MessageStore {
 
   async delete(id: string): Promise<void> {
     this.hot.delete(id);
+    this.hotMsgIds.delete(id);
+    this.hotMessageLru.delete(id);
+    this.persistedIds.delete(id);
+    this.dirtyIds.delete(id);
+    this.pendingTransientNotifyIds.delete(id);
     this.transient.delete(id);
     this.hydrated.delete(id);
     this.notify(id);
@@ -2031,6 +2125,11 @@ export class MessageStore {
         // Drop from hot map AFTER the tx commits so a racing
         // upsert that landed mid-delete can immediately repopulate.
         this.hot.delete(id);
+        this.hotMsgIds.delete(id);
+        this.hotMessageLru.delete(id);
+        this.persistedIds.delete(id);
+        this.dirtyIds.delete(id);
+        this.pendingTransientNotifyIds.delete(id);
         this.transient.delete(id);
         this.hydrated.delete(id);
         this.notify(id);
@@ -2045,8 +2144,13 @@ export class MessageStore {
   // ── clear ──────────────────────────────────────────────────────────────────
 
   async clear(): Promise<void> {
+    this.cancelPendingTransientFrame();
     await this.settle();
     this.hot.clear();
+    this.hotMsgIds.clear();
+    this.hotMessageLru.clear();
+    this.persistedIds.clear();
+    this.dirtyIds.clear();
     this.transient.clear();
     this.hydrated.clear();
     try {
@@ -2116,7 +2220,10 @@ export class MessageStore {
     set.add(cb);
     return () => {
       set!.delete(cb);
-      if (set!.size === 0) this.listenersById.delete(id);
+      if (set!.size === 0) {
+        this.listenersById.delete(id);
+        this.evictHotMessagesIfNeeded();
+      }
     };
   }
 
@@ -2129,7 +2236,10 @@ export class MessageStore {
     set.add(cb);
     return () => {
       set!.delete(cb);
-      if (set!.size === 0) this.transientListenersById.delete(id);
+      if (set!.size === 0) {
+        this.transientListenersById.delete(id);
+        this.evictHotMessagesIfNeeded();
+      }
     };
   }
 
@@ -2138,6 +2248,38 @@ export class MessageStore {
     return () => {
       this.allListeners.delete(cb);
     };
+  }
+
+  // ── Hot LRU eviction ───────────────────────────────────────────────────────
+
+  private touchHotMessages(id: string, tryEvict = true): void {
+    this.hotMessageLru.delete(id);
+    this.hotMessageLru.add(id);
+    if (tryEvict) this.evictHotMessagesIfNeeded();
+  }
+
+  private evictHotMessagesIfNeeded(): void {
+    if (this.hotMessageLru.size <= this.maxHotConversations) return;
+    for (const id of [...this.hotMessageLru]) {
+      if (this.hotMessageLru.size <= this.maxHotConversations) break;
+      if (
+        this.listenersById.has(id) ||
+        this.transientListenersById.has(id) ||
+        this.writeChains.has(id) ||
+        !this.persistedIds.has(id) ||
+        this.dirtyIds.has(id)
+      ) {
+        continue;
+      }
+      const rec = this.hot.get(id);
+      if (rec && rec.messages.length > 0) {
+        rec.messages = [];
+      }
+      this.hotMsgIds.delete(id);
+      this.hotMessageLru.delete(id);
+      // Mark un-hydrated so next focus re-reads the persisted messages from IDB.
+      this.hydrated.delete(id);
+    }
   }
 
   // ── Notify helpers ─────────────────────────────────────────────────────────
@@ -2149,7 +2291,34 @@ export class MessageStore {
     for (const cb of this.allListeners) cb();
   }
 
+  private cancelPendingTransientFrame(): void {
+    this.pendingTransientNotifyIds.clear();
+    if (this.transientFrameId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(this.transientFrameId);
+    }
+    this.transientFrameId = null;
+  }
+
+  private scheduleTransientNotify(id: string): void {
+    if (typeof requestAnimationFrame !== "function") {
+      this.notifyTransient(id);
+      return;
+    }
+    this.pendingTransientNotifyIds.add(id);
+    if (this.transientFrameId === null) {
+      this.transientFrameId = requestAnimationFrame(() => {
+        this.transientFrameId = null;
+        const ids = Array.from(this.pendingTransientNotifyIds);
+        this.pendingTransientNotifyIds.clear();
+        for (const pendingId of ids) {
+          this.notifyTransient(pendingId);
+        }
+      });
+    }
+  }
+
   private notifyTransient(id: string): void {
+    this.pendingTransientNotifyIds.delete(id);
     perfCount("store.notifyTransient");
     const set = this.transientListenersById.get(id);
     if (set) for (const cb of set) cb();

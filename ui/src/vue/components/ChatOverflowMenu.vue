@@ -39,7 +39,6 @@
       @click="toggle"
     >
       <OverflowDotsIcon />
-      <span v-if="hasUpdate" class="version-update-dot" />
     </Button>
 
     <Popover
@@ -228,16 +227,6 @@
       <button class="overflow-menu-item" @click="onMcpServers">
         <i class="pi pi-server chat-menu-icon" aria-hidden="true" />
         {{ t("mcpServers") }}
-      </button>
-
-      <div class="overflow-menu-divider" />
-      <button class="overflow-menu-item" @click="onCheckVersion">
-        <i class="pi pi-refresh chat-menu-icon" aria-hidden="true" />
-        {{ t("checkForNewVersion") }}
-        <span v-if="hasUpdate" class="version-menu-dot" />
-        <span class="overflow-menu-shortcut"
-          ><kbd>{{ menuShortcutLabel("checkVersion") }}</kbd></span
-        >
       </button>
 
       <!-- Compact view/theme/notification controls -->
@@ -515,7 +504,6 @@ const onExport = () => (emit("export"), hide());
 const onEditAgentsMd = () => (emit("edit-agents-md"), hide());
 const onEditFile = () => (emit("edit-file"), hide());
 const onMcpServers = () => (emit("open-mcp-servers"), hide());
-const onCheckVersion = () => (emit("check-version"), hide());
 const onMoveMachine = () => (emit("move-machine"), hide());
 function onExternalLink(url: string) {
   emit("open-external-link", url);

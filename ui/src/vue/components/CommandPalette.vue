@@ -39,7 +39,16 @@
          (e: "jump-to-last", kind): void                      // ChatInterface.jumpToLast -->
 <template>
   <div v-if="isOpen" class="command-palette-overlay" @click="emit('close')">
-    <div class="command-palette" @click.stop>
+    <div
+      ref="dialogRef"
+      class="command-palette"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Command palette"
+      tabindex="-1"
+      @click.stop
+      @keydown="onDialogKeydown"
+    >
       <div class="command-palette-input-wrapper">
         <svg
           class="command-palette-search-icon"
@@ -48,6 +57,7 @@
           viewBox="0 0 24 24"
           width="20"
           height="20"
+          aria-hidden="true"
         >
           <path
             stroke-linecap="round"
@@ -75,6 +85,18 @@
         <div class="command-palette-shortcut">
           <kbd>esc</kbd>
         </div>
+      </div>
+
+      <div v-if="actionError" class="command-palette-error" role="alert">
+        <span>{{ actionError }}</span>
+        <button
+          type="button"
+          class="command-palette-error-dismiss"
+          aria-label="Dismiss error"
+          @click="actionError = null"
+        >
+          ×
+        </button>
       </div>
 
       <div
@@ -146,7 +168,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import {
+  isTopModal,
+  popModalEscape,
+  pushModalEscape,
+  trapFocusOnTab,
+} from "../composables/modalEscapeStack";
 import type { JumpKind } from "../../utils/jumpTargets";
 import type { ConversationWithState } from "../../types";
 import type { Locale, TranslationKeys } from "../../i18n/types";
@@ -242,8 +270,10 @@ const selectedIndex = ref(0);
 const searchResults = ref<ConversationWithState[]>([]);
 const isSearching = ref(false);
 const isCreatingWorktree = ref(false);
+const actionError = ref<string | null>(null);
 const newConvGitRepoRoot = ref<string | null>(null);
 const newConvGitWorktreeRoot = ref<string | null>(null);
+const dialogRef = ref<HTMLDivElement | null>(null);
 const inputRef = ref<HTMLInputElement | null>(null);
 const listRef = ref<HTMLDivElement | null>(null);
 
@@ -623,21 +653,6 @@ const actionItems = computed<CommandItem[]>(() => {
     keywords: ["mcp", "server", "tools", "oauth", "login"],
   });
 
-  if (window.__SHELLEY_INIT__?.is_exe_dev) {
-    items.push({
-      id: "vm-integrations",
-      type: "action",
-      title: t("vmIntegrations"),
-      subtitle: t("viewIntegrationsAvailable"),
-      icon: ICON_COG,
-      action: () => {
-        emit("open-integrations-modal");
-        emit("close");
-      },
-      keywords: ["integration", "attach", "credential", "permission", "exe.dev", "vm"],
-    });
-  }
-
   items.push({
     id: "notification-settings",
     type: "action",
@@ -953,6 +968,7 @@ const actionItems = computed<CommandItem[]>(() => {
       action: async () => {
         if (isCreatingWorktree.value) return;
         isCreatingWorktree.value = true;
+        actionError.value = null;
         try {
           const result = await api.createGitWorktree(convCwd);
           if (result.path) {
@@ -961,6 +977,12 @@ const actionItems = computed<CommandItem[]>(() => {
           }
         } catch (err) {
           console.error("Failed to create worktree:", err);
+          const detail = err instanceof Error ? err.message : String(err);
+          const msg = detail
+            ? `Failed to create worktree: ${detail}`
+            : "Failed to create worktree.";
+          actionError.value = msg;
+          announceA11y(msg, "assertive");
         } finally {
           isCreatingWorktree.value = false;
         }
@@ -976,17 +998,18 @@ const actionItems = computed<CommandItem[]>(() => {
     title: "Clear local cache",
     subtitle: "Wipe cached conversations from this browser and rotate the encryption key",
     icon: ICON_TRASH,
-    action: () => {
-      void messageStore.wipeAndRotateKey().then(
-        () => {
-          window.location.reload();
-        },
-        (err) => {
-          console.warn("clear-local-cache: rotation failed", err);
-          window.alert("Failed to clear local cache. Please check your connection and try again.");
-        },
-      );
-      emit("close");
+    action: async () => {
+      actionError.value = null;
+      try {
+        await messageStore.wipeAndRotateKey();
+        emit("close");
+        window.location.reload();
+      } catch (err) {
+        console.warn("clear-local-cache: rotation failed", err);
+        const msg = "Failed to clear local cache. Please check your connection and try again.";
+        actionError.value = msg;
+        announceA11y(msg, "assertive");
+      }
     },
     keywords: [
       "clear",
@@ -1150,18 +1173,29 @@ watch(displayItems, () => {
   selectedIndex.value = 0;
 });
 
-// Focus input when opened.
+const handleEscape = () => emit("close");
+
+function onDialogKeydown(e: KeyboardEvent) {
+  if (isTopModal(handleEscape)) trapFocusOnTab(dialogRef.value, e);
+}
+
+// Register with the shared Escape stack, reset state, and focus input on open.
 watch(
   () => props.isOpen,
   (open) => {
+    popModalEscape(handleEscape);
     if (open) {
+      pushModalEscape(handleEscape, { container: () => dialogRef.value });
       query.value = "";
       selectedIndex.value = 0;
       searchResults.value = [];
-      setTimeout(() => inputRef.value?.focus(), 0);
+      actionError.value = null;
+      void nextTick(() => inputRef.value?.focus());
     }
   },
+  { immediate: true },
 );
+onBeforeUnmount(() => popModalEscape(handleEscape));
 
 // Scroll selected item into view.
 watch(selectedIndex, (idx) => {
@@ -1187,10 +1221,6 @@ function handleKeyDown(e: KeyboardEvent) {
         displayItems.value[selectedIndex.value].action();
       }
       break;
-    case "Escape":
-      e.preventDefault();
-      emit("close");
-      break;
   }
 }
 
@@ -1211,3 +1241,29 @@ function onItemAuxClick(e: MouseEvent, item: CommandItem) {
   }
 }
 </script>
+
+<style scoped>
+.command-palette-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--error-bg, rgba(239, 68, 68, 0.12));
+  color: var(--error-text, var(--red-500, #dc2626));
+  font-size: 0.875rem;
+}
+
+.command-palette-error-dismiss {
+  flex-shrink: 0;
+  padding: 0 0.35rem;
+  border: none;
+  border-radius: 0.25rem;
+  background: transparent;
+  color: inherit;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+</style>

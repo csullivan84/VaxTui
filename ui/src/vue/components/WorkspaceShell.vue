@@ -44,9 +44,10 @@
       <WorkspaceNavigator
         class="workspace-pane"
         :cwd="cwd"
+        :active="activePane === 'files'"
         :refresh-nonce="refreshNonce"
         @open-file="openFile"
-        @open-diff="emit('open-diff')"
+        @open-diff="emit('open-diff', $event)"
       />
     </section>
     <section
@@ -90,7 +91,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   "change-directory": [path: string];
   "select-workspace": [id: string];
-  "open-diff": [];
+  "open-diff": [commit?: string];
   "update:activePane": [pane: WorkspacePane];
 }>();
 

@@ -517,7 +517,9 @@ const tableRows = computed<TableRow[]>(() => {
       model: m,
       outputTitle: m.effective_max_tokens
         ? `Output limit: ${m.effective_max_tokens.toLocaleString()} tokens${m.max_tokens === 0 ? " (published)" : m.effective_max_tokens !== m.max_tokens ? " (capped)" : ""}`
-        : "Output limit: provider default",
+        : m.published_max_tokens
+          ? `Output limit: ${m.published_max_tokens.toLocaleString()} tokens (published)`
+          : "Output limit: No custom limit (uses provider limit)",
       provider: null,
       placeholder: false,
       wireId: m.model_name,

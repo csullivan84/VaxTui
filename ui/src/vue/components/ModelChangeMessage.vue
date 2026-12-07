@@ -69,9 +69,6 @@
     v-else
     class="message message-gitinfo msg-modelchange-container"
     data-testid="message-modelchange"
-    role="status"
-    aria-live="polite"
-    aria-atomic="true"
   >
     <span class="msg-modelchange-icon" aria-hidden="true">🤖</span>
     <span class="msg-modelchange-text">{{ text }}</span>

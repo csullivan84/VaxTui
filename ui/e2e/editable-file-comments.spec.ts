@@ -55,7 +55,7 @@ test.describe("Workbench file editor line reference", () => {
     await editor.locator(".view-line", { hasText: "bravo second line" }).click();
     await page.keyboard.press("Home");
     await page.keyboard.press("Shift+End");
-    await editor.getByRole("button", { name: "Ask Shelley" }).click();
+    await editor.getByRole("button", { name: "Ask VaxTui" }).click();
 
     // Chat comes back with the reference and quoted line in the composer.
     await expect(page.getByRole("tab", { name: "Chat" })).toHaveAttribute("aria-selected", "true");

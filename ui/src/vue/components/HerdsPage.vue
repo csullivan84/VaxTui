@@ -1,6 +1,10 @@
 <!-- Herd control room: list packs, manage members, open/close all, focus PTYs. -->
 <template>
-  <div class="herds-page" @keydown="onPageKeydown">
+  <section
+    class="herds-page"
+    :aria-label="detail ? detail.name : 'Herds'"
+    @keydown="onPageKeydown"
+  >
     <header class="herds-page-header">
       <div class="herds-page-header-left">
         <button
@@ -201,7 +205,7 @@
       </div>
 
       <div class="herds-detail-body">
-        <div class="herds-members" role="list" aria-label="Herd members" tabindex="0">
+        <div class="herds-members" role="list" aria-label="Herd members">
           <p v-if="filteredMembers.length === 0" class="herds-empty">
             No members yet. Add an open terminal or create one for this herd.
           </p>
@@ -212,6 +216,7 @@
             :class="['herds-member-row', { selected: selectedMemberId === m.id }]"
           >
             <button
+              :ref="(el) => setMemberButtonRef(m.id, el)"
               type="button"
               class="herds-member-select"
               :aria-pressed="selectedMemberId === m.id"
@@ -229,25 +234,85 @@
             </button>
             <div class="herds-member-actions">
               <template v-if="m.process_state === 'running'">
-                <button type="button" @click="focusMember(m)">Focus</button>
+                <button
+                  :ref="(el) => setMemberFocusButtonRef(m.id, el)"
+                  type="button"
+                  :aria-label="`Focus ${m.label}`"
+                  @click="focusMember(m)"
+                >
+                  Focus
+                </button>
                 <template v-if="detail.lifecycle === 'active'">
-                  <button type="button" @click="detachMember(m)">Detach</button>
-                  <button type="button" @click="closeMember(m)">Close</button>
+                  <button
+                    type="button"
+                    :aria-label="`Detach ${m.label}`"
+                    @click="detachMember(m)"
+                  >
+                    Detach
+                  </button>
+                  <button
+                    type="button"
+                    :aria-label="`Close ${m.label}`"
+                    @click="closeMember(m)"
+                  >
+                    Close
+                  </button>
                 </template>
               </template>
               <template v-else-if="m.process_state === 'closed' && detail.lifecycle === 'active'">
-                <button type="button" @click="openMember(m)">Open</button>
-                <button type="button" @click="repairMember(m)">Repair recipe</button>
-                <button type="button" @click="removeMember(m)">Remove</button>
+                <button
+                  type="button"
+                  :aria-label="`Open ${m.label}`"
+                  @click="openMember(m)"
+                >
+                  Open
+                </button>
+                <button
+                  type="button"
+                  :aria-label="`Repair recipe for ${m.label}`"
+                  @click="repairMember(m)"
+                >
+                  Repair recipe
+                </button>
+                <button
+                  type="button"
+                  :aria-label="`Remove ${m.label}`"
+                  @click="removeMember(m)"
+                >
+                  Remove
+                </button>
               </template>
               <template v-else-if="m.process_state === 'missing' && detail.lifecycle === 'active'">
-                <button type="button" @click="openMember(m)">Respawn</button>
-                <button type="button" @click="repairMember(m)">Repair recipe</button>
-                <button type="button" @click="removeMember(m)">Remove</button>
+                <button
+                  type="button"
+                  :aria-label="`Respawn ${m.label}`"
+                  @click="openMember(m)"
+                >
+                  Respawn
+                </button>
+                <button
+                  type="button"
+                  :aria-label="`Repair recipe for ${m.label}`"
+                  @click="repairMember(m)"
+                >
+                  Repair recipe
+                </button>
+                <button
+                  type="button"
+                  :aria-label="`Remove ${m.label}`"
+                  @click="removeMember(m)"
+                >
+                  Remove
+                </button>
               </template>
               <button
                 v-if="detail.lifecycle === 'active'"
                 type="button"
+                :aria-label="
+                  m.conversation_id
+                    ? `Change conversation for ${m.label}`
+                    : `Link conversation for ${m.label}`
+                "
                 @click="beginLinkConversation(m)"
               >
                 {{ m.conversation_id ? "Change conversation" : "Link conversation" }}
@@ -300,7 +365,10 @@
                 }"
                 :is-visible="true"
                 :is-dark="true"
+                @register="onFocusTerminalRegister"
+                @unregister="onFocusTerminalUnregister"
                 @attached="onFocusAttached"
+                @escape="onFocusTerminalEscape"
                 @status-change="() => {}"
               />
             </div>
@@ -477,12 +545,13 @@
         <Button label="Save link" @click="saveConversationLink" />
       </template>
     </Modal>
-  </div>
+  </section>
 </template>
 
 <script setup lang="ts">
 import { vAriaDisabled } from "../utils/ariaDisabled";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch, type ComponentPublicInstance } from "vue";
+import type { Terminal } from "@xterm/xterm";
 import Button from "primevue/button";
 import Modal from "./Modal.vue";
 import TerminalInstance from "./TerminalInstance.vue";
@@ -566,6 +635,21 @@ const bulkBusy = ref(false);
 const filter = ref<"all" | "needs_you" | "working" | "quiet" | "closed">("all");
 const selectedMemberId = ref<string | null>(null);
 const focusedTermId = ref<string | null>(null);
+const focusTerminalBtn = ref<HTMLButtonElement | null>(null);
+const memberButtonRefs = new Map<string, HTMLButtonElement>();
+const memberFocusButtonRefs = new Map<string, HTMLButtonElement>();
+let focusedXterm: Terminal | null = null;
+let pendingTerminalFocus = false;
+
+function setMemberButtonRef(id: string, el: Element | ComponentPublicInstance | null) {
+  if (el instanceof HTMLButtonElement) memberButtonRefs.set(id, el);
+  else memberButtonRefs.delete(id);
+}
+
+function setMemberFocusButtonRef(id: string, el: Element | ComponentPublicInstance | null) {
+  if (el instanceof HTMLButtonElement) memberFocusButtonRefs.set(id, el);
+  else memberFocusButtonRefs.delete(id);
+}
 const showCreate = ref(false);
 const createFromLoosePending = ref(false);
 const pendingLooseTerminals = ref<LooseTerminal[]>([]);
@@ -924,17 +1008,52 @@ async function saveConversationLink() {
 function selectMember(m: HerdMember) {
   selectedMemberId.value = m.id;
   focusedTermId.value = null; // selection must not steal focus into PTY
+  focusedXterm = null;
+  pendingTerminalFocus = false;
   liveAnnouncement.value = `${m.label}, ${herdMemberStateText(m)}`;
 }
 
 function focusMember(m: HerdMember) {
   if (!m.terminal_id || m.process_state !== "running") return;
+  selectedMemberId.value = m.id;
+  const alreadyAttached = focusedTermId.value === m.terminal_id && focusedXterm !== null;
   focusedTermId.value = m.terminal_id;
+  if (alreadyAttached) {
+    focusedXterm?.focus();
+  } else {
+    pendingTerminalFocus = true;
+  }
   liveAnnouncement.value = `Focused terminal for ${m.label}`;
   if (m.attention_mark) {
     void apiJSON(`/api/herds/${m.herd_id}/members/${m.id}/acknowledge`, { method: "POST" }).catch(
       (e) => (error.value = e instanceof Error ? e.message : String(e)),
     );
+  }
+}
+
+function onFocusTerminalRegister(_id: string, xterm: Terminal) {
+  focusedXterm = xterm;
+  if (pendingTerminalFocus) {
+    pendingTerminalFocus = false;
+    xterm.focus();
+  }
+}
+
+function onFocusTerminalUnregister() {
+  focusedXterm = null;
+  pendingTerminalFocus = false;
+}
+
+function onFocusTerminalEscape() {
+  if (focusTerminalBtn.value) {
+    focusTerminalBtn.value.focus();
+    return;
+  }
+  if (selectedMemberId.value) {
+    (
+      memberFocusButtonRefs.get(selectedMemberId.value) ??
+      memberButtonRefs.get(selectedMemberId.value)
+    )?.focus();
   }
 }
 
@@ -1193,6 +1312,8 @@ async function confirmCloseAll() {
 }
 
 function onPageKeydown(e: KeyboardEvent) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
   const t = e.target as HTMLElement | null;
   if (!t) return;
   const tag = t.tagName;
@@ -1205,11 +1326,17 @@ function onPageKeydown(e: KeyboardEvent) {
   if (e.key === "ArrowDown") {
     e.preventDefault();
     const next = list[Math.min(list.length - 1, Math.max(0, idx + 1))];
-    if (next) selectMember(next);
+    if (next) {
+      selectMember(next);
+      memberButtonRefs.get(next.id)?.focus();
+    }
   } else if (e.key === "ArrowUp") {
     e.preventDefault();
     const prev = list[Math.max(0, idx <= 0 ? 0 : idx - 1)];
-    if (prev) selectMember(prev);
+    if (prev) {
+      selectMember(prev);
+      memberButtonRefs.get(prev.id)?.focus();
+    }
   } else if (e.key === "o" && selectedMember.value) {
     e.preventDefault();
     void openMember(selectedMember.value);

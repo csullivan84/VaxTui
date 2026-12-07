@@ -6,23 +6,9 @@
   <div
     ref="chatRootRef"
     class="full-height flex flex-col"
-    role="main"
-    aria-label="Shelley conversation"
     @click="onConversationLinkClick"
   >
     <a href="#shelley-message-input" class="skip-link">Skip to message input</a>
-    <StatusAnnouncer
-      :agent-working="agentWorking"
-      :stream-status="streamStatus"
-      :error="error"
-      :tools-completed="toolsCompletedThisTurn"
-      :assistant-preview="assistantTurnPreview"
-      :turn-cancelled="turnCancelled"
-      :interrupted="conversationInterrupted"
-      :tool-stats="toolStatsThisTurn"
-      :cancelled-subagents="cancelledSubagentsThisTurn"
-      :still-running="runningWorkPhrase(runningWork)"
-    />
     <!-- Header -->
     <div class="header" role="banner" aria-label="Conversation header">
       <div class="header-left">
@@ -62,7 +48,7 @@
           </svg>
         </Button>
 
-        <h1 class="app-bar-title header-title" :title="currentConversation?.slug || 'Shelley'">
+        <h1 class="app-bar-title header-title" :title="currentConversation?.slug || 'VaxTui'">
           {{ displayTitle }}
         </h1>
       </div>
@@ -90,7 +76,7 @@
           "
           :can-mark-unread="!!onMarkUnread"
           :can-export="!!(conversationId && messages.length > 0)"
-          :has-update="hasUpdate"
+          :has-update="false"
           :message-user="messageUserEnabled"
           :can-move="canMoveMachine"
           :ssh-host="sshHost"
@@ -106,7 +92,6 @@
           @edit-agents-md="showAgentsMdEditor = true"
           @edit-file="props.onOpenFileFinder?.()"
           @open-mcp-servers="props.onOpenMcpServersModal?.()"
-          @check-version="openVersionModal"
           @move-machine="openMoveMachine"
         />
       </div>
@@ -159,22 +144,6 @@
                       rel="noopener noreferrer"
                       class="chat-welcome-link"
                       >{{ t("welcomeCustomize") }}</a
-                    >
-                    <a
-                      v-else-if="part === '{docsLink}'"
-                      href="https://exe.dev/docs/proxy"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="chat-welcome-link"
-                      >docs</a
-                    >
-                    <a
-                      v-else-if="part === '{proxyLink}'"
-                      :href="proxyURL"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      class="chat-welcome-link"
-                      >{{ proxyURL }}</a
                     >
                     <template v-else>{{ part }}</template>
                   </template>
@@ -247,42 +216,20 @@
                   :chunk="chunk"
                   :conversation-id="conversationId"
                   :on-open-diff-viewer="handleOpenDiffViewer"
-                  :can-request-tour="
-                    !!currentConversation &&
-                    !currentConversation.parent_conversation_id &&
-                    !currentConversation.is_draft
-                  "
+                  :can-request-tour="canRequestTour"
                   :on-comment-text-change="setDiffCommentText"
                   :on-fork="forkHandler"
                 />
               </div>
             </template>
-            <!-- streaming preview -->
-            <div
-              v-if="showStreamingPreview || showStreamingThinking"
-              class="message message-agent streaming-message"
-            >
-              <div class="message-content" data-testid="message-content">
-                <ThinkingContent v-if="showStreamingThinking" :thinking="streamingThinking" />
-                <div
-                  v-if="showStreamingPreview && markdownMode === 'off'"
-                  class="whitespace-pre-wrap break-words"
-                >
-                  <InlineText :text="streamingText" rewrite-localhost-links /><span
-                    class="streaming-cursor"
-                    >▊</span
-                  >
-                </div>
-                <div v-else-if="showStreamingPreview" class="streaming-markdown">
-                  <MarkdownContent
-                    :text="streamingText"
-                    rewrite-localhost-links
-                    defer-code-highlighting
-                  />
-                  <span class="streaming-cursor">▊</span>
-                </div>
-              </div>
-            </div>
+            <!-- streaming preview (isolated so token deltas don't re-render ChatInterface) -->
+            <StreamingMessagePreview
+              :conversation-id="conversationId"
+              :active="conversationViewMode === 'all' && agentWorking"
+              :markdown-mode="markdownMode"
+              @first-content="onStreamingFirstContent"
+              @content-updated="followScrollAfterUpdate"
+            />
             <!-- Durable queued items render in their exact server order. Working
                and failed transcriptions get a specialized card; ready
                transcriptions are ordinary queued user-message ghosts. -->
@@ -666,14 +613,6 @@
 
     <!-- AGENTS.md Editor Modal -->
     <AgentsMdEditorModal :is-open="showAgentsMdEditor" @close="showAgentsMdEditor = false" />
-
-    <!-- Version Checker Modal -->
-    <VersionChecker
-      :is-open="showVersionModal"
-      :version-info="versionInfo"
-      :is-loading="versionLoading"
-      @close="closeVersionModal"
-    />
   </div>
 </template>
 
@@ -722,7 +661,7 @@ import {
   DEFAULT_COMPACT_NUDGE_TOKENS,
 } from "./autoCompaction";
 import { api, ApiError, modelProvidersApi, profilesApi } from "../../services/api";
-import { announceA11y } from "../../services/a11yAnnouncer";
+import { announceA11y, StatusAnnouncerStateKey } from "../../services/a11yAnnouncer";
 import { isToolAnnouncementMuted } from "../../services/a11yPreferences";
 import {
   modelChangeAnnouncement,
@@ -776,7 +715,6 @@ import {
 } from "../composables/profiles";
 import { useDraftAutosave } from "../composables/draftAutosave";
 import { useFeatureFlag } from "../composables/featureFlags";
-import { useVersionChecker } from "../composables/versionChecker";
 import { provideToolProgress } from "../composables/toolProgress";
 import { closeImageComment, useImageCommentTarget } from "../composables/imageComment";
 import { closeMarkdownDoc, useMarkdownDoc } from "../composables/markdownDoc";
@@ -880,7 +818,6 @@ import ImageCommentModal from "./ImageCommentModal.vue";
 import MarkdownDocModal from "./MarkdownDocModal.vue";
 import GitGraphViewer from "./GitGraphViewer.vue";
 import AgentsMdEditorModal from "./AgentsMdEditorModal.vue";
-import VersionChecker from "./VersionChecker.vue";
 import ChatOverflowMenu from "./ChatOverflowMenu.vue";
 import {
   hasOpenDialog,
@@ -895,14 +832,11 @@ import { useVisibleQueuedMessages } from "../composables/visibleQueuedMessages";
 import { statusHookSpeaker, useStatusBar } from "../composables/statusBar";
 import TranscriptionTask from "./TranscriptionTask.vue";
 import ChatStatusContent from "./ChatStatusContent.vue";
-import StatusAnnouncer from "./StatusAnnouncer.vue";
 import KeyboardHelpDialog from "./KeyboardHelpDialog.vue";
 import StatusHookRow from "./StatusHookRow.vue";
 import ModelPicker from "./ModelPicker.vue";
 import type { StatusBarItem } from "../../services/api";
-import MarkdownContent from "./MarkdownContent.vue";
-import InlineText from "./InlineText.vue";
-import ThinkingContent from "./tools/ThinkingContent.vue";
+import StreamingMessagePreview from "./StreamingMessagePreview.vue";
 import ResourceNotice from "./ResourceNotice.vue";
 import SpendNotice from "./SpendNotice.vue";
 import { spendNoticeKey } from "../../utils/dailySpend";
@@ -1056,14 +990,6 @@ watch(conversationViewMode, () => {
   primeTailFirstMount();
 });
 const compactSendThresholdsEnabled = useFeatureFlag("compact-send-thresholds");
-const {
-  hasUpdate,
-  versionInfo,
-  showModal: showVersionModal,
-  isLoading: versionLoading,
-  openModal: openVersionModal,
-  closeModal: closeVersionModal,
-} = useVersionChecker();
 
 // ---- core state ----
 const messageInputRef = ref<InstanceType<typeof MessageInput> | null>(null);
@@ -1082,7 +1008,9 @@ defineExpose({
   // Runs after the palette has closed and unmounted.
   focusRunningWork: () =>
     nextTick(() => {
-      if (!runningWorkStripRef.value?.focus()) announceA11y("No running work.");
+      if (!runningWorkStripRef.value?.focus()) {
+        announceA11y("No running work.", "polite", { immediate: true });
+      }
     }),
   // For the command palette: the move dialog, after the palette has closed.
   openMoveMachine: () => nextTick(openMoveMachine),
@@ -1730,9 +1658,7 @@ const toolProgress = ref<Record<string, ToolProgress>>({});
 // via a changed prop identity (see composables/toolProgress.ts).
 provideToolProgress(toolProgress);
 provideIframeVersions(messages);
-const streamingText = ref("");
 const modelHealthRevision = ref(0);
-const streamingThinking = ref("");
 const showToolsModal = ref(false);
 const showProfilesModal = ref(false);
 const availableTools = ref<Array<{ name: string; summary: string; default_on: boolean }>>([]);
@@ -2506,10 +2432,10 @@ function messageSnippet(m: Message): string {
 // invariant rather than a consequence of it, and would silently ignore usage
 // that arrived later for the same message_id. Absent is a cheap early return
 // anyway; malformed-but-present is cached so bad JSON is parsed at most once.
-const usageParseCache = new Map<string, Usage | null>();
+const usageParseCache = new WeakMap<Message, Usage | null>();
 function parseUsage(m: Message): Usage | null {
   if (!m.usage_data) return null;
-  const cached = usageParseCache.get(m.message_id);
+  const cached = usageParseCache.get(m);
   if (cached !== undefined) return cached;
   let u: Usage | null = null;
   try {
@@ -2517,7 +2443,7 @@ function parseUsage(m: Message): Usage | null {
   } catch {
     /* ignore malformed usage */
   }
-  usageParseCache.set(m.message_id, u);
+  usageParseCache.set(m, u);
   return u;
 }
 
@@ -2525,10 +2451,10 @@ function parseUsage(m: Message): Usage | null {
 // "no other usage" answer at once; the cached parses are handed out the same
 // way, since callers only ever read them.
 const NO_OTHER_USAGE: readonly OtherUsageEntry[] = Object.freeze([]);
-const otherUsageParseCache = new Map<string, readonly OtherUsageEntry[]>();
+const otherUsageParseCache = new WeakMap<Message, readonly OtherUsageEntry[]>();
 function parseOtherUsage(m: Message): readonly OtherUsageEntry[] {
   if (!m.other_usage_data) return NO_OTHER_USAGE;
-  const cached = otherUsageParseCache.get(m.message_id);
+  const cached = otherUsageParseCache.get(m);
   if (cached !== undefined) return cached;
   let entries: readonly OtherUsageEntry[] = NO_OTHER_USAGE;
   try {
@@ -2537,7 +2463,7 @@ function parseOtherUsage(m: Message): readonly OtherUsageEntry[] {
   } catch {
     /* ignore malformed other usage */
   }
-  otherUsageParseCache.set(m.message_id, entries);
+  otherUsageParseCache.set(m, entries);
   return entries;
 }
 
@@ -2655,20 +2581,14 @@ const contextNudgesOn = computed(
 );
 
 const displayTitle = computed(() => {
-  const title = props.currentConversation?.slug || "Shelley";
+  const title = props.currentConversation?.slug || "VaxTui";
   if (props.currentConversation?.archived) return `${title} (archived)`;
   return title;
 });
 
 const hasCwd = computed(() => !!(props.currentConversation?.cwd || selectedCwd.value));
-const proxyURL = computed(() => `https://${hostname}/`);
-// On exe.dev hosts the welcome message advertises the proxy features; off
-// exe.dev those don't apply, so show a shorter variant without proxy details.
-const isExeDev = window.__SHELLEY_INIT__?.is_exe_dev ?? false;
 const welcomeParts = computed(() =>
-  t(isExeDev ? "welcomeMessage" : "welcomeMessageLocal").split(
-    /(\{hostname\}|\{openSourceLink\}|\{customizeLink\}|\{docsLink\}|\{proxyLink\})/,
-  ),
+  t("welcomeMessageLocal").split(/(\{hostname\}|\{openSourceLink\}|\{customizeLink\})/),
 );
 
 // The store hands back the same array until a conversation changes, so
@@ -2857,13 +2777,85 @@ const loadingSubtitle = computed(() => {
 });
 
 // ---- Render model (porting renderMessages into structured data) ----
+let prevRenderBlocks: GenerationBlock[] = [];
+
+function coalescedItemsEqual(a: CoalescedItem, b: CoalescedItem): boolean {
+  if (a === b) return true;
+  if (
+    a.type !== b.type ||
+    a.generation !== b.generation ||
+    a.sourceSequenceID !== b.sourceSequenceID ||
+    a.anchorKey !== b.anchorKey ||
+    a.carried !== b.carried
+  ) {
+    return false;
+  }
+  if (a.type === "message") return a.message === b.message;
+  const sameToolResult =
+    a.toolResult === b.toolResult ||
+    (Array.isArray(a.toolResult) &&
+      Array.isArray(b.toolResult) &&
+      a.toolResult.length === 0 &&
+      b.toolResult.length === 0);
+  return (
+    a.toolUseId === b.toolUseId &&
+    a.toolName === b.toolName &&
+    a.hasResult === b.hasResult &&
+    a.toolError === b.toolError &&
+    a.toolInterrupted === b.toolInterrupted &&
+    a.toolResultMessageId === b.toolResultMessageId &&
+    a.toolInvokedAt === b.toolInvokedAt &&
+    a.toolStartTime === b.toolStartTime &&
+    a.toolEndTime === b.toolEndTime &&
+    a.toolInput === b.toolInput &&
+    a.display === b.display &&
+    sameToolResult
+  );
+}
+
+function renderNodeEqual(a: RenderNode, b: RenderNode): boolean {
+  if (a === b) return true;
+  if (a.kind !== b.kind || a.key !== b.key) return false;
+  switch (a.kind) {
+    case "day-separator":
+      return a.label === (b as typeof a).label;
+    case "timestamp":
+      return a.createdAt === (b as typeof a).createdAt;
+    case "token-marker": {
+      const other = b as typeof a;
+      return a.label === other.label && a.ctx === other.ctx;
+    }
+    case "message":
+    case "tool-call":
+      return coalescedItemsEqual(a.item, (b as typeof a).item);
+    case "btw": {
+      const other = b as typeof a;
+      return (
+        a.exchanges.length === other.exchanges.length &&
+        a.exchanges.every((e, idx) => e === other.exchanges[idx])
+      );
+    }
+    case "carried-band": {
+      const other = b as typeof a;
+      return (
+        a.count === other.count &&
+        a.children.length === other.children.length &&
+        a.children.every((child, idx) => renderNodeEqual(child, other.children[idx]))
+      );
+    }
+  }
+}
+
 const renderModel = computed<GenerationBlock[]>(perfWrap("chat.renderModel", buildRenderModel));
 // A mid-history restructure (regenerated turn, compaction) renumbers chunks;
 // re-anchor the tail-first floor to its key. See relocateTailFloor.
 watch(renderModel, relocateTailFloor);
 function buildRenderModel(): GenerationBlock[] {
   const msgs = messages.value;
-  if (msgs.length === 0) return [];
+  if (msgs.length === 0) {
+    prevRenderBlocks = [];
+    return [];
+  }
 
   const currentGeneration = props.currentConversation?.current_generation || 1;
   const systemMessagesByGeneration = new Map<number, Message[]>();
@@ -2886,23 +2878,16 @@ function buildRenderModel(): GenerationBlock[] {
       systemMessagesByGeneration.set(message.generation, [message]);
     }
     if (message.usage_data) {
-      try {
-        const usage =
-          typeof message.usage_data === "string"
-            ? JSON.parse(message.usage_data)
-            : message.usage_data;
-        if (usage?.model) {
-          if (!modelsByGeneration.has(message.generation)) {
-            modelsByGeneration.set(message.generation, usage.model);
-          }
-          const used = modelsUsedByGeneration.get(message.generation) || [];
-          if (!used.includes(usage.model)) {
-            used.push(usage.model);
-            modelsUsedByGeneration.set(message.generation, used);
-          }
+      const usage = parseUsage(message);
+      if (usage?.model) {
+        if (!modelsByGeneration.has(message.generation)) {
+          modelsByGeneration.set(message.generation, usage.model);
         }
-      } catch {
-        /* ignore */
+        const used = modelsUsedByGeneration.get(message.generation) || [];
+        if (!used.includes(usage.model)) {
+          used.push(usage.model);
+          modelsUsedByGeneration.set(message.generation, used);
+        }
       }
     }
   });
@@ -2936,19 +2921,14 @@ function buildRenderModel(): GenerationBlock[] {
 
   const contextSizeOf = (item: CoalescedItem): number | null => {
     if (item.type !== "message" || item.message?.type !== "agent") return null;
-    const raw = item.message?.usage_data;
-    if (!raw) return null;
-    try {
-      const usage = typeof raw === "string" ? JSON.parse(raw) : raw;
-      const ctx =
-        (usage?.input_tokens ?? 0) +
-        (usage?.cache_creation_input_tokens ?? 0) +
-        (usage?.cache_read_input_tokens ?? 0) +
-        (usage?.output_tokens ?? 0);
-      return ctx > 0 ? ctx : null;
-    } catch {
-      return null;
-    }
+    const usage = parseUsage(item.message);
+    if (!usage) return null;
+    const ctx =
+      (usage.input_tokens ?? 0) +
+      (usage.cache_creation_input_tokens ?? 0) +
+      (usage.cache_read_input_tokens ?? 0) +
+      (usage.output_tokens ?? 0);
+    return ctx > 0 ? ctx : null;
   };
 
   const maybeTokenMarker = (item: CoalescedItem, keyPrefix: string): RenderNode | null => {
@@ -3107,6 +3087,41 @@ function buildRenderModel(): GenerationBlock[] {
     for (const chunk of block.chunks) chunk.globalIndex = globalIndex++;
   }
 
+  // Structurally share unchanged prefix RenderChunk and RenderNode objects
+  // across buildRenderModel runs so tail appends do not re-diff every
+  // historical <ChunkHost> and its children.
+  if (prevRenderBlocks.length > 0) {
+    const prevChunkByKey = new Map<string, RenderChunk>();
+    for (const prevBlock of prevRenderBlocks) {
+      for (const prevChunk of prevBlock.chunks) {
+        prevChunkByKey.set(prevChunk.key, prevChunk);
+      }
+    }
+    for (const block of blocks) {
+      for (let c = 0; c < block.chunks.length; c++) {
+        const chunk = block.chunks[c];
+        const prev = prevChunkByKey.get(chunk.key);
+        if (!prev) continue;
+        let allSame =
+          prev.globalIndex === chunk.globalIndex &&
+          prev.live === chunk.live &&
+          prev.nodes.length === chunk.nodes.length;
+        const sharedLimit = Math.min(prev.nodes.length, chunk.nodes.length);
+        for (let n = 0; n < sharedLimit; n++) {
+          if (renderNodeEqual(prev.nodes[n], chunk.nodes[n])) {
+            chunk.nodes[n] = prev.nodes[n];
+          } else {
+            allSame = false;
+          }
+        }
+        if (allSame) {
+          block.chunks[c] = prev;
+        }
+      }
+    }
+  }
+  prevRenderBlocks = blocks;
+
   return blocks;
 }
 
@@ -3141,14 +3156,6 @@ function chunkRenderNodes(nodes: RenderNode[]): RenderChunk[] {
   }
   return chunks;
 }
-
-const showStreamingPreview = computed(
-  () => conversationViewMode.value === "all" && !!streamingText.value && agentWorking.value,
-);
-
-const showStreamingThinking = computed(
-  () => conversationViewMode.value === "all" && !!streamingThinking.value && agentWorking.value,
-);
 
 // ---- scroll ----
 const MAX_SCROLL_OFFSET = 0x7fffffff;
@@ -3446,8 +3453,6 @@ function syncTransientFromStore(focusedId: string) {
   if (focusedId !== currentConversationId) return;
   perfCount("chat.syncTransient");
   toolProgress.value = tr.toolProgress;
-  streamingText.value = tr.streamingText;
-  streamingThinking.value = tr.streamingThinking;
   agentWorking.value = tr.agentWorking;
 }
 
@@ -3606,10 +3611,24 @@ async function finishConversationLoad(
   });
 }
 
+let loadAbortController: AbortController | null = null;
+
+function abortConversationLoad(): void {
+  if (loadAbortController) {
+    loadAbortController.abort();
+    loadAbortController = null;
+  }
+}
+
 async function loadMessages(focusedId: string) {
+  abortConversationLoad();
+  const controller = new AbortController();
+  loadAbortController = controller;
   const loadEpoch = ++conversationLoadEpoch;
   const isCurrent = () =>
-    focusedId === currentConversationId && loadEpoch === conversationLoadEpoch;
+    focusedId === currentConversationId &&
+    loadEpoch === conversationLoadEpoch &&
+    !controller.signal.aborted;
   // Capture the server-resolved state before hydration publishes older cached
   // metadata through syncFromStore. Archived conversations have no live list
   // entry to correct that metadata or seed their known message tail.
@@ -3701,7 +3720,7 @@ async function loadMessages(focusedId: string) {
     const fetchStarted = performance.now();
     let fetchComplete = false;
     try {
-      const tail = await api.getConversationSince(focusedId, fromSeq);
+      const tail = await api.getConversationSince(focusedId, fromSeq, controller.signal);
       timing.fetchMs += performance.now() - fetchStarted;
       fetchComplete = true;
       if (!isCurrent()) return;
@@ -3715,13 +3734,13 @@ async function loadMessages(focusedId: string) {
       return;
     } catch (err) {
       if (!fetchComplete) timing.fetchMs += performance.now() - fetchStarted;
+      if (!isCurrent()) return;
       cacheDiag(
         "fail",
         "refresh.incremental_failed",
         { conversation_id: focusedId, error: String(err) },
         focusedId,
       );
-      if (!isCurrent()) return;
     }
   }
 
@@ -3753,15 +3772,19 @@ async function loadMessages(focusedId: string) {
     }
 
     const fetchStarted = performance.now();
-    const response = await api.getConversationWithProgress(focusedId, (progress) => {
-      downloadedBytes = progress.bytesDownloaded;
-      if (!isCurrent() || !loading.value) return;
-      loadingProgress.value = {
-        ...progress,
-        messages: lastKnownMessageCount.value ?? undefined,
-        source: "network",
-      };
-    });
+    const response = await api.getConversationWithProgress(
+      focusedId,
+      (progress) => {
+        downloadedBytes = progress.bytesDownloaded;
+        if (!isCurrent() || !loading.value) return;
+        loadingProgress.value = {
+          ...progress,
+          messages: lastKnownMessageCount.value ?? undefined,
+          source: "network",
+        };
+      },
+      controller.signal,
+    );
     timing.fetchMs += performance.now() - fetchStarted;
     if (!isCurrent()) return;
 
@@ -3782,6 +3805,8 @@ async function loadMessages(focusedId: string) {
     console.error("Failed to load messages:", err);
     error.value = err instanceof ApiError ? err.message : "Failed to load messages";
     clearConversationLoading();
+  } finally {
+    if (loadAbortController === controller) loadAbortController = null;
   }
 }
 
@@ -4693,8 +4718,7 @@ async function sendMessage(
       sending.value = true;
       error.value = null;
       agentWorking.value = true;
-      streamingText.value = "";
-      streamingThinking.value = "";
+      if (props.conversationId) messageStore.resetStreaming(props.conversationId);
       await sendFirstMessage(prompt, [], keepFoundSecrets);
     } catch (err) {
       console.error("Failed to send /new message:", err);
@@ -4737,8 +4761,7 @@ async function sendMessage(
     sending.value = true;
     error.value = null;
     agentWorking.value = true;
-    streamingText.value = "";
-    streamingThinking.value = "";
+    if (props.conversationId) messageStore.resetStreaming(props.conversationId);
 
     // The send consumes the saved text and clears it; a save waiting (Send
     // Now's "") could erase text another device saved since.
@@ -5081,14 +5104,13 @@ function handleMenuShortcut(e: KeyboardEvent) {
       props.onRevealChat?.();
       showAgentsMdEditor.value = true;
       break;
-    case "checkVersion":
-      openVersionModal();
-      break;
     case "brevity":
       if (!e.repeat) {
         toggleConversationViewMode();
         // The shortcut changes the transcript with nothing focused to say so.
-        announceA11y(`Brevity: ${t(CONVERSATION_VIEW_LABELS[conversationViewMode.value])}.`);
+        announceA11y(`Brevity: ${t(CONVERSATION_VIEW_LABELS[conversationViewMode.value])}.`, "polite", {
+          immediate: true,
+        });
       }
       break;
   }
@@ -5709,10 +5731,42 @@ watch(
   },
 );
 
-watch(streamingText, (text) => {
-  if (!text.trim() || !activeModelHealth) return;
+function onStreamingFirstContent() {
+  if (!activeModelHealth) return;
   if (recordModelFirstContent(activeModelHealth.modelId)) modelHealthRevision.value++;
-});
+}
+
+// Feed chat-scoped turn/stream/error state into the App-level StatusAnnouncer
+// so announcements continue working even when ChatInterface is unmounted (Herds).
+const announcerState = inject(StatusAnnouncerStateKey, null);
+if (announcerState) {
+  watch(
+    [
+      agentWorking,
+      conversationInterrupted,
+      error,
+      toolsCompletedThisTurn,
+      assistantTurnPreview,
+      turnCancelled,
+      toolStatsThisTurn,
+      cancelledSubagentsThisTurn,
+      runningWork,
+    ],
+    () => {
+      announcerState.agentWorking = agentWorking.value;
+      announcerState.interrupted = conversationInterrupted.value;
+      announcerState.error = error.value;
+      announcerState.toolsCompleted = toolsCompletedThisTurn.value;
+      announcerState.assistantPreview = assistantTurnPreview.value;
+      announcerState.turnCancelled = turnCancelled.value;
+      announcerState.toolStats = toolStatsThisTurn.value;
+      announcerState.cancelledSubagents = cancelledSubagentsThisTurn.value;
+      announcerState.stillRunning = runningWorkPhrase(runningWork.value);
+      announcerState.active = true;
+    },
+    { immediate: true, flush: "sync" },
+  );
+}
 
 watch(messages, (current) => {
   const active = activeModelHealth;
@@ -5810,6 +5864,7 @@ watch(
     suppressExplicitSelectionClamp = explicitlySelected;
     stopSavedBottomRestoration();
     pendingScroll = id ? (explicitlySelected ? null : loadScroll()) : undefined;
+    abortConversationLoad();
     teardownSubscriptions();
     // An annotation view belongs to the image it was opened from; switching
     // conversations leaves it stranded.
@@ -5840,8 +5895,7 @@ watch(
     // every conversation visited in the session. Drop them on the switch.
     snippetCache.clear();
     clearConversationViewCache();
-    usageParseCache.clear();
-    otherUsageParseCache.clear();
+    prevRenderBlocks = [];
     usageWanted.value = false;
     // Tail-first mounting is per conversation: cancel the old sweep and mount
     // everything until the new load primes a fresh floor.
@@ -5852,8 +5906,6 @@ watch(
       btwExchanges.value = [];
       contextWindowSize.value = 0;
       toolProgress.value = {};
-      streamingText.value = "";
-      streamingThinking.value = "";
       agentWorking.value = false;
       resumingInterrupted.value = false;
       if (loadingProgressDelay) {
@@ -5876,8 +5928,6 @@ watch(
     const initialTransient = messageStore.getTransient(focusedId);
     agentWorking.value = initialTransient.agentWorking;
     toolProgress.value = {};
-    streamingText.value = "";
-    streamingThinking.value = "";
 
     unsubStore = messageStore.subscribe(focusedId, () => syncFromStore(focusedId));
     unsubTransient = messageStore.subscribeTransient(focusedId, () =>
@@ -6183,7 +6233,9 @@ watch(
     highlightMessage(targetEl);
     // Move VoiceOver there too, and say where it is among those shown.
     focusInPlace(targetEl);
-    announceA11y(`Your message ${targetIdx + 1} of ${userMessageEls.length} shown.`);
+    announceA11y(`Your message ${targetIdx + 1} of ${userMessageEls.length} shown.`, "polite", {
+      immediate: true,
+    });
   },
 );
 
@@ -6213,7 +6265,7 @@ async function jumpToLast(kind: JumpKind) {
   const target = findJumpTarget(allCoalescedItems.value, kind, conversationViewMode.value);
   const said = jumpAnnouncement(kind, target, isMac);
   if (!target || target.hidden) {
-    announceA11y(said);
+    announceA11y(said, "polite", { immediate: true });
     return;
   }
   const { item } = target;
@@ -6226,11 +6278,11 @@ async function jumpToLast(kind: JumpKind) {
           )
         : null;
   if (!el) {
-    announceA11y(`${said} It could not be shown.`);
+    announceA11y(`${said} It could not be shown.`, "polite", { immediate: true });
     return;
   }
   focusInPlace(el);
-  announceA11y(said);
+  announceA11y(said, "polite", { immediate: true });
 }
 
 // Mount a tool card's chunk, bring it into view and wait for a placeholder
@@ -6264,7 +6316,7 @@ async function revealToolCard(toolUseId: string): Promise<HTMLElement | null> {
   }
   if (!el) return null;
   highlightMessage(el);
-  return el.querySelector<HTMLElement>('[role="button"][aria-expanded]') ?? el;
+  return el.querySelector<HTMLElement>('button[aria-expanded], [role="button"][aria-expanded]') ?? el;
 }
 
 // Scroll to and highlight a message, mounting its chunk and expanding its
@@ -6349,56 +6401,54 @@ watch(
     );
     if (!el) return;
     focusInPlace(el);
-    announceA11y("Showing the linked message.");
+    announceA11y("Showing the linked message.", "polite", { immediate: true });
   },
   { flush: "post" },
 );
 
 // Auto-scroll after DOM updates (mirrors the useLayoutEffect).
-watch(
-  [messages, loading, streamingText, streamingThinking],
-  () => {
-    if (loading.value) return;
-    nextTick(() => {
-      const wasCatchingUp = catchingUp;
-      catchingUp = false;
-      const pending = pendingScroll;
-      // A saved reading position waits for the history: against an empty
-      // list it would clamp to the top, which reads as the bottom, and
-      // following the bottom would then carry it away as the history lands.
-      if (pending != null && messages.value.length === 0) return;
-      if (pending !== undefined) {
-        pendingScroll = undefined;
-        if (pending != null) {
-          const container = messagesContainerRef.value;
-          if (container) {
-            container.scrollTop = pending;
-            // Only treat a restored position as "user scrolled away" when it's
-            // not already near the bottom. Restoring a saved position that sits
-            // at the bottom must keep auto-scroll armed and the button hidden,
-            // otherwise following conversations silently stops (React parity).
-            const nearBottom = container.scrollHeight - pending - container.clientHeight < 100;
-            userScrolled = !nearBottom;
-            atBottom = nearBottom;
-            showScrollToBottom.value = !nearBottom;
-          }
-        } else {
-          // Restoring to the bottom (saved sentinel or a brand-new conversation).
-          // Set atBottom eagerly rather than waiting for the IntersectionObserver
-          // to fire, so a save triggered during the switch window (e.g.
-          // beforeunload/visibilitychange) can't persist a stale non-bottom
-          // offset for a conversation that is actually pinned to the bottom.
-          atBottom = true;
-          scrollToBottom();
+function followScrollAfterUpdate() {
+  if (loading.value) return;
+  nextTick(() => {
+    const wasCatchingUp = catchingUp;
+    catchingUp = false;
+    const pending = pendingScroll;
+    // A saved reading position waits for the history: against an empty
+    // list it would clamp to the top, which reads as the bottom, and
+    // following the bottom would then carry it away as the history lands.
+    if (pending != null && messages.value.length === 0) return;
+    if (pending !== undefined) {
+      pendingScroll = undefined;
+      if (pending != null) {
+        const container = messagesContainerRef.value;
+        if (container) {
+          container.scrollTop = pending;
+          // Only treat a restored position as "user scrolled away" when it's
+          // not already near the bottom. Restoring a saved position that sits
+          // at the bottom must keep auto-scroll armed and the button hidden,
+          // otherwise following conversations silently stops (React parity).
+          const nearBottom = container.scrollHeight - pending - container.clientHeight < 100;
+          userScrolled = !nearBottom;
+          atBottom = nearBottom;
+          showScrollToBottom.value = !nearBottom;
         }
-        return;
+      } else {
+        // Restoring to the bottom (saved sentinel or a brand-new conversation).
+        // Set atBottom eagerly rather than waiting for the IntersectionObserver
+        // to fire, so a save triggered during the switch window (e.g.
+        // beforeunload/visibilitychange) can't persist a stale non-bottom
+        // offset for a conversation that is actually pinned to the bottom.
+        atBottom = true;
+        scrollToBottom();
       }
-      // A streaming update must not re-pin before the touch's scroll event.
-      if (!userScrolled && !wasCatchingUp && !touchScrolling) scrollToBottom();
-    });
-  },
-  { flush: "post" },
-);
+      return;
+    }
+    // A streaming update must not re-pin before the touch's scroll event.
+    if (!userScrolled && !wasCatchingUp && !touchScrolling) scrollToBottom();
+  });
+}
+
+watch([messages, loading], followScrollAfterUpdate, { flush: "post" });
 
 // ---- scroll listeners + ResizeObserver ----
 let scrollSaveTimer: number | null = null;
@@ -6956,7 +7006,7 @@ function resumeFromUnread() {
   if (!id) return;
   const target = messages.value.find((m) => (m.sequence_id || 0) > lastReviewedSeq.value);
   if (!target) {
-    announceA11y("No unread messages.");
+    announceA11y("No unread messages.", "polite", { immediate: true });
     showResumeUnread.value = false;
     return;
   }
@@ -6966,11 +7016,13 @@ function resumeFromUnread() {
   if (el) {
     el.scrollIntoView({ block: "center" });
     focusInPlace(el);
-    announceA11y("Jumped to first unread message.");
+    announceA11y("Jumped to first unread message.", "polite", { immediate: true });
   } else {
     // Fallback: scroll container and announce.
     messagesContainerRef.value?.scrollTo({ top: 0 });
-    announceA11y("Unread marker found; scroll the transcript to continue.");
+    announceA11y("Unread marker found; scroll the transcript to continue.", "polite", {
+      immediate: true,
+    });
   }
   showResumeUnread.value = false;
 }
@@ -7038,6 +7090,8 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  if (announcerState) announcerState.active = false;
+  abortConversationLoad();
   unsubscribeTourRequests?.();
   for (const stop of activeTourRequests.values()) stop();
   for (const event of tourActivityEvents)

@@ -14370,6 +14370,17 @@ kbd {
   z-index: 10;
 }
 
+.message-action-bar-hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.message-action-bar-hidden:focus-within,
+.message-action-bar-hidden:hover {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .message-action-button {
   position: relative;
   display: flex;

@@ -18,6 +18,7 @@
     :data-tool-use-id="toolUseId"
     role="group"
     :aria-label="placeholderLabel"
+    @focus="revealedOnFocus = true"
   />
 
   <!-- Fallback: running state -->
@@ -29,7 +30,13 @@
     <div class="message-content">
       <div class="tool-running">
         <div class="tool-running-header">
-          <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" class="chat-tool-icon">
+          <svg
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+            class="chat-tool-icon"
+            aria-hidden="true"
+          >
             <path
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -57,11 +64,20 @@
   <!-- Fallback: completed state -->
   <div v-else class="message message-tool" data-testid="tool-call-completed">
     <div class="message-content">
-      <details :class="`tool-result-details ${toolError ? 'error' : ''}`">
+      <details
+        :class="`tool-result-details ${toolError ? 'error' : ''}`"
+        :open="screenReaderMode"
+      >
         <summary class="tool-result-summary">
           <div class="tool-result-meta">
             <div class="tool-result-primary flex space-x-2">
-              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" class="chat-tool-icon">
+              <svg
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+                class="chat-tool-icon"
+                aria-hidden="true"
+              >
                 <path
                   stroke-linecap="round"
                   stroke-linejoin="round"
@@ -135,6 +151,7 @@ import { computed, ref } from "vue";
 import type { LLMContent } from "../../types";
 import { useNearViewport } from "../composables/nearViewport";
 import { usePerfLifecycle } from "../composables/perfLifecycle";
+import { useScreenReaderMode } from "../composables/screenReaderMode";
 import { useToolStreamingOutput } from "../composables/toolProgress";
 import AudioTranscriptionTool from "./tools/AudioTranscriptionTool.vue";
 import BashTool from "./tools/BashTool.vue";
@@ -166,6 +183,7 @@ import WebSearchTool from "./tools/WebSearchTool.vue";
 import { toolCardPlaceholderKind } from "./toolCardMount";
 import { bashResultSummary, summarizeToolResult } from "./tools/toolResultSummary";
 import { MESSAGE_USER_TOOL } from "../../utils/conversationView";
+import { toolHeadline } from "../../utils/toolMeta";
 
 const props = defineProps<{
   toolName: string;
@@ -189,11 +207,20 @@ const props = defineProps<{
 // and never get torn down on completion.
 const mountPlaceholderEl = ref<HTMLElement | null>(null);
 const nearViewport = useNearViewport(mountPlaceholderEl);
+const revealedOnFocus = ref(false);
+const { screenReaderMode } = useScreenReaderMode();
 const startedEager = !props.hasResult;
 // message_user calls are the conversation itself in brief view; a placeholder
-// would make every bubble pop in while scrolling.
+// would make every bubble pop in while scrolling. Screen-reader mode bypasses
+// empty placeholder deferral so off-screen tool cards remain navigable in the
+// accessibility tree.
 const mountSpecializedCard = computed(
-  () => startedEager || nearViewport.value || props.toolName === MESSAGE_USER_TOOL,
+  () =>
+    startedEager ||
+    nearViewport.value ||
+    revealedOnFocus.value ||
+    screenReaderMode.value ||
+    props.toolName === MESSAGE_USER_TOOL,
 );
 
 const placeholderKind = computed(() =>
@@ -291,18 +318,30 @@ const resultSummary = computed(() =>
   summarizeToolResult({ text: resultText.value, hasError: props.toolError }),
 );
 
-// An unmounted bash card already says how its command went.
+// An unmounted tool card still names its target and outcome.
 const placeholderLabel = computed(() => {
-  const label = `${props.toolName} tool result`;
-  if (props.toolName !== "bash") return label;
-  const display = (props.display ?? {}) as { exitCode?: number; background?: unknown };
-  const summary = bashResultSummary({
-    text: resultText.value,
-    hasError: props.toolError,
-    exitCode: display.exitCode,
-    background: !!display.background,
-  });
-  return `${label}, ${summary}`;
+  const headline = toolHeadline(props.toolName, props.toolInput);
+  const target =
+    headline && headline !== props.toolName
+      ? `${props.toolName}: ${headline}`
+      : props.toolName;
+  const label = `${target} tool result`;
+  if (props.toolName === "bash") {
+    const display = (props.display ?? {}) as { exitCode?: number; background?: unknown };
+    const summary = bashResultSummary({
+      text: resultText.value,
+      hasError: props.toolError,
+      exitCode: display.exitCode,
+      background: !!display.background,
+    });
+    return `${label}, ${summary}`;
+  }
+  const outcome = props.toolError
+    ? "failed"
+    : props.toolInterrupted
+      ? "interrupted"
+      : "succeeded";
+  return `${label}, ${outcome}`;
 });
 
 const summary = computed(() => {

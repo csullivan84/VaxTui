@@ -2701,6 +2701,80 @@ async function main(): Promise<void> {
     await rotated.close();
   });
 
+  await run("stream deltas coalesce transient notifications per animation frame", async () => {
+    const s = freshStore();
+    const id = "c-raf-coalesce";
+    const frames: FrameRequestCallback[] = [];
+    const g = globalThis as unknown as Record<string, unknown>;
+    const prevRaf = g.requestAnimationFrame;
+    const prevCancelRaf = g.cancelAnimationFrame;
+    let nextFrameId = 1;
+    g.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return nextFrameId++;
+    };
+    g.cancelAnimationFrame = () => {};
+    try {
+      let notifications = 0;
+      const unsub = s.subscribeTransient(id, () => notifications++);
+      s.appendStreamText(id, "Hel", "m1");
+      s.appendStreamText(id, "lo", "m1");
+      s.appendStreamThinking(id, "think", "m1");
+      assert(notifications === 0, `expected 0 sync notifications while rAF pending, got ${notifications}`);
+      assert(frames.length === 1, `expected 1 scheduled rAF, got ${frames.length}`);
+      assert(s.getTransient(id).streamingText === "Hello", "text already accumulated synchronously");
+      frames.shift()!(16);
+      assert(notifications === 1, `expected 1 coalesced notification on rAF, got ${notifications}`);
+      // resetStreaming notifies immediately and clears any pending frame.
+      s.appendStreamText(id, "!", "m1");
+      s.resetStreaming(id);
+      assert(notifications === 2, `resetStreaming notified immediately, got ${notifications}`);
+      unsub();
+    } finally {
+      g.requestAnimationFrame = prevRaf;
+      g.cancelAnimationFrame = prevCancelRaf;
+      await s.close();
+    }
+  });
+
+  await run("LRU cap evicts unfocused persisted conversations' messages while keeping metadata", async () => {
+    const f = freshFactory();
+    const s = new MessageStore({
+      factory: f.factory,
+      dbName: f.dbName,
+      keyHolder: new CacheKeyHolder(new StaticFetcher(f.keyId, f.rawKey)),
+      maxHotConversations: 2,
+    });
+    // Pin c-focused with a subscriber so it is never evicted.
+    const unsubFocused = s.subscribe("c-focused", () => {});
+    for (const id of ["c-focused", "c-old", "c-mid", "c-new"]) {
+      s.applyFullHistory(id, {
+        conversation_id: id,
+        messages: [msg(id, 1, `m1-${id}`), msg(id, 2, `m2-${id}`)],
+        context_window_size: 100,
+        max_sequence_id: 2,
+      });
+    }
+    await s.settle();
+
+    assert(s.peek("c-focused")?.messages.length === 2, "focused conversation stays hot");
+    assert(s.peek("c-new")?.messages.length === 2, "newest conversation stays hot");
+    const evicted = s.peek("c-old");
+    assert(evicted !== null, "evicted conversation keeps its hot metadata record");
+    assert(evicted!.messages.length === 0, "evicted conversation drops in-memory messages");
+    assert(evicted!.maxSequenceId === 2, "evicted conversation preserves maxSequenceId");
+    assert(evicted!.hasFullHistory === true, "evicted conversation preserves hasFullHistory");
+    assert(!s.isHydrated("c-old"), "evicted conversation marks un-hydrated for next focus");
+
+    // Re-hydrating brings messages cleanly back from IDB.
+    const reloaded = await s.hydrate("c-old");
+    assert(reloaded?.messages.length === 2, `expected 2 rehydrated messages, got ${reloaded?.messages.length}`);
+    assert(reloaded?.hasFullHistory === true, "rehydrated conversation keeps full history");
+
+    unsubFocused();
+    await s.close();
+  });
+
   console.log("\nmessageStore tests passed");
 }
 

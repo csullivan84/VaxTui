@@ -34,11 +34,11 @@
     >
       <div class="tool-summary">
         <span class="tool-emoji" :class="{ running: isRunning }" aria-hidden="true">⚡</span>
-        <span class="tool-command subagent-tool-slug">{{ slug }}</span>
-        <span v-if="model" class="tool-tag">{{ model }}</span>
+        <span class="tool-command subagent-tool-slug">{{ headerSubject }}</span>
+        <span v-if="model && !isControlAction" class="tool-tag">{{ model }}</span>
         <ToolStatusIcon v-if="isComplete && hasError" state="error" class="tool-error" />
         <ToolStatusIcon v-if="isComplete && !hasError" state="ok" class="tool-success" />
-        <span class="tool-command">{{ firstLine }}</span>
+        <span v-if="firstLine" class="tool-command">{{ firstLine }}</span>
       </div>
       <button
         type="button"
@@ -62,7 +62,7 @@
       :body-id="detailsId"
     >
       <RunningToolTime v-if="isRunning && isExpanded" :start-time="toolInvokedAt" />
-      <div class="tool-section">
+      <div v-if="!isControlAction" class="tool-section">
         <div class="tool-label">
           Prompt to '{{ slug }}':
           <span v-if="model" class="tool-badge subagent-model-badge">{{ model }}</span>
@@ -115,6 +115,7 @@ import ToolStatusIcon from "./ToolStatusIcon.vue";
 import { toolOutcomeSuffix } from "../../utils/toolStatus";
 
 interface SubagentInput {
+  action?: "send" | "list" | "cancel";
   slug?: string;
   prompt?: string;
   model?: string;
@@ -143,9 +144,16 @@ const input = computed<SubagentInput>(() =>
     : {},
 );
 
+const action = computed(() => input.value.action || "send");
+const isControlAction = computed(() => action.value === "list" || action.value === "cancel");
 // Prefer the display data's slug: the server may have suffixed the requested
 // slug for uniqueness, and displayData carries the actual one.
 const slug = computed(() => props.displayData?.slug || input.value.slug || "subagent");
+const headerSubject = computed(() => {
+  if (action.value === "list") return "list subagents";
+  if (action.value === "cancel") return `cancel ${slug.value}`;
+  return slug.value;
+});
 const prompt = computed(() => input.value.prompt || "");
 const model = computed(() => input.value.model || "");
 
@@ -157,7 +165,9 @@ const { conv, working, activity } = useSubagentLive(
 );
 // The subagent keeps working after this tool call completes (the call only
 // acknowledges dispatch), so the strip keys off the conversation's working flag, not the tool-call state.
-const showLive = computed(() => working.value || (!!props.isRunning && !!conv.value));
+const showLive = computed(
+  () => !isControlAction.value && (working.value || (!!props.isRunning && !!conv.value)),
+);
 const liveSlug = computed(() => conv.value?.slug || slug.value);
 
 // Extract result text
@@ -169,20 +179,33 @@ const resultText = computed(
       .join("\n") || "",
 );
 
-const firstLine = computed(() => prompt.value.trim().split(/\r?\n/)[0]);
+const firstLine = computed(() =>
+  isControlAction.value ? "" : prompt.value.trim().split(/\r?\n/)[0],
+);
 const isComplete = computed(() => !props.isRunning && props.toolResult !== undefined);
 
-const outputLabel = computed(() => `Subagent details for ${slug.value}`);
+const outputLabel = computed(() =>
+  action.value === "list"
+    ? "Subagent list"
+    : action.value === "cancel"
+      ? `Cancel subagent ${slug.value}`
+      : `Subagent details for ${slug.value}`,
+);
 const toggleLabel = computed(
   () =>
     (isExpanded.value
-      ? `Collapse subagent details for ${slug.value}`
-      : `Expand subagent details for ${slug.value}`) +
+      ? `Collapse ${outputLabel.value.toLowerCase()}`
+      : `Expand ${outputLabel.value.toLowerCase()}`) +
     toolOutcomeSuffix(isComplete.value, props.hasError),
 );
 const accessibleText = computed(() => {
-  const parts = [`Prompt to ${slug.value}:\n${prompt.value || "(no prompt)"}`];
-  if (model.value) parts.push(`Model: ${model.value}`);
+  const parts: string[] = [];
+  if (!isControlAction.value) {
+    parts.push(`Prompt to ${slug.value}:\n${prompt.value || "(no prompt)"}`);
+    if (model.value) parts.push(`Model: ${model.value}`);
+  } else {
+    parts.push(outputLabel.value);
+  }
   if (isComplete.value) {
     parts.push(
       `Response${props.hasError ? " (Error)" : ""}:\n${resultText.value || "(no response)"}`,

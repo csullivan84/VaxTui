@@ -31,7 +31,6 @@ import {
 import { applyHighlightTokens } from "../../utils/codeHighlight";
 import { COMMENT_ICON } from "../../utils/icons";
 import { localhostLinkOptionsFromInit } from "../../utils/linkify";
-import * as markdownMath from "../../utils/markdownMath";
 import { renderMarkdownToSafeHTML } from "../../utils/markdownRender";
 import { announceA11y } from "../../services/a11yAnnouncer";
 import { perfWrap } from "../../utils/perf";
@@ -92,53 +91,25 @@ onBeforeUnmount(() => {
 
 const html = computed(
   perfWrap("markdown.render", () => {
-    const rendered = renderMarkdownToSafeHTML(
-      props.text,
-      props.messageId,
+    const cacheKey =
       props.cacheOwner && props.runKey !== undefined
         ? {
             owner: props.cacheOwner,
-            runKey: props.rewriteLocalhostLinks
-              ? `${props.runKey}:rewrite-localhost-links`
-              : props.runKey,
+            runKey:
+              `${props.runKey}:math` +
+              (props.rewriteLocalhostLinks ? ":rewrite-localhost-links" : "") +
+              (props.filePreview ? ":file-preview" : "") +
+              (props.reflow ? ":reflow" : ""),
           }
-        : undefined,
+        : undefined;
+    return renderMarkdownToSafeHTML(
+      props.text,
+      props.messageId,
+      cacheKey,
       props.rewriteLocalhostLinks ? localhostLinkOptionsFromInit() : undefined,
       props.reflow,
+      { renderMath: true, filePreview: props.filePreview },
     );
-
-    // The shared renderer already strips executable HTML. In file preview,
-    // also discard file-authored CSS classes: otherwise a raw div with an
-    // app class such as "diff-viewer-overlay" could cover the modal. Keep
-    // only fenced code's language class for syntax highlighting.
-    const inert = document.createElement("template");
-    inert.innerHTML = rendered;
-    const mathNodes = markdownMath.collectMath(inert.content);
-    for (const el of props.filePreview ? inert.content.querySelectorAll("*") : []) {
-      for (const attr of [...el.attributes]) {
-        if (attr.name.startsWith("data-") || attr.name.startsWith("aria-")) {
-          el.removeAttribute(attr.name);
-        }
-      }
-      const language = el.matches("pre > code")
-        ? [...el.classList].find(
-            (name) =>
-              name.startsWith("language-") && normalizeCodeLanguage(name.slice(9)) !== undefined,
-          )
-        : undefined;
-      if (language) el.className = language;
-      else el.removeAttribute("class");
-      if (
-        props.reflow &&
-        el.tagName === "CODE" &&
-        !el.closest("pre") &&
-        /^\S+$/.test(el.textContent ?? "")
-      ) {
-        el.classList.add("inline-code-token");
-      }
-    }
-    markdownMath.renderMath(mathNodes);
-    return inert.innerHTML;
   }),
 );
 
@@ -226,7 +197,7 @@ function focusCodeBlock(direction: 1 | -1): void {
         : blocks.length - 1
       : (current + direction + blocks.length) % blocks.length;
   blocks[next].focus();
-  announceA11y(`Code block ${next + 1} of ${blocks.length}.`);
+  announceA11y(`Code block ${next + 1} of ${blocks.length}.`, "polite", { immediate: true });
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -243,7 +214,7 @@ function onKeydown(event: KeyboardEvent): void {
     if (!target) return;
     event.preventDefault();
     navigator.clipboard.writeText(target.textContent ?? "").then(
-      () => announceA11y("Code block copied."),
+      () => announceA11y("Code block copied.", "polite", { immediate: true }),
       () => announceA11y("Could not copy code block.", "assertive"),
     );
   }
@@ -331,7 +302,7 @@ async function copyCodeBlock(button: HTMLButtonElement): Promise<void> {
       copyFeedbackTimers.delete(button);
     }, 1500);
     copyFeedbackTimers.set(button, timer);
-    announceA11y("Code copied.");
+    announceA11y("Code copied.", "polite", { immediate: true });
   } catch (error) {
     console.error("Copying code failed", error);
     announceA11y("Could not copy code.", "assertive");

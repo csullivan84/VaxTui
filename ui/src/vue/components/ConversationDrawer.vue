@@ -34,9 +34,9 @@
   <div
     ref="drawerRef"
     :class="`drawer ${isOpen ? 'open' : ''} ${isCollapsed ? 'collapsed' : ''}${selectionMode ? ' selection-mode' : ''}`"
-    :role="isOpen && isMobileDrawer() ? 'dialog' : undefined"
+    :role="isOpen && isMobileDrawer() ? 'dialog' : 'navigation'"
     :aria-modal="isOpen && isMobileDrawer() ? 'true' : undefined"
-    :aria-label="isOpen && isMobileDrawer() ? 'Conversations' : undefined"
+    aria-label="Conversations"
     :tabindex="isOpen && isMobileDrawer() ? -1 : undefined"
     @keydown="handleDrawerKeydown"
   >
@@ -434,7 +434,7 @@
           data-testid="ask-shelley"
           @click="openEnhancement"
         >
-          Ask Shelley
+          Ask VaxTui
         </button>
         <span v-if="isSearching && askShelleyEnabled" id="drawer-ask-shelley-cost" class="sr-only">
           Opens a search chat with AI. Provider billing applies.
@@ -1305,7 +1305,7 @@ function clearEnhancement() {
 async function openEnhancement() {
   if (enhanceDisabled.value) return;
   const query = searchText.value.trim();
-  announceA11y(`Asking Shelley about ${query}.`);
+  announceA11y(`Asking VaxTui about ${query}.`);
   emit("close");
   const controller = new AbortController();
   enhanceController = controller;

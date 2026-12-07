@@ -1,8 +1,8 @@
 <template>
   <main class="onboarding-page">
     <section class="onboarding-card" aria-labelledby="onboarding-title">
-      <div class="onboarding-mark" aria-hidden="true">S</div>
-      <h1 id="onboarding-title">Set up Shelley</h1>
+      <div class="onboarding-mark" aria-hidden="true">V</div>
+      <h1 id="onboarding-title">Set up VaxTui</h1>
       <p class="onboarding-intro">
         Connect a model provider once, then use the ordinary message box for every request.
       </p>
@@ -28,7 +28,7 @@
         <div class="onboarding-actions">
           <Button
             type="submit"
-            label="Start using Shelley"
+            label="Start using VaxTui"
             :icon="submitting ? 'pi pi-spin pi-spinner' : undefined"
             v-aria-disabled="submitting"
             :disabled="!canContinue"
@@ -43,7 +43,7 @@
             @click="complete(true)"
           />
           <span v-if="status.has_ready_models" class="existing-provider-note">
-            Shelley already has a ready provider, so a key is optional.
+            VaxTui already has a ready provider, so a key is optional.
           </span>
         </div>
       </form>

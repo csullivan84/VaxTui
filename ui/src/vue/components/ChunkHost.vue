@@ -6,6 +6,14 @@
     <MessageRenderNode
       v-for="node in chunk.nodes"
       :key="node.key"
+      v-memo="[
+        node,
+        conversationId,
+        canRequestTour,
+        onOpenDiffViewer,
+        onCommentTextChange,
+        onFork,
+      ]"
       :node="node"
       :conversation-id="conversationId"
       :on-open-diff-viewer="onOpenDiffViewer"

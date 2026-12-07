@@ -548,8 +548,9 @@ class ApiService {
       bytesDownloaded: number;
       bytesTotal?: number;
     }) => void,
+    signal?: AbortSignal,
   ): Promise<StreamResponse> {
-    const response = await fetch(`${this.baseUrl}/conversation/${conversationId}`);
+    const response = await fetch(`${this.baseUrl}/conversation/${conversationId}`, { signal });
     if (!response.ok) {
       throw await responseError(response, "Failed to get messages");
     }
@@ -570,18 +571,33 @@ class ApiService {
     const decoder = new TextDecoder();
     const chunks: string[] = [];
     let bytesDownloaded = 0;
+    const onAbort = () => {
+      void reader.cancel().catch(() => {});
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
 
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (!value) continue;
-      bytesDownloaded += value.byteLength;
-      onProgress?.({
-        phase: "downloading",
-        bytesDownloaded,
-        bytesTotal: contentLength,
-      });
-      chunks.push(decoder.decode(value, { stream: true }));
+    try {
+      while (true) {
+        if (signal?.aborted) {
+          throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+        }
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        bytesDownloaded += value.byteLength;
+        onProgress?.({
+          phase: "downloading",
+          bytesDownloaded,
+          bytesTotal: contentLength,
+        });
+        chunks.push(decoder.decode(value, { stream: true }));
+      }
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+
+    if (signal?.aborted) {
+      throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
     }
 
     chunks.push(decoder.decode());
@@ -609,9 +625,11 @@ class ApiService {
   async getConversationSince(
     conversationId: string,
     sinceSequenceId: number,
+    signal?: AbortSignal,
   ): Promise<StreamResponse> {
     const response = await fetch(
       `${this.baseUrl}/conversation/${conversationId}?last_sequence_id=${sinceSequenceId}`,
+      { signal },
     );
     if (!response.ok) {
       throw await responseError(response, `Failed to get messages since ${sinceSequenceId}`);

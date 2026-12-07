@@ -18,6 +18,8 @@
         role="dialog"
         aria-modal="true"
         :aria-label="title || 'Edit file'"
+        tabindex="-1"
+        @keydown="onDialogKeydown"
       >
         <div class="diff-viewer-header">
           <div class="diff-viewer-header-row">
@@ -198,7 +200,13 @@ import {
   waitForPendingFileWrites,
   writeFileInOrder,
 } from "../../services/orderedFileWrites";
-import { isDarkModeActive } from "../../services/theme";
+import { useDarkMode } from "../../services/theme";
+import {
+  isTopModal,
+  popModalEscape,
+  pushModalEscape,
+  trapFocusOnTab,
+} from "../composables/modalEscapeStack";
 import { tildifyPath } from "../../utils/tildify";
 import { isMac } from "../../utils/menuShortcuts";
 import { lineCommentLabel, useMonacoComments } from "../composables/monacoComments";
@@ -230,6 +238,7 @@ const emit = defineEmits<{
   (e: "comment", text: string): void;
 }>();
 
+const isDark = useDarkMode();
 const content = ref<string | null>(null);
 const loadStatus = ref<LoadStatus>("loading");
 const monacoLoaded = ref(false);
@@ -496,7 +505,7 @@ watch(
     const nextEditor = monaco.editor.create(containerRef.value, {
       value: content.value,
       language: resolveLanguage(monaco, resolvedPath.value),
-      theme: isDarkModeActive() ? "vs-dark" : "vs",
+      theme: isDark.value ? "vs-dark" : "vs",
       minimap: { enabled: false },
       wordWrap: "on",
       scrollBeyondLastLine: false,
@@ -556,33 +565,32 @@ function disposeEditor() {
   }
 }
 
-// --- Theme observer ---
-let themeObserver: MutationObserver | null = null;
+// --- Theme sync ---
 watch(
-  () => monacoLoaded.value,
-  () => {
-    if (!monacoMod) return;
-    themeObserver?.disconnect();
-    const updateTheme = () => monacoMod?.editor.setTheme(isDarkModeActive() ? "vs-dark" : "vs");
-    themeObserver = new MutationObserver((mutations) => {
-      for (const mutation of mutations) if (mutation.attributeName === "class") updateTheme();
-    });
-    themeObserver.observe(document.documentElement, { attributes: true });
+  [monacoLoaded, isDark],
+  ([loaded, dark]) => {
+    if (loaded && monacoMod) monacoMod.editor.setTheme(dark ? "vs-dark" : "vs");
   },
   { immediate: true },
 );
 
-// --- Escape handling (capture phase) ---
-function handleKeyDown(e: KeyboardEvent) {
-  // The file finder and other dialogs may be stacked above this editor.
-  // Shortcuts (including Escape) belong to the dialog receiving the event.
-  if (
-    e.target instanceof Element &&
-    e.target.closest('[role="dialog"], .command-palette-overlay') &&
-    !modalRef.value?.contains(e.target)
-  ) {
+// --- Escape stack + focus trap ---
+function handleEscape() {
+  // A first Escape dismisses an open comment dialog rather than the modal.
+  if (showCommentDialog.value) {
+    showCommentDialog.value = null;
     return;
   }
+  emit("close");
+}
+
+function onDialogKeydown(e: KeyboardEvent) {
+  if (isTopModal(handleEscape)) trapFocusOnTab(modalRef.value, e);
+}
+
+// --- Preview shortcut (capture phase) ---
+function handleKeyDown(e: KeyboardEvent) {
+  if (!isTopModal(handleEscape)) return;
   // Ctrl/Cmd+Alt+P works in either view without producing text on macOS or via AltGr.
   const previewShortcut =
     e.altKey &&
@@ -600,25 +608,19 @@ function handleKeyDown(e: KeyboardEvent) {
     e.preventDefault();
     e.stopPropagation();
     setMode(mode.value === "preview" ? modeBeforePreview : "preview");
-    return;
   }
-  if (e.key !== "Escape") return;
-  // A first Escape dismisses an open comment dialog rather than the modal.
-  if (showCommentDialog.value) {
-    showCommentDialog.value = null;
-    return;
-  }
-  emit("close");
 }
 
-// --- React to open/close: attach/detach Escape + reset on close ---
+// --- React to open/close: register with Escape stack + reset on close ---
 watch(
   () => props.isOpen,
   (open) => {
+    popModalEscape(handleEscape);
+    window.removeEventListener("keydown", handleKeyDown, true);
     if (open) {
+      pushModalEscape(handleEscape, { container: () => modalRef.value });
       window.addEventListener("keydown", handleKeyDown, true);
     } else {
-      window.removeEventListener("keydown", handleKeyDown, true);
       // Flush a pending debounced save before tearing down.
       if (saveTimeout && editor.value) {
         clearTimeout(saveTimeout);
@@ -639,17 +641,17 @@ watch(
       mode.value = "edit";
     }
   },
+  { immediate: true },
 );
 
 onMounted(() => {
   window.addEventListener("resize", onResize);
-  if (props.isOpen) window.addEventListener("keydown", handleKeyDown, true);
 });
 onUnmounted(() => {
   unmounted = true;
+  popModalEscape(handleEscape);
   window.removeEventListener("resize", onResize);
   window.removeEventListener("keydown", handleKeyDown, true);
-  themeObserver?.disconnect();
   if (statusTimeout) clearTimeout(statusTimeout);
   // A host can open a different file without first closing this editor.
   // Flush the old buffer to its old path before the keyed instance is replaced.

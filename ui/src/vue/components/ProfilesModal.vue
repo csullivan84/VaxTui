@@ -26,12 +26,14 @@
             @select-combination="setModel"
             @thinking-change="setThinking"
           />
-          <span v-if="!draft.settings.model" class="profiles-hint">Server default</span>
+          <span v-if="!draft.settings.model" class="profiles-hint">
+            {{ defaultModelLabel ? `Server default (${defaultModelLabel})` : "Server default" }}
+          </span>
           <Button
             v-else-if="defaultModel"
             size="small"
             text
-            label="Use server default"
+            :label="`Use server default (${defaultModelLabel})`"
             @click="setModel('')"
           />
         </div>
@@ -64,7 +66,7 @@
           @change="setKeepWarm(($event.target as HTMLInputElement).value)"
         />
         <p :id="keepWarmHintId" class="profiles-hint">
-          Off by default. Costs money: after each reply, Shelley sends the conversation again
+          Off by default. Costs money: after each reply, VaxTui sends the conversation again
           shortly before the provider's cache expires (about every 4 minutes for Claude) until this
           many minutes have passed. Each refresh is a paid request, billed as a cache read of the
           whole conversation; coming back within the window then avoids paying to write the cache
@@ -300,6 +302,9 @@ async function closeEditor() {
 
 const defaultModel = serverDefaultModel();
 const labels = computed(() => prettyModelLabels(props.models));
+const defaultModelLabel = computed(() =>
+  defaultModel ? labels.value.get(defaultModel) || defaultModel : "",
+);
 const title = computed(() =>
   !draft.value ? "Profiles" : draft.value.isNew ? "New profile" : `Profile: ${draft.value.name}`,
 );

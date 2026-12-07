@@ -22,8 +22,9 @@
     <pre class="tool-code">{{ plainText }}</pre>
   </div>
 
-  <!-- Expanded: visual details (v-show keeps DOM stable for heavy tools) -->
+  <!-- Expanded: visual details (lazy-mounted on first expand, v-show thereafter) -->
   <div
+    v-if="hasEverExpanded"
     v-show="expanded"
     ref="bodyRef"
     :id="bodyId"
@@ -62,21 +63,23 @@ const props = withDefaults(
 );
 
 const bodyRef = ref<HTMLElement | null>(null);
+const hasEverExpanded = ref(props.expanded);
 
-// Pointer activation of the nested chevron can move focus onto that
-// presentation-only button. Once expansion settles, restore the single useful
-// tab stop: the card header that owns aria-expanded.
+// Pointer activation of a nested chevron can move focus onto that
+// presentation-only element. Once expansion settles, restore the single useful
+// tab stop: the card header button that owns aria-expanded.
 watch(
   () => props.expanded,
   async (expanded) => {
     if (!expanded) return;
+    hasEverExpanded.value = true;
     const active = document.activeElement as HTMLElement | null;
     if (!active?.closest(".tool-header, .patch-tool-header, .bash-tool-header, .browser-tool-header, .screenshot-tool-header, .think-tool-header, .keyword-search-tool-header, .change-dir-tool-header")) {
       return;
     }
     await nextTick();
     const owner = bodyRef.value?.parentElement?.querySelector<HTMLElement>(
-      '[role="button"][aria-expanded="true"]',
+      'button[aria-expanded="true"], [role="button"][aria-expanded="true"]',
     );
     owner?.focus();
   },

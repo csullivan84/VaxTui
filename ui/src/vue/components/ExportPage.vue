@@ -25,7 +25,7 @@
         <input
           type="checkbox"
           :checked="includeToolOutputs"
-          @change="onToggleToolOutputs(($event.target as HTMLInputElement).checked)"
+          @change="onToggleToolOutputs($event)"
         />
         Include tool outputs
       </label>
@@ -84,17 +84,33 @@
       </section>
     </main>
 
-    <div v-if="toast" class="export-toast export-toast-show">{{ toast }}</div>
+    <div v-if="toast" class="export-toast export-toast-show" role="status" aria-live="polite">
+      {{ toast }}
+    </div>
+
+    <Modal
+      :is-open="pendingToolOutputs !== null"
+      title="Discard edits?"
+      @close="cancelToolOutputsToggle"
+    >
+      <p>Switching tool outputs will discard your edits. Continue?</p>
+      <template #footer>
+        <Button severity="secondary" label="Cancel" @click="cancelToolOutputsToggle" />
+        <Button severity="danger" label="Discard edits" @click="confirmToolOutputsToggle" />
+      </template>
+    </Modal>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
+import Button from "primevue/button";
 import { api } from "../../services/api";
 import type { Conversation, Message } from "../../types";
 import { conversationToMarkdown } from "../../utils/conversationMarkdown";
 import { copyText } from "../../utils/clipboard";
 import MarkdownContent from "./MarkdownContent.vue";
+import Modal from "./Modal.vue";
 
 const props = defineProps<{ conversationId: string }>();
 
@@ -124,6 +140,7 @@ const loading = ref(true);
 const error = ref<string | null>(null);
 
 const includeToolOutputs = ref(true);
+const pendingToolOutputs = ref<boolean | null>(null);
 // The editable source. We seed it from the generated markdown and let the
 // user edit; toggling the checkbox regenerates (with an edit guard).
 const source = ref("");
@@ -200,19 +217,37 @@ onUnmounted(() => {
   if (toastTimer) clearTimeout(toastTimer);
 });
 
-function onToggleToolOutputs(next: boolean) {
-  // Regenerate with the new option. Guard against clobbering hand edits.
+function applyToolOutputsToggle(next: boolean) {
   const nextMd = conversationToMarkdown(conversation.value ?? undefined, messages.value, {
     includeToolOutputs: next,
   });
-  if (edited.value && source.value !== generated.value) {
-    if (!window.confirm("Switching tool outputs will discard your edits. Continue?")) {
-      return;
-    }
-  }
   includeToolOutputs.value = next;
   source.value = nextMd;
   edited.value = false;
+}
+
+function onToggleToolOutputs(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const next = input.checked;
+  // Regenerate with the new option. Guard against clobbering hand edits.
+  if (edited.value && source.value !== generated.value) {
+    // Keep the checkbox synced to the current state until confirmed.
+    input.checked = includeToolOutputs.value;
+    pendingToolOutputs.value = next;
+    return;
+  }
+  applyToolOutputsToggle(next);
+}
+
+function confirmToolOutputsToggle() {
+  if (pendingToolOutputs.value === null) return;
+  const next = pendingToolOutputs.value;
+  pendingToolOutputs.value = null;
+  applyToolOutputsToggle(next);
+}
+
+function cancelToolOutputsToggle() {
+  pendingToolOutputs.value = null;
 }
 
 const filename = computed(() => filenameFor(conversation.value));

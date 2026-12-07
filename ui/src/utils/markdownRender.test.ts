@@ -8,7 +8,7 @@ import { JSDOM } from "jsdom";
 import DOMPurify from "dompurify";
 import { coalesceContent } from "./coalesceContent";
 
-const dom = new JSDOM("");
+const dom = new JSDOM("<!DOCTYPE html>");
 const g = globalThis as Record<string, unknown>;
 g.window = dom.window;
 g.document = dom.window.document;
@@ -522,6 +522,42 @@ assert(
   assert(
     link?.getAttribute("aria-label") === "Open supporting message in 50% off",
     "a citation arrow with a malformed % escape is named from the raw slug",
+  );
+}
+
+// ---- Single-pass renderMath + filePreview transforms on the sanitized DOM root ----
+
+{
+  const owner = {};
+  let first = "";
+  let second = "";
+  withCallCounting(() => {
+    first = renderMarkdownToSafeHTML(
+      'Inline $x^2$ and <div class="diff-viewer-overlay" data-spoof="1" aria-label="spoof">ok</div>\n\n```ts\nconst n = 1;\n```',
+      undefined,
+      { owner, runKey: "0:math:file-preview" },
+      undefined,
+      false,
+      { renderMath: true, filePreview: true },
+    );
+    second = renderMarkdownToSafeHTML(
+      'Inline $x^2$ and <div class="diff-viewer-overlay" data-spoof="1" aria-label="spoof">ok</div>\n\n```ts\nconst n = 1;\n```',
+      undefined,
+      { owner, runKey: "0:math:file-preview" },
+      undefined,
+      false,
+      { renderMath: true, filePreview: true },
+    );
+  });
+  assert(calls === 1, "single-pass math+filePreview render is cached per (owner, runKey)");
+  assert(first === second, "cached math+filePreview render returns identical HTML");
+  const root = JSDOM.fragment(first);
+  assert(root.querySelectorAll(".katex").length === 1, "math renders to KaTeX in single pass");
+  assert(!root.querySelector(".diff-viewer-overlay"), "filePreview strips untrusted app classes");
+  assert(!root.querySelector("[data-spoof]"), "filePreview strips data-* attributes");
+  assert(
+    root.querySelector("pre > code")?.className === "language-ts",
+    "filePreview preserves recognized fenced code language classes",
   );
 }
 

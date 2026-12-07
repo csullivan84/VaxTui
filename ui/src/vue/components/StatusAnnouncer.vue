@@ -1,26 +1,32 @@
-<!-- Visually hidden live region for VoiceOver / screen readers.
-     Announces agent working/idle and stream connection faults without
-     redesigning the visual status bar.
-
-     Hidden from the accessibility tree when empty so Safari VO Shift+Tab
-     does not land on a stale "status" artifact from an earlier turn. -->
+<!-- Visually hidden live regions for VoiceOver / screen readers.
+     Announces agent working/idle, stream connection faults, and app-wide
+     a11y events across two persistent, never-aria-hidden channels (polite
+     and assertive) so Safari/VoiceOver retains AX live-region registration
+     and polite updates never clobber assertive alerts. -->
 <template>
-  <div
-    ref="rootRef"
-    class="sr-only"
-    id="turn-completion-summary"
-    tabindex="-1"
-    :aria-live="politeness"
-    aria-atomic="true"
-    :aria-hidden="announcement ? undefined : true"
-    data-testid="status-announcer"
-  >
-    {{ announcement }}
+  <div class="sr-only" data-testid="status-announcer">
+    <div
+      ref="politeRef"
+      id="turn-completion-summary"
+      tabindex="-1"
+      aria-live="polite"
+      aria-atomic="true"
+      data-testid="status-announcer-polite"
+    >
+      {{ politeAnnouncement }}
+    </div>
+    <div
+      aria-live="assertive"
+      aria-atomic="true"
+      data-testid="status-announcer-assertive"
+    >
+      {{ assertiveAnnouncement }}
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, watch, type Ref } from "vue";
 import { A11Y_ANNOUNCE_EVENT, type A11yAnnouncementDetail } from "../../services/a11yAnnouncer";
 import { holdAnnouncement, type HeldAnnouncement } from "../../utils/heldAnnouncement";
 import {
@@ -36,7 +42,10 @@ import {
 
 const props = withDefaults(
   defineProps<{
-    agentWorking: boolean;
+    /** False while ChatInterface is unmounted (e.g. Herds route); suppresses
+     *  chat-scoped prop watchers without dropping global events or stream status. */
+    chatActive?: boolean;
+    agentWorking?: boolean;
     interrupted?: boolean;
     streamStatus?: StreamStatus;
     error?: string | null;
@@ -54,6 +63,8 @@ const props = withDefaults(
     stillRunning?: string;
   }>(),
   {
+    chatActive: true,
+    agentWorking: false,
     streamStatus: "connected",
     interrupted: false,
     error: null,
@@ -66,73 +77,120 @@ const props = withDefaults(
   },
 );
 
-const rootRef = ref<HTMLElement | null>(null);
-const announcement = ref("");
-const politeness = ref<Politeness>("polite");
-let announcementVersion = 0;
-let suspended = false;
-let pending: (Announcement & { hold?: boolean }) | null = null;
-let held: HeldAnnouncement | null = null;
+const politeRef = ref<HTMLElement | null>(null);
+const politeAnnouncement = ref("");
+const assertiveAnnouncement = ref("");
+
+/** Delay between clearing and writing a live region so Safari/VoiceOver sees
+ *  distinct mutations across paint frames and re-fires repeated phrases. */
+const COMMIT_DELAY_MS = 30;
 /** Clears spoken text after VO has had a chance to read it, so reverse-tab
  *  navigation does not re-encounter turn artifacts minutes later. Kept long
  *  enough for browser-notification hash focus (#turn-completion-summary). */
 const CLEAR_AFTER_MS = 8000;
-let clearTimer: ReturnType<typeof setTimeout> | null = null;
 
-function clearClearTimer() {
-  if (clearTimer !== null) {
-    clearTimeout(clearTimer);
-    clearTimer = null;
+interface LiveChannel {
+  text: Ref<string>;
+  version: number;
+  commitTimer: ReturnType<typeof setTimeout> | null;
+  clearTimer: ReturnType<typeof setTimeout> | null;
+}
+
+const channels: Record<Politeness, LiveChannel> = {
+  polite: { text: politeAnnouncement, version: 0, commitTimer: null, clearTimer: null },
+  assertive: { text: assertiveAnnouncement, version: 0, commitTimer: null, clearTimer: null },
+};
+
+let suspended = false;
+let pending: (Announcement & { hold?: boolean }) | null = null;
+let held: HeldAnnouncement | null = null;
+let wasChatActive = props.chatActive;
+
+watch(
+  () => props.chatActive,
+  (active) => {
+    wasChatActive = active;
+  },
+  { flush: "post" },
+);
+
+function cancelTimers(channel: LiveChannel) {
+  if (channel.commitTimer !== null) {
+    clearTimeout(channel.commitTimer);
+    channel.commitTimer = null;
+  }
+  if (channel.clearTimer !== null) {
+    clearTimeout(channel.clearTimer);
+    channel.clearTimer = null;
   }
 }
 
-function scheduleClear(version: number) {
-  clearClearTimer();
-  clearTimer = setTimeout(() => {
-    clearTimer = null;
-    // Do not wipe while the user is focused on the summary (notification click).
-    if (document.activeElement?.id === "turn-completion-summary") return;
-    if (version === announcementVersion) announcement.value = "";
+function clearChannel(politeness: Politeness) {
+  const channel = channels[politeness];
+  channel.version++;
+  cancelTimers(channel);
+  channel.text.value = "";
+}
+
+function scheduleClear(politeness: Politeness, version: number) {
+  const channel = channels[politeness];
+  if (channel.clearTimer !== null) clearTimeout(channel.clearTimer);
+  channel.clearTimer = setTimeout(() => {
+    channel.clearTimer = null;
+    // Do not wipe the polite region while the user is focused on the summary (notification click).
+    if (politeness === "polite" && document.activeElement?.id === "turn-completion-summary") return;
+    if (version === channel.version) channel.text.value = "";
   }, CLEAR_AFTER_MS);
 }
 
-function apply(announced: (Announcement & { hold?: boolean; transient?: boolean }) | null) {
+function apply(
+  announced: (Announcement & { hold?: boolean; transient?: boolean; immediate?: boolean }) | null,
+) {
   if (!announced) return;
-  if (suspended) {
+
+  // Never suspend assertive alerts or direct user-action feedback.
+  const maySuspend = announced.politeness === "polite" && !announced.immediate;
+  if (suspended && maySuspend) {
     // Spoken progress is stale by the time reading ends: drop it.
     if (!announced.transient) pending = announced;
     return;
   }
-  // A held announcement (a goal change) is spoken ahead of the one that follows at once.
-  const spoken = holdAnnouncement(held, announced, Date.now());
-  held = spoken.held;
-  const next = { ...announced, text: spoken.text };
 
-  const version = ++announcementVersion;
-  clearClearTimer();
-  // Clear then set so repeated identical phrases still fire (VO quirk).
-  announcement.value = "";
-  politeness.value = next.politeness;
-  if (!next.text) return;
+  let nextText = announced.text;
+  if (announced.politeness === "polite") {
+    // A held announcement (a goal change) is spoken ahead of the one that follows at once.
+    const spoken = holdAnnouncement(held, announced, Date.now());
+    held = spoken.held;
+    nextText = spoken.text;
+  }
 
-  // Microtask is enough for the clear-then-set re-fire; no delay needed there.
-  queueMicrotask(() => {
-    if (version === announcementVersion) {
-      announcement.value = next.text;
-      scheduleClear(version);
+  const channel = channels[announced.politeness];
+  const version = ++channel.version;
+  cancelTimers(channel);
+  // Clear then set across a timer so repeated identical phrases re-fire in Safari VO.
+  channel.text.value = "";
+  if (!nextText) return;
+
+  channel.commitTimer = setTimeout(() => {
+    channel.commitTimer = null;
+    if (version === channel.version) {
+      channel.text.value = nextText;
+      scheduleClear(announced.politeness, version);
     }
-  });
+  }, COMMIT_DELAY_MS);
 }
 
 watch(
   () => props.agentWorking,
   (working, wasWorking) => {
+    if (!props.chatActive || !wasChatActive) return;
     // An interrupted turn did not finish successfully. Its dedicated watcher
     // speaks the recovery action, including when interruption and idle arrive together.
     if (!working && props.interrupted) return;
     // On finish, wait a tick so the parent can set tool stats before we speak.
     if (!working && wasWorking) {
       void nextTick(() => {
+        if (!props.chatActive) return;
         apply(
           agentAnnouncement(
             working,
@@ -164,7 +222,10 @@ watch(
 
 watch(
   () => props.interrupted,
-  (interrupted, previous) => apply(interruptedAnnouncement(interrupted, previous)),
+  (interrupted, previous) => {
+    if (!props.chatActive || !wasChatActive) return;
+    apply(interruptedAnnouncement(interrupted, previous));
+  },
   { immediate: true },
 );
 
@@ -178,6 +239,11 @@ watch(
 watch(
   () => props.error,
   (err, prev) => {
+    if (!props.chatActive || !wasChatActive) return;
+    if (!err && prev) {
+      clearChannel("assertive");
+      return;
+    }
     apply(errorAnnouncement(err, prev));
   },
 );
@@ -187,9 +253,9 @@ function onA11yAnnouncement(event: Event) {
   if (detail?.text) apply(detail);
 }
 
-// Reading the transcript holds announcements back. Live controls inside it
-// (the running work strip, marked data-a11y-live) are not reading: their
-// results must be heard at once.
+// Reading the transcript holds background announcements back. Live controls
+// inside it (the running work strip, marked data-a11y-live) are not reading:
+// their results must be heard at once.
 function reviewingTranscript(el: Element | null): boolean {
   return !!el?.closest("[data-a11y-transcript]") && !el.closest("[data-a11y-live]");
 }
@@ -213,15 +279,14 @@ function onFocusOut() {
 
 function onSummaryBlur() {
   // After notification hash-focus, clear once the user tabs away.
-  if (!announcement.value) return;
-  const version = announcementVersion;
+  if (!politeAnnouncement.value) return;
+  const version = channels.polite.version;
   queueMicrotask(() => {
     if (
-      version === announcementVersion &&
+      version === channels.polite.version &&
       document.activeElement?.id !== "turn-completion-summary"
     ) {
-      clearClearTimer();
-      announcement.value = "";
+      clearChannel("polite");
     }
   });
 }
@@ -230,13 +295,14 @@ onMounted(() => {
   window.addEventListener(A11Y_ANNOUNCE_EVENT, onA11yAnnouncement);
   document.addEventListener("focusin", onFocusIn);
   document.addEventListener("focusout", onFocusOut);
-  rootRef.value?.addEventListener("blur", onSummaryBlur);
+  politeRef.value?.addEventListener("blur", onSummaryBlur);
 });
 onUnmounted(() => {
-  clearClearTimer();
+  cancelTimers(channels.polite);
+  cancelTimers(channels.assertive);
   window.removeEventListener(A11Y_ANNOUNCE_EVENT, onA11yAnnouncement);
   document.removeEventListener("focusin", onFocusIn);
   document.removeEventListener("focusout", onFocusOut);
-  rootRef.value?.removeEventListener("blur", onSummaryBlur);
+  politeRef.value?.removeEventListener("blur", onSummaryBlur);
 });
 </script>

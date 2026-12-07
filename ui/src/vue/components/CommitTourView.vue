@@ -163,7 +163,7 @@ import type { ThemeTypes } from "@pierre/diffs";
 import { api } from "../../services/api";
 import type { GitTourEntry, GitTourItem, GitTourResponse } from "../../services/api";
 import type { GitCommitMessage, GitFileDiff } from "../../types";
-import { isDarkModeActive } from "../../services/theme";
+import { useDarkMode } from "../../services/theme";
 import { useSideBySidePreference } from "../composables/diffViewPreference";
 import type { TourCommentTarget } from "../composables/tourComments";
 import CommitTourChunk from "./CommitTourChunk.vue";
@@ -195,7 +195,8 @@ const emit = defineEmits<{
   (e: "expand-change", anchor: string, expanded: boolean): void;
 }>();
 
-const themeType = ref<ThemeTypes>(isDarkModeActive() ? "dark" : "light");
+const isDark = useDarkMode();
+const themeType = computed<ThemeTypes>(() => (isDark.value ? "dark" : "light"));
 const isMobile = ref(window.innerWidth < 768);
 const { sideBySidePreference, setSideBySidePreference } = useSideBySidePreference();
 const sideBySide = computed(() => !isMobile.value && sideBySidePreference.value);
@@ -253,7 +254,6 @@ const selectionPrompt = ref<{
   left: number;
   target: TourCommentTarget;
 } | null>(null);
-let themeObserver: MutationObserver | null = null;
 let tourResizeObserver: ResizeObserver | null = null;
 let selectionFrame: number | null = null;
 let scrollFrame: number | null = null;
@@ -477,12 +477,6 @@ function handleResize() {
 }
 
 onMounted(() => {
-  themeObserver = new MutationObserver((mutations) => {
-    if (mutations.some((mutation) => mutation.attributeName === "class")) {
-      themeType.value = isDarkModeActive() ? "dark" : "light";
-    }
-  });
-  themeObserver.observe(document.documentElement, { attributes: true });
   tourResizeObserver = new ResizeObserver(handleTourResize);
   if (viewRef.value) tourResizeObserver.observe(viewRef.value);
   if (documentRef.value) tourResizeObserver.observe(documentRef.value);
@@ -492,7 +486,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  themeObserver?.disconnect();
   tourResizeObserver?.disconnect();
   document.removeEventListener("selectionchange", handleSelectionChange);
   window.removeEventListener("resize", handleResize);

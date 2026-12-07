@@ -4,14 +4,19 @@
      .message-action-button(-success) classes and titles. -->
 <template>
   <div
-    class="message-action-bar message-action-bar-wrapper"
+    :class="[
+      'message-action-bar',
+      'message-action-bar-wrapper',
+      { 'message-action-bar-hidden': !visible },
+    ]"
     data-action-bar
     @mouseover="updateTooltipPlacement"
     @focusin="updateTooltipPlacement"
   >
     <button
       v-if="onCopy"
-      aria-label="Copy"
+      type="button"
+      :aria-label="copyLabel"
       data-tooltip="Copy"
       :class="`message-action-button${copyFeedback ? ' message-action-button-success' : ''}`"
       @click="handleCopy"
@@ -26,6 +31,7 @@
         stroke-width="2"
         stroke-linecap="round"
         stroke-linejoin="round"
+        aria-hidden="true"
       >
         <polyline points="20 6 9 17 4 12"></polyline>
       </svg>
@@ -39,6 +45,7 @@
         stroke-width="2"
         stroke-linecap="round"
         stroke-linejoin="round"
+        aria-hidden="true"
       >
         <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
@@ -46,7 +53,8 @@
     </button>
     <button
       v-if="onShowUsage"
-      aria-label="Details"
+      type="button"
+      :aria-label="usageLabel"
       data-tooltip="Details"
       class="message-action-button"
       @click="handleShowUsage"
@@ -60,6 +68,7 @@
         stroke-width="2"
         stroke-linecap="round"
         stroke-linejoin="round"
+        aria-hidden="true"
       >
         <circle cx="12" cy="12" r="10"></circle>
         <line x1="12" y1="16" x2="12" y2="12"></line>
@@ -68,7 +77,8 @@
     </button>
     <button
       v-if="onFork"
-      aria-label="Fork conversation from here"
+      type="button"
+      :aria-label="forkLabel"
       data-tooltip="Fork conversation from here"
       class="message-action-button"
       @click="handleFork"
@@ -82,6 +92,7 @@
         stroke-width="2"
         stroke-linecap="round"
         stroke-linejoin="round"
+        aria-hidden="true"
       >
         <path d="M12 21 L12 13"></path>
         <path d="M12 13 C 12 10, 9 9, 5 5"></path>
@@ -97,11 +108,23 @@
 import { ref } from "vue";
 import { announceA11y } from "../../services/a11yAnnouncer";
 
-const props = defineProps<{
-  onCopy?: () => void;
-  onShowUsage?: () => void;
-  onFork?: () => void;
-}>();
+const props = withDefaults(
+  defineProps<{
+    onCopy?: () => void;
+    onShowUsage?: () => void;
+    onFork?: () => void;
+    visible?: boolean;
+    copyLabel?: string;
+    usageLabel?: string;
+    forkLabel?: string;
+  }>(),
+  {
+    visible: true,
+    copyLabel: "Copy",
+    usageLabel: "Message details",
+    forkLabel: "Fork conversation from here",
+  },
+);
 
 const copyFeedback = ref(false);
 
@@ -122,7 +145,7 @@ function handleCopy(e: MouseEvent) {
   e.stopPropagation();
   if (props.onCopy) {
     props.onCopy();
-    announceA11y("Copied message.");
+    announceA11y("Copied message.", "polite", { immediate: true });
     copyFeedback.value = true;
     setTimeout(() => (copyFeedback.value = false), 1500);
   }

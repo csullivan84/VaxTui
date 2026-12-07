@@ -63,6 +63,7 @@
             class="terminal-panel-tabs-divider"
           />
           <div
+            :ref="(el) => setTabRef(t.id, el)"
             role="tab"
             :tabindex="t.id === activeTabId ? 0 : -1"
             :aria-selected="t.id === activeTabId"
@@ -72,27 +73,12 @@
             @click="onTabClick(t.id)"
             @keydown="onTabKeydown($event, t.id, idx)"
           >
-            <!-- Per-tab scope toggle. Terminals start pinned to their
-                 conversation: a filled/colored pin. Clicking removes the pin,
-                 making the terminal global (shown everywhere): a muted pin
-                 outline. Hidden once the terminal has exited or errored: the
-                 server has already forgotten the session, so a scope PUT
-                 would 404. The tooltip lives on a wrapper because a disabled
-                 button does not emit hover events. -->
             <span
-              v-if="isAlive(t.id)"
-              v-tooltip.top="scopeTooltip(t)"
-              class="terminal-panel-tab-scope"
+              v-if="isAlive(t.id) && t.conversationId !== null"
+              class="terminal-panel-tab-pin-badge"
+              aria-hidden="true"
             >
-              <button
-                :class="`terminal-panel-tab-pin${t.conversationId !== null ? ' terminal-panel-tab-pin-pinned' : ''}`"
-                :disabled="scopeDisabled(t)"
-                :aria-label="scopeTooltip(t)"
-                tabindex="-1"
-                @click.stop="toggleScope(t)"
-              >
-                <PinIcon />
-              </button>
+              <PinIcon />
             </span>
             <span
               v-if="statusMap.get(t.id)?.status === 'running'"
@@ -130,7 +116,27 @@
 
       <!-- Action buttons — hidden when minimized -->
       <div v-if="!minimized" class="terminal-panel-actions">
+        <!-- Active terminal scope toggle: keyboard-reachable outside role="tab".
+             Hidden once the terminal has exited or errored. The tooltip lives
+             on a wrapper because a disabled button does not emit hover events. -->
+        <span
+          v-if="activeTerminal && isAlive(activeTerminal.id)"
+          v-tooltip.top="scopeTooltip(activeTerminal)"
+          class="terminal-panel-tab-scope"
+        >
+          <button
+            type="button"
+            :class="`terminal-panel-tab-pin terminal-panel-action-btn${activeTerminal.conversationId !== null ? ' terminal-panel-tab-pin-pinned' : ''}`"
+            :disabled="scopeDisabled(activeTerminal)"
+            :aria-label="scopeTooltip(activeTerminal)"
+            :aria-pressed="activeTerminal.conversationId !== null"
+            @click="toggleScope(activeTerminal)"
+          >
+            <PinIcon />
+          </button>
+        </span>
         <button
+          type="button"
           v-tooltip.top="'Copy visible screen'"
           :class="`terminal-panel-action-btn${copyFeedback === 'copyScreen' ? ' terminal-panel-action-btn-feedback' : ''}`"
           aria-label="Copy visible screen"
@@ -172,16 +178,19 @@
         </template>
         <div class="terminal-panel-actions-divider" />
         <button
+          ref="historyTriggerRef"
+          type="button"
           v-tooltip.top="'Command history'"
           class="terminal-panel-action-btn"
           aria-label="Command history"
           aria-haspopup="dialog"
           :aria-expanded="historyOpen"
-          @click="historyOpen = !historyOpen"
+          @click="toggleHistory"
         >
           H
         </button>
         <button
+          type="button"
           v-tooltip.top="'Close active terminal'"
           class="terminal-panel-action-btn"
           aria-label="Close active terminal"
@@ -194,17 +203,20 @@
 
     <div
       v-if="historyOpen && !minimized"
+      ref="historyDialogRef"
       class="terminal-panel-history"
       role="dialog"
       aria-label="Terminal command history"
+      @keydown="onHistoryKeydown"
     >
       <div class="terminal-panel-history-header">
         <span>Recent commands</span>
         <button
+          ref="historyCloseBtnRef"
           type="button"
           class="terminal-panel-action-btn"
           aria-label="Close history"
-          @click="historyOpen = false"
+          @click="closeHistory(true)"
         >
           ×
         </button>
@@ -235,7 +247,7 @@
         v-for="t in terminals"
         :key="t.id"
         :term="t"
-        :is-visible="t.id === activeTabId"
+        :is-visible="!minimized && t.id === activeTabId"
         :is-dark="isDark"
         :conversation-id="conversationId ?? null"
         :workspace-id="workspaceId ?? null"
@@ -251,9 +263,17 @@
 
 <script setup lang="ts">
 import { responseDetail } from "../../services/responseDetail";
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  watch,
+  type ComponentPublicInstance,
+} from "vue";
 import type { Terminal } from "@xterm/xterm";
-import { isDarkModeActive } from "../../services/theme";
+import { useDarkMode } from "../../services/theme";
 import TerminalInstance from "./TerminalInstance.vue";
 import type { TermStatus } from "./terminalHelpers";
 import { nextActiveTab, visibleTerminals } from "./terminalHelpers";
@@ -313,6 +333,16 @@ const statusMap = ref<Map<string, { status: TermStatus; exitCode: number | null 
 // ones. Every terminal stays mounted regardless; this only drives what is
 // reachable from the tab bar.
 const visible = computed(() => visibleTerminals(props.terminals, props.conversationId ?? null));
+const activeTerminal = computed(() => visible.value.find((t) => t.id === activeTabId.value) ?? null);
+const tabRefs = new Map<string, HTMLElement>();
+const historyTriggerRef = ref<HTMLButtonElement | null>(null);
+const historyDialogRef = ref<HTMLDivElement | null>(null);
+const historyCloseBtnRef = ref<HTMLButtonElement | null>(null);
+
+function setTabRef(id: string, el: Element | ComponentPublicInstance | null) {
+  if (el instanceof HTMLElement) tabRefs.set(id, el);
+  else tabRefs.delete(id);
+}
 
 // Terminal ids with a scope request in flight, so a pin cannot be
 // double-submitted while its previous request is pending.
@@ -408,31 +438,51 @@ function pushHistory(command: string) {
   }
 }
 
+function openHistory() {
+  historyOpen.value = true;
+  void nextTick(() => {
+    const firstItem = historyDialogRef.value?.querySelector<HTMLButtonElement>(
+      ".terminal-panel-history-item",
+    );
+    (firstItem ?? historyCloseBtnRef.value)?.focus();
+  });
+}
+
+function closeHistory(restoreFocus = true) {
+  historyOpen.value = false;
+  if (restoreFocus) {
+    void nextTick(() => historyTriggerRef.value?.focus());
+  }
+}
+
+function toggleHistory() {
+  if (historyOpen.value) closeHistory(true);
+  else openHistory();
+}
+
+function onHistoryKeydown(e: KeyboardEvent) {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    closeHistory(true);
+  }
+}
+
 function insertHistoryCommand(cmd: string) {
   if (!props.canInsertIntoInput) {
     announceA11y("Cannot insert command: composer insert is unavailable.");
     return;
   }
   emit("insert-into-input", cmd);
-  historyOpen.value = false;
+  closeHistory(true);
   announceA11y(`Inserted command into input: ${cmd}`);
 }
 
-// Detect dark mode
-const isDark = ref(isDarkModeActive());
-let observer: MutationObserver | null = null;
+const isDark = useDarkMode();
 onMounted(() => {
-  observer = new MutationObserver(() => {
-    isDark.value = isDarkModeActive();
-  });
-  observer.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ["class"],
-  });
   window.addEventListener("keydown", onPanelShortcut, true);
 });
 onUnmounted(() => {
-  observer?.disconnect();
   window.removeEventListener("keydown", onPanelShortcut, true);
 });
 
@@ -719,16 +769,21 @@ function handleCloseActive() {
 
 function toggleMinimized() {
   minimized.value = !minimized.value;
+  if (minimized.value) historyOpen.value = false;
   announceA11y(minimized.value ? "Terminals minimized." : "Terminals expanded.");
 }
 
 defineExpose({ getSelectedTerminalId: () => activeTabId.value });
 
 function onTabClick(id: string) {
-  selectTerminal(id);
+  selectTerminal(id, { focus: "xterm" });
 }
 
-function selectTerminal(id: string, announce = true) {
+function selectTerminal(
+  id: string,
+  options: { announce?: boolean; focus?: "xterm" | "tab" | "none" } = {},
+) {
+  const { announce = true, focus = "xterm" } = options;
   activeTabId.value = id;
   if (minimized.value) minimized.value = false;
   const tabs = visible.value;
@@ -737,41 +792,45 @@ function selectTerminal(id: string, announce = true) {
   if (announce && term) {
     announceA11y(`Terminal ${idx + 1} of ${tabs.length}: ${tabLabel(term.command)}.`);
   }
-  // Focus the shell after the tab is shown.
-  requestAnimationFrame(() => {
-    xtermRegistry.get(id)?.focus();
-  });
+  if (focus === "tab") {
+    void nextTick(() => tabRefs.get(id)?.focus());
+  } else if (focus === "xterm") {
+    // Focus the shell after the tab is shown.
+    requestAnimationFrame(() => {
+      xtermRegistry.get(id)?.focus();
+    });
+  }
 }
 
-function switchTerminal(delta: number) {
+function switchTerminal(delta: number, focus: "xterm" | "tab" = "xterm") {
   const tabs = visible.value;
   if (tabs.length === 0) return;
   const cur = tabs.findIndex((t) => t.id === activeTabId.value);
   const base = cur < 0 ? 0 : cur;
   const next = (base + delta + tabs.length) % tabs.length;
-  selectTerminal(tabs[next].id);
+  selectTerminal(tabs[next].id, { focus });
 }
 
 function onTabKeydown(e: KeyboardEvent, id: string, idx: number) {
   const tabs = visible.value;
   if (e.key === "ArrowRight" || e.key === "ArrowDown") {
     e.preventDefault();
-    switchTerminal(1);
+    switchTerminal(1, "tab");
     return;
   }
   if (e.key === "ArrowLeft" || e.key === "ArrowUp") {
     e.preventDefault();
-    switchTerminal(-1);
+    switchTerminal(-1, "tab");
     return;
   }
   if (e.key === "Home") {
     e.preventDefault();
-    if (tabs.length > 0) selectTerminal(tabs[0].id);
+    if (tabs.length > 0) selectTerminal(tabs[0].id, { focus: "tab" });
     return;
   }
   if (e.key === "End") {
     e.preventDefault();
-    if (tabs.length > 0) selectTerminal(tabs[tabs.length - 1].id);
+    if (tabs.length > 0) selectTerminal(tabs[tabs.length - 1].id, { focus: "tab" });
     return;
   }
   if (e.key === "Delete" || e.key === "Backspace") {
@@ -782,7 +841,7 @@ function onTabKeydown(e: KeyboardEvent, id: string, idx: number) {
   }
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
-    selectTerminal(id);
+    selectTerminal(id, { focus: "xterm" });
   }
 }
 
@@ -864,3 +923,33 @@ function tabLabel(cmd: string): string {
   return firstWord;
 }
 </script>
+
+<style scoped>
+.terminal-panel-tab-pin-badge {
+  display: inline-flex;
+  align-items: center;
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.terminal-panel-tab-pin-badge :deep(svg) {
+  width: 11px;
+  height: 11px;
+  fill: currentColor;
+  fill-opacity: 0.3;
+}
+
+.terminal-panel-actions .terminal-panel-tab-pin {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+}
+
+.terminal-panel-actions .terminal-panel-tab-pin::before {
+  display: none;
+}
+
+.terminal-panel-actions .terminal-panel-tab-pin-pinned {
+  color: var(--primary);
+}
+</style>

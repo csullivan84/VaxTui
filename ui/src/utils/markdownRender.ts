@@ -8,6 +8,7 @@ import DOMPurify from "dompurify";
 import { rewriteLocalhostLink, type LocalhostLinkOptions } from "./linkify";
 import * as markdownMath from "./markdownMath";
 import { mayHoldSecretMarker, secretFiller, splitSecretMarkers } from "./secretMarkers";
+import { normalizeCodeLanguage } from "../services/markdownHighlight";
 
 // Maximum size (in characters of the data: URI) we are willing to inline.
 // Keeps the DOM and persisted payloads from ballooning when a model emits a
@@ -315,6 +316,42 @@ export interface MarkdownCacheKey {
   runKey: string;
 }
 
+export interface MarkdownRenderOptions {
+  /** Render collected math placeholders into KaTeX HTML on the sanitized DOM root. */
+  renderMath?: boolean;
+  /** Strip untrusted classes/data/aria attributes for repository file previews. */
+  filePreview?: boolean;
+}
+
+// Repository files are untrusted: discard file-authored CSS classes and
+// data-/aria- attributes so raw HTML cannot reuse app classes to spoof the UI.
+// Keep only fenced code's recognized language class for syntax highlighting.
+function sanitizeFilePreviewDOM(root: HTMLElement, reflow: boolean): void {
+  for (const el of root.querySelectorAll("*")) {
+    for (const attr of [...el.attributes]) {
+      if (attr.name.startsWith("data-") || attr.name.startsWith("aria-")) {
+        el.removeAttribute(attr.name);
+      }
+    }
+    const language = el.matches("pre > code")
+      ? [...el.classList].find(
+          (name) =>
+            name.startsWith("language-") && normalizeCodeLanguage(name.slice(9)) !== undefined,
+        )
+      : undefined;
+    if (language) el.className = language;
+    else el.removeAttribute("class");
+    if (
+      reflow &&
+      el.tagName === "CODE" &&
+      !el.closest("pre") &&
+      /^\S+$/.test(el.textContent ?? "")
+    ) {
+      el.classList.add("inline-code-token");
+    }
+  }
+}
+
 // renderMarkdownToSafeHTML parses markdown and returns sanitized HTML.
 //
 // `messageId` drives the local-image URL rewrite only (see buildMarked above)
@@ -328,6 +365,7 @@ export function renderMarkdownToSafeHTML(
   cacheKey?: MarkdownCacheKey,
   localhostLinks?: LocalhostLinkOptions,
   reflow = false,
+  options?: MarkdownRenderOptions,
 ): string {
   let runs = cacheKey ? cache.get(cacheKey.owner) : undefined;
   const cached = cacheKey ? runs?.get(cacheKey.runKey) : undefined;
@@ -339,6 +377,13 @@ export function renderMarkdownToSafeHTML(
   const root = DOMPurify.sanitize(raw, { ...SANITIZE_OPTS, RETURN_DOM: true }) as HTMLElement;
   linkifyCodeSpans(root, localhostLinks);
   pillSecrets(root);
+  const mathNodes = options?.renderMath ? markdownMath.collectMath(root) : [];
+  if (options?.filePreview) {
+    sanitizeFilePreviewDOM(root, reflow);
+  }
+  if (mathNodes.length > 0) {
+    markdownMath.renderMath(mathNodes);
+  }
   const html = root.innerHTML;
 
   if (cacheKey) {
