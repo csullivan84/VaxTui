@@ -334,6 +334,11 @@ func (g *loremGen) compact(ctx context.Context, turnIdx int) error {
 	// BEFORE we bump the generation. In the real flow these are the recent
 	// messages kept out of the summary; here we synthesize an equivalent tail.
 	carried := g.carriedTail(turnIdx)
+	// The source generation's rows, which the summary names as its originals.
+	source, err := g.s.db.ListMessagesForContext(ctx, g.convID)
+	if err != nil {
+		return fmt.Errorf("list source generation: %w", err)
+	}
 
 	// Bump the conversation generation (mirrors IncrementConversationGeneration).
 	if _, err := g.s.db.QueriesTxRes(ctx, func(q *generated.Queries) (generated.Conversation, error) {
@@ -354,7 +359,6 @@ func (g *loremGen) compact(ctx context.Context, turnIdx int) error {
 		"distill_status": "in_progress",
 		"source_slug":    sourceSlug,
 		"new_generation": "true",
-		"distill_method": "compact",
 	})
 
 	// A fresh system prompt opens the new generation (Hydrate re-adds one).
@@ -362,14 +366,13 @@ func (g *loremGen) compact(ctx context.Context, turnIdx int) error {
 
 	// The compaction summary, wrapped exactly as the real pi flow wraps it,
 	// with the distilled=true marker so the UI renders it as a summary.
-	wrapped := piCompactionSummaryPrefix + g.compactionSummary(turnIdx) + piCompactionSummarySuffix
+	wrapped := piCompactionSummaryText(g.convID, int64(g.generation-1), source[0].SequenceID, source[len(source)-1].SequenceID, g.compactionSummary(turnIdx))
 	g.recordTyped(db.MessageTypeUser, llm.Message{
 		Role:    llm.MessageRoleUser,
 		Content: []llm.Content{{Type: llm.ContentTypeText, Text: wrapped}},
 	}, llm.Usage{}, map[string]string{
 		"distilled":            "true",
 		"distillation_content": wrapped,
-		"distill_method":       "compact",
 	})
 
 	// Verbatim carried-forward tail, each stamped compaction_carried=true so
@@ -391,7 +394,6 @@ func (g *loremGen) compact(ctx context.Context, turnIdx int) error {
 		"distill_status": "complete",
 		"source_slug":    sourceSlug,
 		"new_generation": "true",
-		"distill_method": "compact",
 	})
 
 	return g.flush(ctx)

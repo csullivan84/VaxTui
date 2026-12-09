@@ -885,7 +885,6 @@ const props = withDefaults(
       sourceConversationId: string,
       model: string,
       cwd?: string,
-      method?: "default" | "compact",
       instructions?: string,
       keepFoundSecrets?: boolean,
     ) => Promise<void>;
@@ -4872,7 +4871,6 @@ async function handleDistillCompactNewGeneration(instructions?: string, keepFoun
     props.conversationId,
     selectedModel.value,
     props.currentConversation?.cwd || selectedCwd.value || undefined,
-    "compact",
     instructions,
     keepFoundSecrets,
   );
@@ -4891,7 +4889,7 @@ async function compactAndQueue(message: string, skills: string[] = [], keepFound
   const cwd = props.currentConversation?.cwd || selectedCwd.value || undefined;
   const distill = props.onDistillNewGeneration;
   await queueFromComposer(conversationId, async (draftUpdatedAt) => {
-    await distill(conversationId, model, cwd, "compact");
+    await distill(conversationId, model, cwd);
     return queueMessageTo(conversationId, model, message, skills, keepFoundSecrets, draftUpdatedAt);
   });
 }

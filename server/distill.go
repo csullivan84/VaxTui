@@ -33,7 +33,7 @@ func (s *Server) insertDistillError(ctx context.Context, conversationID, errMsg 
 
 // terminalDistillStatusMessage builds a NEW immutable status message carrying
 // the terminal distill_status ("complete" or "error"). It copies the
-// descriptive fields (source_slug, distill_method, new_generation) from the
+// descriptive fields (source_slug, new_generation) from the
 // in_progress status message so the terminal message renders the same way.
 // Messages are immutable after creation, so instead of mutating the in_progress
 // message we emit a second message; the UI collapses the pair to just the
@@ -59,7 +59,7 @@ func (s *Server) terminalDistillStatusMessage(ctx context.Context, conversationI
 			continue
 		}
 		terminalData := map[string]string{"distill_status": status}
-		for _, k := range []string{"source_slug", "new_generation", "distill_method"} {
+		for _, k := range []string{"source_slug", "new_generation"} {
 			if v := userData[k]; v != "" {
 				terminalData[k] = v
 			}
@@ -102,16 +102,6 @@ func truncateUTF8(s string, maxBytes int) string {
 	}
 	return s[:maxBytes] + "..."
 }
-
-// distillMethodCompact is the single conversation-shrinking strategy: it uses
-// the compaction algorithm (modeled on the pi coding agent) to summarize older
-// messages and keep recent ones verbatim. distillMethodDefault is the legacy
-// "default" briefing strategy value, retained only so the endpoint keeps
-// accepting it for compatibility (it is coerced to compaction).
-const (
-	distillMethodDefault = "default"
-	distillMethodCompact = "compact"
-)
 
 // steeringSection formats optional user-provided guidance that steers what the
 // distillation/summary should emphasize. Appended to the summarizer's input.
@@ -212,10 +202,6 @@ type DistillNewGenerationRequest struct {
 	SourceConversationID string `json:"source_conversation_id"`
 	Model                string `json:"model,omitempty"`
 	Cwd                  string `json:"cwd,omitempty"`
-	// Method selects the distillation strategy: "default" (single briefing
-	// message) or "compact" (summarize-old + keep-recent-verbatim).
-	// Empty defaults to "default".
-	Method string `json:"method,omitempty"`
 	// Instructions is optional free-form user guidance that steers what the
 	// distillation should preserve or emphasize.
 	Instructions string `json:"instructions,omitempty"`
@@ -239,16 +225,6 @@ func (s *Server) handleDistillNewGeneration(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "source_conversation_id is required", http.StatusBadRequest)
 		return
 	}
-
-	// We have consolidated on compaction as the single strategy. The legacy
-	// "default" distillation method is retained only for request
-	// compatibility: any method value (including empty or "default") is
-	// coerced to compaction. Reject only clearly bogus method strings.
-	if req.Method != "" && req.Method != distillMethodDefault && req.Method != distillMethodCompact {
-		http.Error(w, fmt.Sprintf("unknown distill method %q", req.Method), http.StatusBadRequest)
-		return
-	}
-	method := distillMethodCompact
 
 	sourceConv, err := s.db.GetConversationByID(ctx, req.SourceConversationID)
 	if err != nil {
@@ -358,7 +334,6 @@ func (s *Server) handleDistillNewGeneration(w http.ResponseWriter, r *http.Reque
 			"distill_status": "in_progress",
 			"source_slug":    sourceSlug,
 			"new_generation": "true",
-			"distill_method": method,
 		},
 		ExcludedFromContext: true,
 	})

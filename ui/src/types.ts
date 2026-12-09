@@ -556,7 +556,7 @@ export function goalNotice(message: Message): GoalNotice | null {
 }
 
 // Helper to check if a message was copied verbatim into the current generation
-// by a compaction (distill_method=compact). The UI collapses these behind a
+// by a compaction. The UI collapses these behind a
 // single "messages carried forward" band so the re-played tail isn't
 // re-rendered one message at a time.
 export function isCompactionCarried(message: Message): boolean {

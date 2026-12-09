@@ -1526,7 +1526,6 @@ async function handleDistillNewGeneration(
   sourceConversationId: string,
   model: string,
   cwd?: string,
-  method?: "default" | "compact",
   instructions?: string,
   keepFoundSecrets?: boolean,
 ) {
@@ -1537,7 +1536,6 @@ async function handleDistillNewGeneration(
       sourceConversationId,
       model,
       cwd,
-      method,
       instructions,
       keepFoundSecrets,
     );

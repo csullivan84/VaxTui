@@ -262,7 +262,6 @@ async function openQueuedConversation(
           type: "agent",
           user_data: JSON.stringify({
             distill_status: "in_progress",
-            distill_method: "compact",
           }),
           created_at: "2026-09-12T00:00:00Z",
           generation: 1,

@@ -255,7 +255,6 @@ func TestPiDistillCopiesRecentMessagesIntoNewGeneration(t *testing.T) {
 		reqBody := DistillNewGenerationRequest{
 			SourceConversationID: convID,
 			Model:                "predictable",
-			Method:               distillMethodCompact,
 		}
 		body, _ := json.Marshal(reqBody)
 		req := httptest.NewRequest("POST", "/api/conversations/distill-new-generation", strings.NewReader(string(body)))
@@ -336,8 +335,9 @@ func TestPiDistillCopiesRecentMessagesIntoNewGeneration(t *testing.T) {
 
 // TestPiDistillForcesSummaryWhenOverBudget lowers keepRecentTokens so the cut
 // point leaves older messages to summarize, and verifies a distilled summary
-// message (distilled=true, distill_method=pi) is inserted into the new
-// generation alongside the verbatim recent tail.
+// message (distilled=true) is inserted into the new generation alongside the
+// verbatim recent tail, naming a range of the old generation that holds the
+// summarized originals.
 func TestPiDistillForcesSummaryWhenOverBudget(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -358,7 +358,6 @@ func TestPiDistillForcesSummaryWhenOverBudget(t *testing.T) {
 		reqBody := DistillNewGenerationRequest{
 			SourceConversationID: convID,
 			Model:                "predictable",
-			Method:               distillMethodCompact,
 		}
 		body, _ := json.Marshal(reqBody)
 		req := httptest.NewRequest("POST", "/api/conversations/distill-new-generation", strings.NewReader(string(body)))
@@ -390,10 +389,30 @@ func TestPiDistillForcesSummaryWhenOverBudget(t *testing.T) {
 			if json.Unmarshal([]byte(*m.UserData), &ud) != nil {
 				continue
 			}
-			if ud["distilled"] == "true" && ud["distill_method"] == distillMethodCompact {
+			if ud["distilled"] == "true" {
 				sawSummary = true
-				if !strings.Contains(ud["distillation_content"], "<summary>") {
-					t.Errorf("pi summary message missing <summary> wrapper: %q", ud["distillation_content"])
+				content := ud["distillation_content"]
+				if !strings.Contains(content, "<summary>") {
+					t.Errorf("pi summary message missing <summary> wrapper: %q", content)
+				}
+				source := after.CurrentGeneration - 1
+				pointer := fmt.Sprintf("conversation_id %s generation %d sequence_id ", convID, source)
+				i := strings.Index(content, pointer)
+				if i < 0 {
+					t.Fatalf("summary does not name its originals (%q): %q", pointer, content)
+				}
+				var from, to int64
+				if _, err := fmt.Sscanf(content[i+len(pointer):], "%d-%d", &from, &to); err != nil {
+					t.Fatalf("summary pointer range: %v: %q", err, content)
+				}
+				var sawAlpha bool
+				for _, o := range msgs {
+					if o.Generation == source && o.SequenceID >= from && o.SequenceID <= to && o.LlmData != nil && strings.Contains(*o.LlmData, "echo: alpha") {
+						sawAlpha = true
+					}
+				}
+				if !sawAlpha {
+					t.Errorf("the first prompt is not in generation %d sequence_id %d-%d", source, from, to)
 				}
 			}
 		}
@@ -425,7 +444,6 @@ func TestPiReDistillPreservesPriorSummary(t *testing.T) {
 			reqBody := DistillNewGenerationRequest{
 				SourceConversationID: convID,
 				Model:                "predictable",
-				Method:               distillMethodCompact,
 			}
 			body, _ := json.Marshal(reqBody)
 			req := httptest.NewRequest("POST", "/api/conversations/distill-new-generation", strings.NewReader(string(body)))
@@ -553,7 +571,6 @@ func TestCompactBatchesMessageWrites(t *testing.T) {
 		reqBody := DistillNewGenerationRequest{
 			SourceConversationID: convID,
 			Model:                "predictable",
-			Method:               distillMethodCompact,
 		}
 		body, _ := json.Marshal(reqBody)
 		req := httptest.NewRequest("POST", "/api/conversations/distill-new-generation", strings.NewReader(string(body)))
@@ -595,9 +612,6 @@ func TestCompactBatchesMessageWrites(t *testing.T) {
 		if statuses[0]["distill_status"] != "in_progress" || statuses[1]["distill_status"] != "complete" {
 			t.Fatalf("expected [in_progress, complete], got [%q, %q]", statuses[0]["distill_status"], statuses[1]["distill_status"])
 		}
-		if statuses[1]["distill_method"] != distillMethodCompact {
-			t.Errorf("terminal status distill_method = %q, want %q", statuses[1]["distill_method"], distillMethodCompact)
-		}
 
 		// The whole compaction's commit count must stay well under one-per-
 		// carried-message and not scale with the tail length. With batching, the
@@ -613,81 +627,6 @@ func TestCompactBatchesMessageWrites(t *testing.T) {
 		const maxCompactionCommits = 5
 		if got > maxCompactionCommits {
 			t.Fatalf("compaction fired %d commit hooks; expected ≤ %d fixed setup commits with the summary, tail, and status flip folded into one Tx", got, maxCompactionCommits)
-		}
-	})
-}
-
-// TestDistillMethodCoercesToCompact verifies that we have consolidated on
-// compaction: legacy method values (empty and "default") are accepted for
-// compatibility but always run the compaction strategy, tagging the terminal
-// status message with distill_method=compact. A clearly bogus method is
-// rejected.
-func TestDistillMethodCoercesToCompact(t *testing.T) {
-	t.Parallel()
-	for _, method := range []string{"", "default", "compact"} {
-		method := method
-		t.Run("method="+method, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				h := NewTestHarness(t)
-				defer stopActiveConversationLoops(h.server)
-
-				h.NewConversation("echo hello", "")
-				h.WaitResponse()
-				synctest.Wait()
-				convID := h.convID
-
-				reqBody := DistillNewGenerationRequest{
-					SourceConversationID: convID,
-					Model:                "predictable",
-					Method:               method,
-				}
-				body, _ := json.Marshal(reqBody)
-				req := httptest.NewRequest("POST", "/api/conversations/distill-new-generation", strings.NewReader(string(body)))
-				req.Header.Set("Content-Type", "application/json")
-				w := httptest.NewRecorder()
-				h.server.handleDistillNewGeneration(w, req)
-				if w.Code != http.StatusCreated {
-					t.Fatalf("expected 201, got %d: %s", w.Code, w.Body.String())
-				}
-				waitForConversationDistillingToClear(t, h.server, convID)
-				synctest.Wait()
-
-				statuses := distillStatusMessages(t, h, convID)
-				if len(statuses) != 2 {
-					t.Fatalf("expected 2 distill_status messages, got %d: %+v", len(statuses), statuses)
-				}
-				if statuses[1]["distill_method"] != distillMethodCompact {
-					t.Errorf("terminal status distill_method = %q, want %q (method %q should compact)", statuses[1]["distill_method"], distillMethodCompact, method)
-				}
-			})
-		})
-	}
-}
-
-// TestDistillRejectsUnknownMethod verifies a bogus method is still rejected.
-func TestDistillRejectsUnknownMethod(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		h := NewTestHarness(t)
-		defer stopActiveConversationLoops(h.server)
-
-		h.NewConversation("echo hello", "")
-		h.WaitResponse()
-		synctest.Wait()
-
-		reqBody := DistillNewGenerationRequest{
-			SourceConversationID: h.convID,
-			Model:                "predictable",
-			Method:               "bogus",
-		}
-		body, _ := json.Marshal(reqBody)
-		req := httptest.NewRequest("POST", "/api/conversations/distill-new-generation", strings.NewReader(string(body)))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		h.server.handleDistillNewGeneration(w, req)
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400 for unknown method, got %d: %s", w.Code, w.Body.String())
 		}
 	})
 }
@@ -734,7 +673,6 @@ func TestPiDistillFailureRollsBackGeneration(t *testing.T) {
 		reqBody := DistillNewGenerationRequest{
 			SourceConversationID: convID,
 			Model:                "predictable",
-			Method:               distillMethodCompact,
 		}
 		body, _ := json.Marshal(reqBody)
 		req := httptest.NewRequest("POST", "/api/conversations/distill-new-generation", strings.NewReader(string(body)))
@@ -878,7 +816,6 @@ func TestPiDistillRetriesFableWithOpusOnRefusal(t *testing.T) {
 		reqBody := DistillNewGenerationRequest{
 			SourceConversationID: convID,
 			Model:                ant.ClaudeFable5,
-			Method:               distillMethodCompact,
 		}
 		body, _ := json.Marshal(reqBody)
 		req := httptest.NewRequest("POST", "/api/conversations/distill-new-generation", strings.NewReader(string(body)))
@@ -954,7 +891,6 @@ func TestDistillNewGenerationRejectsConcurrent(t *testing.T) {
 	reqBody := DistillNewGenerationRequest{
 		SourceConversationID: h.convID,
 		Model:                "predictable",
-		Method:               distillMethodCompact,
 	}
 	body, _ := json.Marshal(reqBody)
 	req := httptest.NewRequest("POST", "/api/conversations/distill-new-generation", strings.NewReader(string(body)))

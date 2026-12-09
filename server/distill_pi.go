@@ -86,15 +86,12 @@ Use this EXACT format:
 
 Keep each section concise. Preserve exact file paths, function names, and error messages.`
 
-// piCompactionSummaryPrefix/Suffix wrap the summary when it is presented to the
-// LLM as the opening context message, matching pi's COMPACTION_SUMMARY_PREFIX.
-const piCompactionSummaryPrefix = `The conversation history before this point was compacted into the following summary:
-
-<summary>
-`
-
-const piCompactionSummarySuffix = `
-</summary>`
+// piCompactionSummaryText wraps summary as the opening context message of the
+// new generation, after pi's COMPACTION_SUMMARY_PREFIX, and says where the
+// summarized originals stay so the agent can read them back.
+func piCompactionSummaryText(conversationID string, generation, from, to int64, summary string) string {
+	return fmt.Sprintf("The conversation history before this point was compacted into the following summary. The originals stay retrievable as conversation_id %s generation %d sequence_id %d-%d (see the previous-conversations skill).\n\n<summary>\n%s\n</summary>", conversationID, generation, from, to, summary)
+}
 
 // keepRecentTokens is the budget of recent history kept verbatim: by pi
 // distillation, and as the recent part compact_in_place leaves as it is.
@@ -648,13 +645,6 @@ func (s *Server) performPiDistillation(ctx context.Context, conversationID, sour
 		}
 	}
 
-	// Insert the summary as the opening context message. Unlike the default
-	// distill flow, the compaction summary is NOT editable: it is a generated
-	// checkpoint paired with a verbatim recent tail, so editing it in isolation
-	// would be misleading. We therefore store the summary text inline in
-	// user_data (no editable temp file) and put it directly in the message
-	// body so it renders as-is.
-	wrapped := piCompactionSummaryPrefix + summary + piCompactionSummarySuffix
 	// Build the summary message (if any) plus the verbatim recent tail, then
 	// write them all in ONE transaction. Doing each in its own Tx fired a
 	// full conversation-list recompute per message (one per commit hook),
@@ -672,6 +662,10 @@ func (s *Server) performPiDistillation(ctx context.Context, conversationID, sour
 		}})
 	}
 	if summary != "" {
+		// Insert the summary as the opening context message. It is a generated
+		// checkpoint paired with a verbatim recent tail, so it is not editable:
+		// the text goes inline in user_data and in the message body as-is.
+		wrapped := piCompactionSummaryText(conversationID, sourceGeneration, older[0].from, older[len(older)-1].to, summary)
 		// The summary is a user-role message; the kept tail (recent[0]) may also
 		// be a user message, producing two consecutive user messages. That is
 		// fine: Shelley already emits consecutive user messages when a user
@@ -686,7 +680,6 @@ func (s *Server) performPiDistillation(ctx context.Context, conversationID, sour
 		userData := map[string]string{
 			"distilled":            "true",
 			"distillation_content": wrapped,
-			"distill_method":       distillMethodCompact,
 		}
 		// Attach the summarization calls' usage (primary + fallback) to the
 		// summary message so compaction cost is visible in cost reporting.

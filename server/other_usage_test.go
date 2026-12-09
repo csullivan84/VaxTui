@@ -137,7 +137,6 @@ func TestCompactionRecordsUsage(t *testing.T) {
 		reqBody := DistillNewGenerationRequest{
 			SourceConversationID: convID,
 			Model:                "predictable",
-			Method:               distillMethodCompact,
 		}
 		body, _ := json.Marshal(reqBody)
 		req := httptest.NewRequest("POST", "/api/conversations/distill-new-generation", strings.NewReader(string(body)))

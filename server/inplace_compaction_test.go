@@ -256,7 +256,7 @@ func squishFirstTurn(t *testing.T, srv *Server, database *db.DB, convID, summary
 // returns the new generation's context rows.
 func compactGeneration(t *testing.T, h *TestHarness) []generated.Message {
 	t.Helper()
-	body, _ := json.Marshal(DistillNewGenerationRequest{SourceConversationID: h.convID, Model: "predictable", Method: distillMethodCompact})
+	body, _ := json.Marshal(DistillNewGenerationRequest{SourceConversationID: h.convID, Model: "predictable"})
 	req := httptest.NewRequest("POST", "/api/conversations/distill-new-generation", strings.NewReader(string(body)))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

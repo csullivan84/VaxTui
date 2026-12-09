@@ -509,7 +509,6 @@ class ApiService {
     sourceConversationId: string,
     model?: string,
     cwd?: string,
-    method?: "default" | "compact",
     instructions?: string,
     keepFoundSecrets?: boolean,
   ): Promise<{ conversation_id: string; current_generation: number }> {
@@ -520,7 +519,6 @@ class ApiService {
         source_conversation_id: sourceConversationId,
         model: model || "",
         cwd: cwd || "",
-        method: method || "default",
         instructions: instructions || "",
         keep_found_secrets: keepFoundSecrets || undefined,
       }),

@@ -424,7 +424,6 @@ func TestBtwCompactRecreatesPromptAndRemainsChattable(t *testing.T) {
 	body, err := json.Marshal(DistillNewGenerationRequest{
 		SourceConversationID: reader.ConversationID,
 		Model:                "predictable",
-		Method:               distillMethodCompact,
 	})
 	if err != nil {
 		t.Fatal(err)
