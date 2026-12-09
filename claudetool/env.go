@@ -28,6 +28,9 @@ type ShelleyEnv struct {
 	Model string
 	// UserEmail is the exe.dev auth email, exposed as SHELLEY_USER_EMAIL.
 	UserEmail string
+	// DB is the absolute path of the server's SQLite database, exposed as
+	// SHELLEY_DB for the previous-conversations skill.
+	DB string
 	// Port is the TCP port the shelley server listens on locally. When >0,
 	// SHELLEY_PORT and SHELLEY_URL (http://localhost:<port>) are exported so
 	// scripts on the VM can reach the shelley API without the auth proxy.
@@ -52,6 +55,7 @@ var shelleyEnvKeys = []string{
 	"SHELLEY_CONVERSATION_SLUG",
 	"SHELLEY_MODEL",
 	"SHELLEY_USER_EMAIL",
+	"SHELLEY_DB",
 	"SHELLEY_CWD",
 	"SHELLEY_GIT_ROOT",
 	"SHELLEY_PORT",
@@ -74,6 +78,7 @@ func (e ShelleyEnv) Environ(cwd string) []string {
 	add("SHELLEY_CONVERSATION_SLUG", e.ConversationSlug)
 	add("SHELLEY_MODEL", e.Model)
 	add("SHELLEY_USER_EMAIL", e.UserEmail)
+	add("SHELLEY_DB", e.DB)
 	add("SHELLEY_CWD", cwd)
 	if cwd != "" {
 		if st := gitstate.GetGitState(cwd); st != nil && st.IsRepo && st.Worktree != "" {

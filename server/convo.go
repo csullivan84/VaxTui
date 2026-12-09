@@ -2582,6 +2582,7 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 		ConversationSlug: cm.slug,
 		Model:            modelID,
 		UserEmail:        cm.userEmail,
+		DB:               DBPath,
 		Port:             cm.serverPort,
 		Socket:           cm.serverSocket,
 		WebSocket:        cm.serverWebSocket,

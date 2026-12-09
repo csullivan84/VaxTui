@@ -167,6 +167,7 @@ func buildTerminalEnv(conversationID, slug, model, userEmail, cwd string, listen
 		ConversationSlug: slug,
 		Model:            model,
 		UserEmail:        userEmail,
+		DB:               DBPath,
 		Port:             listenPort,
 		Socket:           socketPath,
 		BinDir:           shelleyBinDir(),

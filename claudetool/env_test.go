@@ -16,6 +16,7 @@ func TestShelleyEnvEnviron(t *testing.T) {
 		ConversationSlug: "happy-otter",
 		Model:            "claude",
 		UserEmail:        "a@b.com",
+		DB:               "/data/shelley.db",
 		Port:             8123,
 		Socket:           "/run/shelley.sock",
 	}
@@ -25,6 +26,7 @@ func TestShelleyEnvEnviron(t *testing.T) {
 		"SHELLEY_CONVERSATION_SLUG=happy-otter",
 		"SHELLEY_MODEL=claude",
 		"SHELLEY_USER_EMAIL=a@b.com",
+		"SHELLEY_DB=/data/shelley.db",
 		"SHELLEY_PORT=8123",
 		"SHELLEY_URL=http://localhost:8123",
 		"SHELLEY_SOCKET=/run/shelley.sock",
