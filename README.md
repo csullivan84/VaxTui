@@ -40,17 +40,8 @@ VaxTui makes Herds accessible through semantic controls, status announcements, a
 
 # Installation
 
-## Pre-Built Binaries (macOS/Linux)
-
-```bash
-curl -Lo shelley "https://github.com/csullivan84/VaxTui/releases/latest/download/shelley_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')" && chmod +x shelley
-```
-
-The binaries are on the [VaxTui releases page](https://github.com/csullivan84/VaxTui/releases/latest).
-
-## Build from Source
-
-You'll need Go and Node.
+Build from source. You'll need Go, Node and pnpm; `make` also downloads the
+pinned exe-scroll binary that Shelley embeds.
 
 ```bash
 git clone https://github.com/csullivan84/VaxTui.git
@@ -60,7 +51,7 @@ make
 
 # Releases
 
-New releases are automatically created on every commit to `main`. Versions
+Releases are made by hand, by running the Release workflow on `main`. Versions
 follow the pattern `v0.N.9OCTAL` where N is the total commit count and 9OCTAL is the commit SHA encoded as octal (prefixed with 9).
 
 # Architecture 
@@ -88,7 +79,7 @@ Shelley is a computer program, and, it's an it.
 
 # Open source
 
-Shelley is Apache licensed. We require a CLA for contributions.
+Shelley is Apache licensed.
 
 # Building Shelley
 
@@ -105,10 +96,10 @@ Open a terminal from the overflow menu or command palette
 | `Ctrl+Shift+[` | Previous terminal tab |
 | `Ctrl+Shift+W` | Close the active terminal |
 | `Ctrl+Shift+1` … `9` | Jump to terminal tab N |
-| `Ctrl+Shift+M` | Minimize or expand the terminal panel |
+| `Ctrl+Shift+M` (Mac), `` Ctrl+Shift+` `` (Linux, Windows) | Minimize or expand the terminal panel |
 | `Tab` (in shell input) | Focus the terminal output log (read with VoiceOver) |
 | `Tab` (in output log) | Return to shell input |
-| `Escape` | Leave the terminal panel |
+| `Escape` | Leave the terminal panel; if live output is paused, resume it instead |
 | `Ctrl+I` | Send Tab to the shell (completion) |
 | `⌘A` (in terminal) | Select the terminal buffer only (not the whole page) |
 
