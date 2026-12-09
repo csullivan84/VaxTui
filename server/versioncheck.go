@@ -532,7 +532,13 @@ func (vc *VersionChecker) findDownloadURL(release *ReleaseInfo) string {
 }
 
 // isNewerMinor checks if latest has a higher minor version than current.
+// A build with no release tag was built from source (make build, a deploy
+// script), not installed from a release, so no release is offered in its
+// place: it may be newer than the release, and its installer owns it.
 func (vc *VersionChecker) isNewerMinor(currentTag, latestTag string) bool {
+	if currentTag == "" {
+		return false
+	}
 	currentMinor := parseMinorVersion(currentTag)
 	latestMinor := parseMinorVersion(latestTag)
 	return latestMinor > currentMinor

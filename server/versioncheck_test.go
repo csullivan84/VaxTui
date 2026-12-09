@@ -228,6 +228,12 @@ func TestIsNewerMinor(t *testing.T) {
 			latestTag:  "v0.5.0",
 			expected:   true,
 		},
+		{
+			name:       "untagged source build",
+			currentTag: "",
+			latestTag:  "v0.5.0",
+			expected:   false,
+		},
 	}
 
 	for _, tt := range tests {
