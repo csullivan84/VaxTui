@@ -2,11 +2,13 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"shelley.exe.dev/db/generated"
 )
 
@@ -461,6 +463,74 @@ func TestSearchConversationsFTSSkipsSearchChatsAndNamesSnippetMessage(t *testing
 		}
 		if query == "walrus" && (len(results) != 1 || results[0].SnippetMessageID != hit.MessageID) {
 			t.Fatalf("walrus: want the normal chat with snippet message %s, got %#v", hit.MessageID, results)
+		}
+	}
+}
+
+// messages_fts indexes what each message says wherever it is stored: rows
+// from before migration 095 are reindexed, and the triggers index new rows.
+func TestMessagesFTSIndexesWhatMessagesSay(t *testing.T) {
+	database := setupDBMigratedThrough(t, 94)
+	defer database.Close()
+	ctx := t.Context()
+
+	text := func(s string) map[string]any { return map[string]any{"Type": 2, "Text": s} }
+	content := func(c ...map[string]any) map[string]any { return map[string]any{"Content": c} }
+	insert := func(conv string, seq int, kind MessageType, llmData, userData any) {
+		t.Helper()
+		var ud any
+		if userData != nil {
+			b, err := json.Marshal(userData)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ud = string(b)
+		}
+		ld, err := json.Marshal(llmData)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := database.pool.Exec(ctx, `INSERT INTO messages(message_id, conversation_id, sequence_id, type, llm_data, user_data) VALUES(?, ?, ?, ?, ?, ?)`,
+			uuid.New().String(), conv, seq, string(kind), string(ld), ud); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Before migration 095: a command in a tool input, and a compaction
+	// summary whose user_data has no Text.
+	oldSchemaConversation(t, database, "before", ConversationOptions{})
+	insert("before", 1, MessageTypeAgent, content(map[string]any{"Type": 5, "ToolName": "bash", "ToolInput": map[string]any{"command": "grep -rn zebrafish ./src"}}), nil)
+	insert("before", 2, MessageTypeUser, content(text("ocelot checkpoint")), map[string]any{"distilled": "true"})
+	if err := database.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// After it: an in-place compaction note, an original with a carried copy,
+	// and a tool result holding image data.
+	oldSchemaConversation(t, database, "after", ConversationOptions{})
+	insert("after", 1, MessageTypeInPlaceCompaction, nil, map[string]any{"squishes": []any{map[string]any{"from_sequence_id": 1, "to_sequence_id": 2, "summary": "narwhal plan decided"}}})
+	insert("after", 2, MessageTypeUser, content(text("quokka question")), nil)
+	insert("after", 3, MessageTypeUser, content(text("quokka question")), map[string]any{"compaction_carried": "true"})
+	insert("after", 4, MessageTypeUser, content(map[string]any{"Type": 6, "ToolResult": []any{map[string]any{"Type": 7, "Data": "UVVKREVGR0hJSktM"}}}), nil)
+
+	for term, conv := range map[string]string{"zebrafish": "before", "ocelot": "before", "narwhal": "after"} {
+		results, err := database.SearchConversationsFTS(ctx, term, 10, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].ConversationID != conv {
+			t.Errorf("%s: want conversation %q, got %#v", term, conv, results)
+		}
+	}
+	for match, want := range map[string]int{`"quokka"`: 1, `"UVVKREVGR0hJSktM"`: 0} {
+		var n int
+		if err := database.pool.Rx(ctx, func(ctx context.Context, rx *Rx) error {
+			return rx.Conn().QueryRowContext(ctx, "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?", match).Scan(&n)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if n != want {
+			t.Errorf("%s: %d indexed rows, want %d", match, n, want)
 		}
 	}
 }

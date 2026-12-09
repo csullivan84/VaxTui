@@ -9,7 +9,7 @@ Shelley keeps every message of every conversation, including subagent conversati
 
 ## Search message text
 
-Full-text search over every conversation's messages: text, thinking and tool output, but not tool inputs such as commands. Results are ranked and give each hit's conversation, generation and sequence_id; read around a hit with the range query below. Hits in `$SHELLEY_CONVERSATION_ID` are this conversation's own earlier messages, which compaction may have hidden. Quote terms that hold punctuation (`"go test"`, `"compact_in_place"`); the query syntax is SQLite FTS5.
+Full-text search over every conversation's messages: text, thinking, tool calls with their inputs, tool output, and compaction notes. Results are ranked and give each hit's conversation, generation and sequence_id; read around a hit with the range query below. Hits in `$SHELLEY_CONVERSATION_ID` are this conversation's own earlier messages, which compaction may have hidden. Quote terms that hold punctuation (`"go test"`, `"compact_in_place"`); the query syntax is SQLite FTS5.
 
 ```bash
 sqlite3 "$SHELLEY_DB" <<'SQL'
