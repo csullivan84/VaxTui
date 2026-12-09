@@ -84,6 +84,8 @@ Use this EXACT format:
 - [Any data, examples, or references needed to continue]
 - [Or "(none)" if not applicable]
 
+Each message above starts with its sequence id, [seq N] or [seq A-B]. End each In Progress, Key Decisions and Critical Context bullet with the ids it comes from, as (seq N) or (seq A-B), so the originals can be read back.
+
 Keep each section concise. Preserve exact file paths, function names, and error messages.`
 
 // piCompactionSummaryText wraps summary as the opening context message of the
@@ -191,11 +193,19 @@ func findPiCutPoint(messages []llm.Message, keepRecentTokens int) int {
 
 // serializePiConversation renders messages into the plain-text transcript pi
 // feeds to the summarization model. Ported from pi's serializeConversation.
-func serializePiConversation(messages []llm.Message) string {
+// serializePiConversation renders items for the summarizer, each line
+// prefixed with the sequence ids its message covers.
+func serializePiConversation(items []contextItem) string {
 	const toolResultMaxChars = 2000
 	var parts []string
 
-	for _, msg := range messages {
+	for _, item := range items {
+		msg := item.message
+		seq := fmt.Sprintf("[seq %d]", item.from)
+		if item.to != item.from {
+			seq = fmt.Sprintf("[seq %d-%d]", item.from, item.to)
+		}
+		start := len(parts)
 		switch msg.Role {
 		case llm.MessageRoleUser:
 			// A user message may carry tool results (Shelley stores tool
@@ -212,16 +222,16 @@ func serializePiConversation(messages []llm.Message) string {
 				if text != "" {
 					parts = append(parts, "[Tool result]: "+truncateForSummary(text, toolResultMaxChars))
 				}
-				continue
-			}
-			var text strings.Builder
-			for _, c := range msg.Content {
-				if c.Type == llm.ContentTypeText {
-					text.WriteString(c.Text)
+			} else {
+				var text strings.Builder
+				for _, c := range msg.Content {
+					if c.Type == llm.ContentTypeText {
+						text.WriteString(c.Text)
+					}
 				}
-			}
-			if text.Len() > 0 {
-				parts = append(parts, "[User]: "+text.String())
+				if text.Len() > 0 {
+					parts = append(parts, "[User]: "+text.String())
+				}
 			}
 		case llm.MessageRoleAssistant:
 			var textParts, thinkingParts, toolCalls []string
@@ -244,6 +254,9 @@ func serializePiConversation(messages []llm.Message) string {
 			if len(toolCalls) > 0 {
 				parts = append(parts, "[Assistant tool calls]: "+strings.Join(toolCalls, "; "))
 			}
+		}
+		for i := start; i < len(parts); i++ {
+			parts[i] = seq + " " + parts[i]
 		}
 	}
 
@@ -280,6 +293,17 @@ func extractPiFileOps(messages []llm.Message) (readFiles, modifiedFiles []string
 			case "read_image":
 				if path := jsonStringField(args, "path"); path != "" {
 					read[path] = true
+				}
+			case "read_code":
+				var reads []struct {
+					Path string `json:"path"`
+				}
+				if json.Unmarshal(args["reads"], &reads) == nil {
+					for _, r := range reads {
+						if r.Path != "" {
+							read[r.Path] = true
+						}
+					}
 				}
 			case "patch":
 				if path := jsonStringField(args, "path"); path != "" {
@@ -438,7 +462,7 @@ func userDataForCopy(m generated.Message) map[string]any {
 
 // generatePiSummary runs the structured pi summarization prompt over the older
 // messages and returns the summary text (with file-operation tags appended).
-func (s *Server) generatePiSummary(ctx context.Context, svc llm.Service, older []llm.Message, instructions string) (string, error) {
+func (s *Server) generatePiSummary(ctx context.Context, svc llm.Service, older []contextItem, instructions string) (string, error) {
 	conversationText := serializePiConversation(older)
 	promptText := fmt.Sprintf("<conversation>\n%s\n</conversation>\n\n%s", conversationText, piSummarizationPrompt)
 	if steer := strings.TrimSpace(instructions); steer != "" {
@@ -485,7 +509,11 @@ func (s *Server) generatePiSummary(ctx context.Context, svc llm.Service, older [
 		return "", fmt.Errorf("summarization returned empty result")
 	}
 
-	readFiles, modifiedFiles := extractPiFileOps(older)
+	msgs := make([]llm.Message, len(older))
+	for i, item := range older {
+		msgs[i] = item.message
+	}
+	readFiles, modifiedFiles := extractPiFileOps(msgs)
 	summary += formatPiFileOperations(readFiles, modifiedFiles)
 	return summary, nil
 }
@@ -591,18 +619,20 @@ func (s *Server) performPiDistillation(ctx context.Context, conversationID, sour
 	// Resolve any previously-distilled placeholder text in the older slice to
 	// the real prior summary before summarizing, so re-distillation doesn't
 	// feed the summarizer "Distillation written to ..." placeholders.
-	olderMsgs := make([]llm.Message, len(older))
+	// Each keeps its sequence ids, which the summarizer cites.
+	summarized := make([]contextItem, len(older))
 	for i, entry := range older {
-		olderMsgs[i] = resolvePiSummarizationText(logger, entry)
+		summarized[i] = entry
+		summarized[i].message = resolvePiSummarizationText(logger, entry)
 		if entry.source != nil && entry.source.Type == string(db.MessageTypeUser) && entry.source.UserData != nil {
-			wrapped, wrapErr := messageWithSenderProvenance(olderMsgs[i], []byte(*entry.source.UserData))
+			wrapped, wrapErr := messageWithSenderProvenance(summarized[i].message, []byte(*entry.source.UserData))
 			if wrapErr != nil {
 				errMsg := fmt.Sprintf("Compaction failed: invalid sender provenance on message %s: %v", entry.source.MessageID, wrapErr)
 				logger.Error("failed to apply sender provenance for compaction summary", "messageID", entry.source.MessageID, "error", wrapErr)
 				s.rollbackCompactionFailure(ctx, logger, conversationID, errMsg, sourceGeneration, sourceTurnInterrupted)
 				return ""
 			}
-			olderMsgs[i] = wrapped
+			summarized[i].message = wrapped
 		}
 	}
 
@@ -610,7 +640,7 @@ func (s *Server) performPiDistillation(ctx context.Context, conversationID, sour
 	var fallbackNotice string
 	if len(older) > 0 {
 		distillCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
-		summary, err = s.generatePiSummary(distillCtx, svc, olderMsgs, instructions)
+		summary, err = s.generatePiSummary(distillCtx, svc, summarized, instructions)
 		cancel()
 		if errors.Is(err, errPiSummaryRefused) && modelID == ant.ClaudeFable5 {
 			// Fable frequently refuses tool-heavy summarization prompts. It is
@@ -624,7 +654,7 @@ func (s *Server) performPiDistillation(ctx context.Context, conversationID, sour
 				err = errors.Join(primaryErr, fmt.Errorf("%s fallback unavailable: %w", fallbackID, fallbackSvcErr))
 			} else {
 				distillCtx, cancel := context.WithTimeout(ctx, 120*time.Second)
-				summary, err = s.generatePiSummary(distillCtx, fallbackSvc, olderMsgs, instructions)
+				summary, err = s.generatePiSummary(distillCtx, fallbackSvc, summarized, instructions)
 				cancel()
 				if err != nil {
 					err = errors.Join(primaryErr, fmt.Errorf("%s fallback failed: %w", fallbackID, err))

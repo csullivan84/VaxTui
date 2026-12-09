@@ -141,10 +141,19 @@ func TestFindPiCutPointExcludesImageHeavyHistory(t *testing.T) {
 	}
 }
 
+// piItems gives msgs sequence ids 1, 2, ... as context items.
+func piItems(msgs ...llm.Message) []contextItem {
+	items := make([]contextItem, len(msgs))
+	for i, m := range msgs {
+		items[i] = contextItem{from: int64(i + 1), to: int64(i + 1), message: m}
+	}
+	return items
+}
+
 func TestSerializePiConversationRendersRolesAndTools(t *testing.T) {
-	msgs := []llm.Message{
+	items := piItems(
 		textMsg(llm.MessageRoleUser, "fix the bug"),
-		{
+		llm.Message{
 			Role: llm.MessageRoleAssistant,
 			Content: []llm.Content{
 				{Type: llm.ContentTypeText, Text: "on it"},
@@ -152,9 +161,11 @@ func TestSerializePiConversationRendersRolesAndTools(t *testing.T) {
 			},
 		},
 		toolResultMsg("file.go"),
-	}
-	out := serializePiConversation(msgs)
-	for _, want := range []string{"[User]: fix the bug", "[Assistant]: on it", "[Assistant tool calls]: bash(", "[Tool result]: file.go"} {
+	)
+	// An in-place compaction note spans the range it replaced.
+	items = append(items, contextItem{from: 4, to: 9, message: textMsg(llm.MessageRoleUser, "earlier work")})
+	out := serializePiConversation(items)
+	for _, want := range []string{"[seq 1] [User]: fix the bug", "[seq 2] [Assistant]: on it", "[seq 2] [Assistant tool calls]: bash(", "[seq 3] [Tool result]: file.go", "[seq 4-9] [User]: earlier work"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("serialized conversation missing %q\n---\n%s", want, out)
 		}
@@ -194,11 +205,12 @@ func TestExtractPiFileOps(t *testing.T) {
 			{Type: llm.ContentTypeToolUse, ToolName: "read_image", ToolInput: json.RawMessage(`{"path":"a.go"}`)},
 			{Type: llm.ContentTypeToolUse, ToolName: "patch", ToolInput: json.RawMessage(`{"path":"b.go"}`)},
 			{Type: llm.ContentTypeToolUse, ToolName: "apply_patch", ToolInput: native},
+			{Type: llm.ContentTypeToolUse, ToolName: "read_code", ToolInput: json.RawMessage(`{"searches":[],"reads":[{"path":"c.go","from":1,"to":9},{"path":"b.go","from":1,"to":9}]}`)},
 		}},
 	}
 	read, modified := extractPiFileOps(msgs)
-	if len(read) != 1 || read[0] != "a.go" {
-		t.Errorf("read files = %v, want [a.go]", read)
+	if got := strings.Join(read, ","); got != "a.go,c.go" {
+		t.Errorf("read files = %v, want [a.go c.go]", read)
 	}
 	if got, want := strings.Join(modified, ","), "add.go,b.go,delete.go,moved.go,old.go,updated.go"; got != want {
 		t.Errorf("modified files = %v, want %s", modified, want)
@@ -327,8 +339,8 @@ func TestPiDistillCopiesRecentMessagesIntoNewGeneration(t *testing.T) {
 			t.Fatal(err)
 		}
 		wrapped := fmt.Sprintf("<external_message sequence_id=\"%d\">\nexternal tail\n</external_message>", external.SequenceID)
-		if !strings.Contains(serializePiConversation(history), wrapped) {
-			t.Fatalf("carried external message not wrapped for the LLM: %q", serializePiConversation(history))
+		if out := serializePiConversation(piItems(history...)); !strings.Contains(out, wrapped) {
+			t.Fatalf("carried external message not wrapped for the LLM: %q", out)
 		}
 	})
 }

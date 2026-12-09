@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -334,10 +335,15 @@ func (g *loremGen) compact(ctx context.Context, turnIdx int) error {
 	// BEFORE we bump the generation. In the real flow these are the recent
 	// messages kept out of the summary; here we synthesize an equivalent tail.
 	carried := g.carriedTail(turnIdx)
-	// The source generation's rows, which the summary names as its originals.
+	// The source generation's conversation rows (not its system prompt) are
+	// what the summary names as its originals; the carried tail is synthesized.
 	source, err := g.s.db.ListMessagesForContext(ctx, g.convID)
 	if err != nil {
 		return fmt.Errorf("list source generation: %w", err)
+	}
+	source = slices.DeleteFunc(source, func(m generated.Message) bool { return m.Type == string(db.MessageTypeSystem) })
+	if len(source) == 0 {
+		return fmt.Errorf("nothing to summarize")
 	}
 
 	// Bump the conversation generation (mirrors IncrementConversationGeneration).
