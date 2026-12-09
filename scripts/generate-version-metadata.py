@@ -13,7 +13,8 @@ from pathlib import Path
 
 
 HEADLESS_SHELL_PLATFORMS = ("linux_amd64", "linux_arm64")
-RELEASES_URL = "https://github.com/boldsoftware/shelley/releases/download"
+REPO = "csullivan84/VaxTui"
+RELEASES_URL = f"https://github.com/{REPO}/releases/download"
 
 
 def get_headless_shells() -> tuple[str, dict[str, dict[str, str]]]:
@@ -55,7 +56,7 @@ def release_assets(tag: str) -> list[str]:
     no release or is a prerelease."""
     for attempt in range(3):
         result = subprocess.run(
-            ["gh", "api", f"repos/boldsoftware/shelley/releases/tags/{urllib.parse.quote(tag, safe='')}",
+            ["gh", "api", f"repos/{REPO}/releases/tags/{urllib.parse.quote(tag, safe='')}",
              "--jq", 'select(.prerelease | not) | .assets[] | select(.state == "uploaded") | .name'],
             capture_output=True,
             text=True,
@@ -99,7 +100,7 @@ def generate_release_json(output_dir: Path) -> None:
 
     version = latest_tag[1:] if latest_tag.startswith("v") else latest_tag
 
-    base_url = f"https://github.com/boldsoftware/shelley/releases/download/{latest_tag}"
+    base_url = f"{RELEASES_URL}/{latest_tag}"
 
     release_info = {
         "tag_name": latest_tag,
@@ -156,11 +157,11 @@ def generate_commits_json(output_dir: Path, count: int = 500) -> None:
 
 def generate_index_html(output_dir: Path) -> None:
     """Generate index.html."""
-    html = """<!DOCTYPE html>
+    html = f"""<!DOCTYPE html>
 <html>
 <head><title>Shelley</title></head>
 <body>
-<p><a href="https://github.com/boldsoftware/shelley">github.com/boldsoftware/shelley</a></p>
+<p><a href="https://github.com/{REPO}">github.com/{REPO}</a></p>
 <ul>
 <li><a href="release.json">release.json</a></li>
 <li><a href="commits.json">commits.json</a></li>
