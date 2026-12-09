@@ -93,7 +93,7 @@ type SubagentTool struct {
 	// or "" for the service default). Subagents inherit this when the "reasoning"
 	// parameter is not specified.
 	ParentReasoning string
-	slugLocks sync.Map // map[string]*sync.Mutex
+	slugLocks       sync.Map // map[string]*sync.Mutex
 }
 
 func (s *SubagentTool) lockSlug(slug string) func() {

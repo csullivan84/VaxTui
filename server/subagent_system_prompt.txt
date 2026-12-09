@@ -29,9 +29,9 @@ Guidance files:
 {{end}}
 {{.Codebase.SubdirGuidanceSummary}}
 {{end}}
-{{if .ParentConversationID}}
+{{if .ParentConversation}}
 <parent_conversation>
-Your parent conversation is {{.ParentConversationID}}. Search it with `shelley client search` and read a stretch of it with `shelley client read -range FROM-TO {{.ParentConversationID}}` (see the previous-conversations skill).
+Your parent conversation's ID is in $SHELLEY_PARENT_CONVERSATION_ID. Search with `shelley client search` and read a stretch of the parent with `shelley client read -range FROM-TO "$SHELLEY_PARENT_CONVERSATION_ID"` (see the previous-conversations skill).
 </parent_conversation>
 {{end}}
 

@@ -24,6 +24,9 @@ type ShelleyEnv struct {
 	ConversationID string
 	// ConversationSlug is exposed as SHELLEY_CONVERSATION_SLUG.
 	ConversationSlug string
+	// ParentConversationID is a subagent's parent, exposed as
+	// SHELLEY_PARENT_CONVERSATION_ID.
+	ParentConversationID string
 	// Model is exposed as SHELLEY_MODEL.
 	Model string
 	// UserEmail is the exe.dev auth email, exposed as SHELLEY_USER_EMAIL.
@@ -50,6 +53,7 @@ type ShelleyEnv struct {
 var shelleyEnvKeys = []string{
 	"SHELLEY_CONVERSATION_ID",
 	"SHELLEY_CONVERSATION_SLUG",
+	"SHELLEY_PARENT_CONVERSATION_ID",
 	"SHELLEY_MODEL",
 	"SHELLEY_USER_EMAIL",
 	"SHELLEY_CWD",
@@ -72,6 +76,7 @@ func (e ShelleyEnv) Environ(cwd string) []string {
 	}
 	add("SHELLEY_CONVERSATION_ID", e.ConversationID)
 	add("SHELLEY_CONVERSATION_SLUG", e.ConversationSlug)
+	add("SHELLEY_PARENT_CONVERSATION_ID", e.ParentConversationID)
 	add("SHELLEY_MODEL", e.Model)
 	add("SHELLEY_USER_EMAIL", e.UserEmail)
 	add("SHELLEY_CWD", cwd)

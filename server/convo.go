@@ -142,6 +142,7 @@ type ConversationManager struct {
 	serverSocket          string // Unix socket the shelley server listens on, for SHELLEY_SOCKET
 	serverWebSocket       string // the web UI's Unix socket with -listen-unix, kept from a read-only bash
 	slug                  string // conversation slug, for SHELLEY_CONVERSATION_SLUG
+	parentConversationID  string // a subagent's parent, for SHELLEY_PARENT_CONVERSATION_ID
 
 	// agentWorking tracks whether the agent is currently working.
 	// This is explicitly managed and broadcast to subscribers when it changes.
@@ -607,6 +608,9 @@ func (cm *ConversationManager) Hydrate(ctx context.Context) error {
 
 	// Load conversation options
 	cm.conversationOptions = db.ParseConversationOptions(conversation.ConversationOptions)
+	if conversation.ParentConversationID != nil {
+		cm.parentConversationID = *conversation.ParentConversationID
+	}
 
 	// Set ParentConversationID on toolSetConfig so that subagent tool is included
 	// in the display_data tools list when generating system prompt.
@@ -2318,17 +2322,8 @@ func (cm *ConversationManager) renderSubagentSystemPrompt(ctx context.Context, o
 	}
 	// A goal reviewer's read-only bash cannot reach the server, so its prompt
 	// names no client commands for the parent.
-	var parentID string
-	if opts.Kind != db.GoalReviewKind {
-		conversation, err := cm.db.GetConversationByID(ctx, cm.conversationID)
-		if err != nil {
-			return renderedSystemPrompt{}, fmt.Errorf("failed to load conversation for subagent system prompt: %w", err)
-		}
-		if conversation.ParentConversationID != nil {
-			parentID = *conversation.ParentConversationID
-		}
-	}
-	text, promptSkills, err := generateSubagentSystemPromptData(cm.cwd, parentID, cm.role == roleSubagent, cm.integrationSkills.Skills(ctx), mcpServers)
+	parent := cm.parentConversationID != "" && opts.Kind != db.GoalReviewKind
+	text, promptSkills, err := generateSubagentSystemPromptData(cm.cwd, parent, cm.role == roleSubagent, cm.integrationSkills.Skills(ctx), mcpServers)
 	if err != nil {
 		return renderedSystemPrompt{}, fmt.Errorf("failed to generate subagent system prompt: %w", err)
 	}
@@ -2591,13 +2586,14 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 	role := cm.role
 	database := cm.db
 	toolSetConfig.Env = claudetool.ShelleyEnv{
-		ConversationSlug: cm.slug,
-		Model:            modelID,
-		UserEmail:        cm.userEmail,
-		Port:             cm.serverPort,
-		Socket:           cm.serverSocket,
-		WebSocket:        cm.serverWebSocket,
-		BinDir:           shelleyBinDir(),
+		ConversationSlug:     cm.slug,
+		ParentConversationID: cm.parentConversationID,
+		Model:                modelID,
+		UserEmail:            cm.userEmail,
+		Port:                 cm.serverPort,
+		Socket:               cm.serverSocket,
+		WebSocket:            cm.serverWebSocket,
+		BinDir:               shelleyBinDir(),
 	}
 	cm.mu.Unlock()
 

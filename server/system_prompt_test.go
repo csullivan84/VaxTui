@@ -216,7 +216,7 @@ func TestSystemPromptReadCodeGuidance(t *testing.T) {
 	t.Parallel()
 	for _, generate := range []func(string) (string, error){
 		func(dir string) (string, error) { return GenerateSystemPrompt(dir) },
-		func(dir string) (string, error) { return GenerateSubagentSystemPrompt(dir, "parent") },
+		func(dir string) (string, error) { return GenerateSubagentSystemPrompt(dir) },
 	} {
 		prompt, err := generate(t.TempDir())
 		if err != nil {
@@ -846,7 +846,7 @@ This is a test skill.
 	}
 
 	// Generate subagent system prompt
-	prompt, err := GenerateSubagentSystemPrompt(tmpDir, "parent-conv-id")
+	prompt, err := GenerateSubagentSystemPrompt(tmpDir)
 	if err != nil {
 		t.Fatalf("GenerateSubagentSystemPrompt failed: %v", err)
 	}
@@ -898,7 +898,7 @@ func TestSubagentSystemPromptIncludesGuidancePaths(t *testing.T) {
 	}
 
 	for _, delegated := range []bool{true, false} {
-		prompt, _, err := generateSubagentSystemPromptData(cwd, "", delegated, nil, nil)
+		prompt, _, err := generateSubagentSystemPromptData(cwd, false, delegated, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -939,7 +939,7 @@ func TestSubagentSystemPromptIncludesAncestorGuidanceOutsideRepo(t *testing.T) {
 	if err := os.WriteFile(sibling, []byte("SIBLING_GUIDANCE_BODY"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	prompt, err := GenerateSubagentSystemPrompt(cwd, "parent")
+	prompt, err := GenerateSubagentSystemPrompt(cwd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -953,7 +953,7 @@ func TestSubagentSystemPromptIncludesAncestorGuidanceOutsideRepo(t *testing.T) {
 
 func TestSubagentSystemPromptWithoutGuidance(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	prompt, err := GenerateSubagentSystemPrompt(t.TempDir(), "parent")
+	prompt, err := GenerateSubagentSystemPrompt(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -974,7 +974,7 @@ func TestSubdirGuidanceSummaryScopesDiscovery(t *testing.T) {
 }
 
 func TestSubagentSystemPromptKeepsStableSkillsFirst(t *testing.T) {
-	prompt, _, err := generateSubagentSystemPromptData(t.TempDir(), "parent", true, []skills.Skill{{
+	prompt, _, err := generateSubagentSystemPromptData(t.TempDir(), true, true, []skills.Skill{{
 		Name:        "stable-prefix",
 		Description: "Keep reusable guidance first.",
 	}}, nil)
@@ -1314,7 +1314,7 @@ func TestIntegrationSkillSnapshotIncludedInTopLevelAndSubagentPrompts(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	subagent, subSkills, err := generateSubagentSystemPromptData(workingDir, "", true, integrationSkills, nil)
+	subagent, subSkills, err := generateSubagentSystemPromptData(workingDir, false, true, integrationSkills, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

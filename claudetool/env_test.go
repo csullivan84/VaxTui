@@ -12,17 +12,19 @@ import (
 
 func TestShelleyEnvEnviron(t *testing.T) {
 	e := ShelleyEnv{
-		ConversationID:   "conv1",
-		ConversationSlug: "happy-otter",
-		Model:            "claude",
-		UserEmail:        "a@b.com",
-		Port:             8123,
-		Socket:           "/run/shelley.sock",
+		ConversationID:       "conv1",
+		ConversationSlug:     "happy-otter",
+		ParentConversationID: "parent1",
+		Model:                "claude",
+		UserEmail:            "a@b.com",
+		Port:                 8123,
+		Socket:               "/run/shelley.sock",
 	}
 	got := e.Environ("") // no cwd -> no SHELLEY_CWD / SHELLEY_GIT_ROOT
 	want := []string{
 		"SHELLEY_CONVERSATION_ID=conv1",
 		"SHELLEY_CONVERSATION_SLUG=happy-otter",
+		"SHELLEY_PARENT_CONVERSATION_ID=parent1",
 		"SHELLEY_MODEL=claude",
 		"SHELLEY_USER_EMAIL=a@b.com",
 		"SHELLEY_PORT=8123",

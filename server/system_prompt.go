@@ -1164,9 +1164,9 @@ type SubagentSystemPromptData struct {
 	WorkingDirectory string
 	GitInfo          *GitInfo
 	Codebase         *CodebaseInfo
-	// ParentConversationID is named with the commands that read it; empty
+	// ParentConversation says how to read the parent conversation; false
 	// when the conversation cannot reach the server (read-only bash).
-	ParentConversationID string
+	ParentConversation bool
 	// MessageParent is set for delegated subagents, which have the
 	// message_parent tool.
 	MessageParent bool
@@ -1179,12 +1179,12 @@ type SubagentSystemPromptData struct {
 func (d *SubagentSystemPromptData) MCPServersXML() string { return mcpServersXML(d.MCPServers) }
 
 // GenerateSubagentSystemPrompt generates a minimal system prompt for subagent conversations.
-func GenerateSubagentSystemPrompt(workingDir, parentConversationID string) (string, error) {
-	prompt, _, err := generateSubagentSystemPromptData(workingDir, parentConversationID, true, nil, nil)
+func GenerateSubagentSystemPrompt(workingDir string) (string, error) {
+	prompt, _, err := generateSubagentSystemPromptData(workingDir, true, true, nil, nil)
 	return prompt, err
 }
 
-func generateSubagentSystemPromptData(workingDir, parentConversationID string, messageParent bool, integrationSkills []skills.Skill, mcpServers []MCPServerInfo) (string, []skills.Skill, error) {
+func generateSubagentSystemPromptData(workingDir string, parentConversation, messageParent bool, integrationSkills []skills.Skill, mcpServers []MCPServerInfo) (string, []skills.Skill, error) {
 	wd := workingDir
 	if wd == "" {
 		var err error
@@ -1195,10 +1195,10 @@ func generateSubagentSystemPromptData(workingDir, parentConversationID string, m
 	}
 
 	data := &SubagentSystemPromptData{
-		WorkingDirectory:     wd,
-		ParentConversationID: parentConversationID,
-		MessageParent:        messageParent,
-		MCPServers:           mcpServers,
+		WorkingDirectory:   wd,
+		ParentConversation: parentConversation,
+		MessageParent:      messageParent,
+		MCPServers:         mcpServers,
 	}
 
 	// Try to collect git info
