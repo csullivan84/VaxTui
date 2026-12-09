@@ -29,14 +29,9 @@ Guidance files:
 {{end}}
 {{.Codebase.SubdirGuidanceSummary}}
 {{end}}
-{{if .ShelleyDBPath}}
+{{if .ParentConversationID}}
 <parent_conversation>
-To see the user's original messages in the parent conversation:
-{{if .ConversationID}}
-sqlite3 "{{.ShelleyDBPath}}" "SELECT json_extract(llm_data, '$.Content[0].Text') FROM messages WHERE conversation_id='{{.ConversationID}}' AND type='user' AND json_extract(llm_data, '$.Content[0].Type') = 2 ORDER BY sequence_id;"
-{{else}}
-sqlite3 "{{.ShelleyDBPath}}" "SELECT json_extract(llm_data, '$.Content[0].Text') FROM messages WHERE conversation_id=(SELECT parent_conversation_id FROM conversations WHERE conversation_id='$SHELLEY_CONVERSATION_ID') AND type='user' AND json_extract(llm_data, '$.Content[0].Type') = 2 ORDER BY sequence_id;"
-{{end}}
+Your parent conversation is {{.ParentConversationID}}. Search it with `shelley client search` and read a stretch of it with `shelley client read -range FROM-TO {{.ParentConversationID}}` (see the previous-conversations skill).
 </parent_conversation>
 {{end}}
 

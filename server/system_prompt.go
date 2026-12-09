@@ -209,9 +209,6 @@ func mcpServersXML(servers []MCPServerInfo) string {
 	return b.String()
 }
 
-// DBPath is the path to the shelley database, set at startup
-var DBPath string
-
 type GitInfo struct {
 	Root string
 }
@@ -1167,8 +1164,9 @@ type SubagentSystemPromptData struct {
 	WorkingDirectory string
 	GitInfo          *GitInfo
 	Codebase         *CodebaseInfo
-	ShelleyDBPath    string
-	ConversationID   string
+	// ParentConversationID is named with the commands that read it; empty
+	// when the conversation cannot reach the server (read-only bash).
+	ParentConversationID string
 	// MessageParent is set for delegated subagents, which have the
 	// message_parent tool.
 	MessageParent bool
@@ -1186,10 +1184,6 @@ func GenerateSubagentSystemPrompt(workingDir, parentConversationID string) (stri
 	return prompt, err
 }
 
-func generateSubagentSystemPromptWithIntegrationSkills(workingDir string, messageParent bool, integrationSkills []skills.Skill, mcpServers []MCPServerInfo) (string, []skills.Skill, error) {
-	return generateSubagentSystemPromptData(workingDir, "", messageParent, integrationSkills, mcpServers)
-}
-
 func generateSubagentSystemPromptData(workingDir, parentConversationID string, messageParent bool, integrationSkills []skills.Skill, mcpServers []MCPServerInfo) (string, []skills.Skill, error) {
 	wd := workingDir
 	if wd == "" {
@@ -1201,11 +1195,10 @@ func generateSubagentSystemPromptData(workingDir, parentConversationID string, m
 	}
 
 	data := &SubagentSystemPromptData{
-		WorkingDirectory: wd,
-		ShelleyDBPath:    DBPath,
-		ConversationID:   parentConversationID,
-		MessageParent:    messageParent,
-		MCPServers:       mcpServers,
+		WorkingDirectory:     wd,
+		ParentConversationID: parentConversationID,
+		MessageParent:        messageParent,
+		MCPServers:           mcpServers,
 	}
 
 	// Try to collect git info

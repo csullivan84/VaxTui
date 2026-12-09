@@ -541,6 +541,11 @@ type Server struct {
 	lastTempPrune time.Time // guarded by mu; throttles periodic temp pruning in Cleanup
 }
 
+// DBPath is the database path the server was started with, set at startup.
+// The server keeps its terminal, SSH and secrets files beside it; tests leave
+// it empty.
+var DBPath string
+
 // NewServer creates a new server instance
 func NewServer(database *db.DB, llmManager LLMProvider, toolSetConfig claudetool.ToolSetConfig, logger *slog.Logger, predictableOnly bool, defaultModel, requireHeader string) *Server {
 	if logger == nil {
@@ -644,7 +649,6 @@ func NewServer(database *db.DB, llmManager LLMProvider, toolSetConfig claudetool
 	s.toolSetConfig.SubagentController = subagentRunner
 	s.toolSetConfig.SubagentDB = &db.SubagentDBAdapter{DB: database}
 	s.toolSetConfig.ParentMessenger = subagentRunner
-	s.toolSetConfig.DBPath = DBPath
 	s.toolSetConfig.BackgroundJobs = backgroundJobs{server: s}
 	s.toolSetConfig.MaxSubagentDepth = 1 // Only top-level conversations can spawn subagents
 	s.toolSetConfig.Secrets = s.secrets

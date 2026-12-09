@@ -93,8 +93,6 @@ type SubagentTool struct {
 	// or "" for the service default). Subagents inherit this when the "reasoning"
 	// parameter is not specified.
 	ParentReasoning string
-	// DBPath is the Shelley database path (retained on ToolSetConfig).
-	DBPath    string
 	slugLocks sync.Map // map[string]*sync.Mutex
 }
 

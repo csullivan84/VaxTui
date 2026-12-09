@@ -684,3 +684,26 @@ func commitTourWorkerOptions() db.ConversationOptions {
 		CommitTour: &db.CommitTourRequest{Commit: "0123456789abcdef", State: "building", RequestedAt: time.Now().UTC()},
 	}
 }
+
+// A subagent's prompt names its parent with the client commands that read it;
+// a goal reviewer, whose read-only bash cannot reach the server, gets none.
+func TestSubagentSystemPromptNamesParent(t *testing.T) {
+	t.Parallel()
+	f := newSubagentDoneFixture(t, "done")
+	defer stopActiveConversationLoops(f.server)
+	ctx := t.Context()
+	sub, err := f.subagentMgr.renderSubagentSystemPrompt(ctx, db.ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "shelley client read -range FROM-TO " + f.parentID; !strings.Contains(sub.text, want) {
+		t.Fatalf("subagent prompt lacks %q:\n%s", want, sub.text)
+	}
+	reviewer, err := f.subagentMgr.renderSubagentSystemPrompt(ctx, db.ConversationOptions{Kind: db.GoalReviewKind})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(reviewer.text, "<parent_conversation>") {
+		t.Fatalf("goal reviewer prompt names the parent:\n%s", reviewer.text)
+	}
+}

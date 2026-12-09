@@ -114,8 +114,6 @@ type ToolSetConfig struct {
 	// BashUserWaitingBackgroundAfter overrides
 	// DefaultBashUserWaitingBackgroundAfter when nonzero.
 	BashUserWaitingBackgroundAfter time.Duration
-	// DBPath is the Shelley database, named in the subagent tool's description.
-	DBPath string
 	// ParentConversationID is the ID of the parent conversation (for subagent tool).
 	ParentConversationID string
 	// ConversationID is the ID of the conversation these tools belong to.
@@ -329,7 +327,6 @@ func NewToolSet(ctx context.Context, cfg ToolSetConfig) *ToolSet {
 			Controller:           cfg.SubagentController,
 			AvailableModels:      availableModels,
 			ParentReasoning:      cfg.ReasoningLevel,
-			DBPath:               cfg.DBPath,
 		}
 		tools = append(tools, subagentTool.Tool())
 	}

@@ -2316,7 +2316,19 @@ func (cm *ConversationManager) renderSubagentSystemPrompt(ctx context.Context, o
 			mcpServers = servers
 		}
 	}
-	text, promptSkills, err := generateSubagentSystemPromptWithIntegrationSkills(cm.cwd, cm.role == roleSubagent, cm.integrationSkills.Skills(ctx), mcpServers)
+	// A goal reviewer's read-only bash cannot reach the server, so its prompt
+	// names no client commands for the parent.
+	var parentID string
+	if opts.Kind != db.GoalReviewKind {
+		conversation, err := cm.db.GetConversationByID(ctx, cm.conversationID)
+		if err != nil {
+			return renderedSystemPrompt{}, fmt.Errorf("failed to load conversation for subagent system prompt: %w", err)
+		}
+		if conversation.ParentConversationID != nil {
+			parentID = *conversation.ParentConversationID
+		}
+	}
+	text, promptSkills, err := generateSubagentSystemPromptData(cm.cwd, parentID, cm.role == roleSubagent, cm.integrationSkills.Skills(ctx), mcpServers)
 	if err != nil {
 		return renderedSystemPrompt{}, fmt.Errorf("failed to generate subagent system prompt: %w", err)
 	}
@@ -2582,7 +2594,6 @@ func (cm *ConversationManager) ensureLoopLocked(service llm.Service, modelID str
 		ConversationSlug: cm.slug,
 		Model:            modelID,
 		UserEmail:        cm.userEmail,
-		DB:               toolSetConfig.DBPath,
 		Port:             cm.serverPort,
 		Socket:           cm.serverSocket,
 		WebSocket:        cm.serverWebSocket,

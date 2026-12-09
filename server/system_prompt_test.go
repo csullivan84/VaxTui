@@ -898,7 +898,7 @@ func TestSubagentSystemPromptIncludesGuidancePaths(t *testing.T) {
 	}
 
 	for _, delegated := range []bool{true, false} {
-		prompt, _, err := generateSubagentSystemPromptWithIntegrationSkills(cwd, delegated, nil, nil)
+		prompt, _, err := generateSubagentSystemPromptData(cwd, "", delegated, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -974,11 +974,7 @@ func TestSubdirGuidanceSummaryScopesDiscovery(t *testing.T) {
 }
 
 func TestSubagentSystemPromptKeepsStableSkillsFirst(t *testing.T) {
-	oldDBPath := DBPath
-	DBPath = "/tmp/shelley-test.db"
-	t.Cleanup(func() { DBPath = oldDBPath })
-
-	prompt, _, err := generateSubagentSystemPromptWithIntegrationSkills(t.TempDir(), true, []skills.Skill{{
+	prompt, _, err := generateSubagentSystemPromptData(t.TempDir(), "parent", true, []skills.Skill{{
 		Name:        "stable-prefix",
 		Description: "Keep reusable guidance first.",
 	}}, nil)
@@ -989,23 +985,6 @@ func TestSubagentSystemPromptKeepsStableSkillsFirst(t *testing.T) {
 	workingDirAt := strings.Index(prompt, "Working directory:")
 	if skillsAt < 0 || workingDirAt < 0 || skillsAt > workingDirAt {
 		t.Fatalf("skills are not before dynamic context:\n%s", prompt)
-	}
-	if !strings.Contains(prompt, "conversation_id='$SHELLEY_CONVERSATION_ID'") {
-		t.Fatalf("parent lookup does not use the child environment:\n%s", prompt)
-	}
-}
-
-func TestGenerateSubagentSystemPromptKeepsLiteralParentCompatibility(t *testing.T) {
-	oldDBPath := DBPath
-	DBPath = "/tmp/shelley-test.db"
-	t.Cleanup(func() { DBPath = oldDBPath })
-
-	prompt, err := GenerateSubagentSystemPrompt(t.TempDir(), "parent-conversation")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(prompt, "conversation_id='parent-conversation'") {
-		t.Fatalf("exported helper lost literal parent lookup:\n%s", prompt)
 	}
 }
 
@@ -1335,7 +1314,7 @@ func TestIntegrationSkillSnapshotIncludedInTopLevelAndSubagentPrompts(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	subagent, subSkills, err := generateSubagentSystemPromptWithIntegrationSkills(workingDir, true, integrationSkills, nil)
+	subagent, subSkills, err := generateSubagentSystemPromptData(workingDir, "", true, integrationSkills, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -59,7 +59,7 @@ func TestSubagentToolDescriptionListsSubagents(t *testing.T) {
 	}
 	f.subagentMgr.SetAgentWorking(true)
 
-	noCtrlDesc := (&claudetool.SubagentTool{DBPath: "/data/shelley.db"}).Tool().Description
+	noCtrlDesc := (&claudetool.SubagentTool{}).Tool().Description
 	if strings.Contains(noCtrlDesc, "sqlite3") {
 		t.Fatalf("description should not mention raw sqlite3:\n%s", noCtrlDesc)
 	}

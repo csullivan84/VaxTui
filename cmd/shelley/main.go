@@ -232,13 +232,8 @@ func runServe(global GlobalConfig, args []string) {
 	database := setupDatabase(global.DBPath, logger)
 	defer database.Close()
 
-	// The agent's commands run in other directories, so they get the database
-	// as an absolute path (system prompts, SHELLEY_DB).
-	server.DBPath, err = filepath.Abs(global.DBPath)
-	if err != nil {
-		logger.Error("Failed to resolve the database path", "path", global.DBPath, "error", err)
-		os.Exit(1)
-	}
+	// The server keeps its terminal, SSH and secrets files beside the database.
+	server.DBPath = global.DBPath
 
 	// Build LLM configuration
 	llmConfig, err := buildLLMConfig(global, logger, database)
