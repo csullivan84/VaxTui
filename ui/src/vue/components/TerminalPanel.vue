@@ -886,9 +886,11 @@ function onPanelShortcut(e: KeyboardEvent) {
     toggleMinimized();
     return;
   }
-  // Jump to terminal 1–9
-  if (key >= "1" && key <= "9") {
-    const n = parseInt(key, 10) - 1;
+  // Jump to terminal 1–9. Shift turns the key into "!", "@", …, so match the
+  // physical key.
+  const digit = /^Digit([1-9])$/.exec(e.code);
+  if (digit) {
+    const n = Number(digit[1]) - 1;
     if (n < tabs.length) {
       e.preventDefault();
       e.stopPropagation();

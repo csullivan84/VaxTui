@@ -108,6 +108,26 @@ try {
   await fixture.flush();
   assert.deepEqual(xtermFocusLog, ["t1"], "Enter focuses xterm");
 
+  // Control+Shift+digit jumps to that tab; Shift makes the key "@" or "!".
+  const chord = (key: string, code: string) =>
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key, code, ctrlKey: true, shiftKey: true, bubbles: true }),
+    );
+  chord("@", "Digit2");
+  await fixture.flush();
+  assert.equal(
+    tabs[1].getAttribute("aria-selected"),
+    "true",
+    "Control+Shift+2 selects the second tab",
+  );
+  chord("!", "Digit1");
+  await fixture.flush();
+  assert.equal(
+    tabs[0].getAttribute("aria-selected"),
+    "true",
+    "Control+Shift+1 selects the first tab",
+  );
+
   // 3. Command history dialog focus management: open moves focus in, Escape closes & restores focus
   const historyBtn = fixture.container.querySelector<HTMLButtonElement>(
     'button[aria-label="Command history"]',
