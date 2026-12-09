@@ -122,7 +122,7 @@ func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 	// Resolve the cwd before building the env so SHELLEY_CWD and
 	// SHELLEY_GIT_ROOT describe the directory the command actually runs in.
 	cwd = terminalCwd(cwd)
-	extraEnv := buildTerminalEnv(conversationID, slug, model, userEmail, cwd, s.listenPort, s.socketPath)
+	extraEnv := buildTerminalEnv(conversationID, slug, model, userEmail, cwd, s.toolSetConfig.DBPath, s.listenPort, s.socketPath)
 	sess, dc, err := s.attachOrSpawn(termID, cmd, cwd, conversationID, closeOnExit, cols, rows, extraEnv, workspaceID)
 	if errors.Is(err, errTerminalDiskFull) {
 		// A terminal is how users free up space, so run one that needs no
@@ -161,13 +161,13 @@ func (s *Server) handleExecWS(w http.ResponseWriter, r *http.Request) {
 // ephemeral / persistent terminals spawned from the UI. It shares the same
 // claudetool.ShelleyEnv used by the agent's bash tool so interactive
 // "!" commands and agent-run commands see an identical environment.
-func buildTerminalEnv(conversationID, slug, model, userEmail, cwd string, listenPort int, socketPath string) []string {
+func buildTerminalEnv(conversationID, slug, model, userEmail, cwd, dbPath string, listenPort int, socketPath string) []string {
 	return claudetool.ShelleyEnv{
 		ConversationID:   conversationID,
 		ConversationSlug: slug,
 		Model:            model,
 		UserEmail:        userEmail,
-		DB:               DBPath,
+		DB:               dbPath,
 		Port:             listenPort,
 		Socket:           socketPath,
 		BinDir:           shelleyBinDir(),
