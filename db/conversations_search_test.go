@@ -507,6 +507,9 @@ func TestMessagesFTSIndexesWhatMessagesSay(t *testing.T) {
 	insert("after", 2, MessageTypeUser, content(text("quokka question")), nil)
 	insert("after", 3, MessageTypeUser, content(text("quokka question")), map[string]any{"compaction_carried": "true"})
 	insert("after", 4, MessageTypeUser, content(map[string]any{"Type": 6, "ToolResult": []any{map[string]any{"Type": 7, "Data": "UVVKREVGR0hJSktM"}}}), nil)
+	// Tool output is indexed whole; only tool inputs are capped.
+	insert("after", 5, MessageTypeUser, content(map[string]any{"Type": 6, "ToolResult": []any{text(strings.Repeat("log line ", 600) + "pangolin")}}), nil)
+	insert("after", 6, MessageTypeAgent, content(map[string]any{"Type": 5, "ToolName": "patch", "ToolInput": map[string]any{"content": strings.Repeat("x ", 2100) + "tapir"}}), nil)
 
 	for term, conv := range map[string]string{"zebrafish": "before", "ocelot": "before", "narwhal": "after"} {
 		results, err := database.SearchConversationsFTS(ctx, term, 10, 0)
@@ -517,7 +520,7 @@ func TestMessagesFTSIndexesWhatMessagesSay(t *testing.T) {
 			t.Errorf("%s: want conversation %q, got %#v", term, conv, results)
 		}
 	}
-	for match, want := range map[string]int{`"quokka"`: 1, `"UVVKREVGR0hJSktM"`: 0} {
+	for match, want := range map[string]int{`"quokka"`: 1, `"UVVKREVGR0hJSktM"`: 0, `"pangolin"`: 1, `"tapir"`: 0} {
 		var n int
 		if err := database.pool.Rx(ctx, func(ctx context.Context, rx *Rx) error {
 			return rx.Conn().QueryRowContext(ctx, "SELECT count(*) FROM messages_fts WHERE messages_fts MATCH ?", match).Scan(&n)
@@ -563,7 +566,7 @@ func TestSearchMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hits, err := database.SearchMessages(ctx, `axolotl-tank "failed`, 10)
+	hits, err := database.SearchMessages(ctx, `axolotl-tank "failed ./... &&`, 10)
 	if err != nil {
 		t.Fatal(err)
 	}

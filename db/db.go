@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -1185,16 +1186,20 @@ func (db *DB) SearchConversations(ctx context.Context, query string, limit, offs
 
 // ftsMatchExpr turns user input into an FTS5 MATCH expression, so no input
 // is an FTS syntax error: each term is quoted (embedded quotes doubled),
-// prefix-matched from three characters, and the terms are ANDed. Blank input
-// gives "".
+// prefix-matched from three characters, and the terms are ANDed. A term with
+// no letter or digit (&&, ./...) holds no token to match, so it is dropped
+// rather than failing the whole query. Input with no terms left gives "".
 func ftsMatchExpr(query string) string {
-	fields := strings.Fields(query)
-	parts := make([]string, len(fields))
-	for i, f := range fields {
-		parts[i] = `"` + strings.ReplaceAll(f, `"`, `""`) + `"`
-		if utf8.RuneCountInString(f) >= 3 {
-			parts[i] += "*"
+	var parts []string
+	for _, f := range strings.Fields(query) {
+		if !strings.ContainsFunc(f, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+			continue
 		}
+		part := `"` + strings.ReplaceAll(f, `"`, `""`) + `"`
+		if utf8.RuneCountInString(f) >= 3 {
+			part += "*"
+		}
+		parts = append(parts, part)
 	}
 	return strings.Join(parts, " AND ")
 }
@@ -1203,11 +1208,11 @@ func ftsMatchExpr(query string) string {
 // every conversation, archived and subagent ones included, best first, at
 // most limit of them.
 func (db *DB) SearchMessages(ctx context.Context, query string, limit int64) ([]generated.SearchMessagesFTSRow, error) {
+	hits := []generated.SearchMessagesFTSRow{}
 	ftsMatch := ftsMatchExpr(query)
 	if ftsMatch == "" {
-		return nil, fmt.Errorf("empty search query")
+		return hits, nil
 	}
-	var hits []generated.SearchMessagesFTSRow
 	err := db.pool.Rx(ctx, func(ctx context.Context, rx *Rx) error {
 		var err error
 		hits, err = generated.New(rx.Conn()).SearchMessagesFTS(ctx, generated.SearchMessagesFTSParams{FtsMatch: &ftsMatch, Limit: limit})

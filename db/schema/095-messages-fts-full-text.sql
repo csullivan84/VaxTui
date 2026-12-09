@@ -4,7 +4,7 @@
 --
 -- messages_search_text is the one definition of a row's indexed text:
 --   * llm_data: Text and Thinking (tool output included), tool names, and
---     tool inputs such as commands and paths, each leaf capped at 4 KB;
+--     tool inputs such as commands and paths, each input leaf capped at 4 KB;
 --   * user_data: Text, Thinking, and in-place compaction notes (summary).
 -- Copies a compaction carries into a new generation are not indexed; their
 -- originals are.
@@ -12,7 +12,7 @@
 CREATE VIEW messages_search_text AS
 SELECT m.message_id, (
     SELECT group_concat(v, ' ') FROM (
-        SELECT substr(t.value, 1, 4096) AS v
+        SELECT CASE WHEN t.fullkey LIKE '%.ToolInput%' THEN substr(t.value, 1, 4096) ELSE t.value END AS v
         FROM json_tree(m.llm_data) t
         WHERE t.type = 'text'
           AND length(t.value) > 0
