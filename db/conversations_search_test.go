@@ -77,11 +77,6 @@ func TestSearchConversationsPreferSlugMatches(t *testing.T) {
 			},
 			want: []string{ids[1], ids[0], ids[2], ids[5], ids[4], ids[3], ids[6]},
 		},
-		{
-			name:   "WithMessages",
-			search: db.SearchConversationsWithMessages,
-			want:   []string{ids[1], ids[0], ids[5], ids[4], ids[3]},
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			check := func(limit, offset int64, want []string) {
@@ -532,5 +527,52 @@ func TestMessagesFTSIndexesWhatMessagesSay(t *testing.T) {
 		if n != want {
 			t.Errorf("%s: %d indexed rows, want %d", match, n, want)
 		}
+	}
+}
+
+// SearchMessages finds messages in archived and subagent conversations, skips
+// Ask Shelley chats, names each hit's place, and takes any input as terms.
+func TestSearchMessages(t *testing.T) {
+	database := setupTestDB(t)
+	defer database.Close()
+	ctx := t.Context()
+	say := func(conv, s string) *generated.Message {
+		t.Helper()
+		m, err := database.CreateMessage(ctx, CreateMessageParams{ConversationID: conv, Type: MessageTypeAgent, LLMData: map[string]any{"Content": []any{map[string]any{"Type": 2, "Text": s}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	parent, err := database.CreateConversation(ctx, stringPtr("parent"), true, nil, nil, ConversationOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := database.CreateSubagentConversation(ctx, "child", parent.ConversationID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask, err := database.CreateConversation(ctx, stringPtr("ask"), true, nil, nil, ConversationOptions{Kind: "search"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	say(parent.ConversationID, "unrelated")
+	inChild := say(child.ConversationID, "the axolotl-tank failed")
+	say(ask.ConversationID, "the axolotl-tank failed")
+	if _, err := database.ArchiveConversation(ctx, parent.ConversationID); err != nil {
+		t.Fatal(err)
+	}
+
+	hits, err := database.SearchMessages(ctx, `axolotl-tank "failed`, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hits) != 1 {
+		t.Fatalf("want one hit, got %#v", hits)
+	}
+	h := hits[0]
+	if h.ConversationID != child.ConversationID || h.ParentConversationID == nil || *h.ParentConversationID != parent.ConversationID ||
+		h.SequenceID != inChild.SequenceID || h.Generation != inChild.Generation || !strings.Contains(h.Snippet, "[axolotl-tank]") {
+		t.Fatalf("hit %#v does not name message %d of %s", h, inChild.SequenceID, child.ConversationID)
 	}
 }

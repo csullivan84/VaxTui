@@ -1428,12 +1428,6 @@ func TestListConversationsParticipants(t *testing.T) {
 	}
 	check("SearchConversations", items, onlyShared)
 
-	items, err = db.SearchConversationsWithMessages(ctx, "shared", 10, 0)
-	if err != nil {
-		t.Fatalf("SearchConversationsWithMessages: %v", err)
-	}
-	check("SearchConversationsWithMessages", items, onlyShared)
-
 	hits, err := db.SearchConversationsFTS(ctx, "shared", 10, 0)
 	if err != nil {
 		t.Fatalf("SearchConversationsFTS: %v", err)
@@ -1682,9 +1676,6 @@ func TestConversationListCounts(t *testing.T) {
 		"ListConversations":    func() ([]ConversationListItem, error) { return db.ListConversations(ctx, 100, 0) },
 		"ListAllConversations": func() ([]ConversationListItem, error) { return db.ListAllConversations(ctx, 100, 0) },
 		"SearchConversations":  func() ([]ConversationListItem, error) { return db.SearchConversations(ctx, "counted-parent", 100, 0) },
-		"SearchConversationsWithMessages": func() ([]ConversationListItem, error) {
-			return db.SearchConversationsWithMessages(ctx, "counted-parent", 100, 0)
-		},
 		"SearchConversationsFTS": func() ([]ConversationListItem, error) {
 			hits, err := db.SearchConversationsFTS(ctx, "counted-parent", 100, 0)
 			items := make([]ConversationListItem, len(hits))
@@ -1976,11 +1967,6 @@ func TestConversationListPreviewMessageUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("SearchConversations", items)
-	items, err = db.SearchConversationsWithMessages(ctx, "preview", 10, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check("SearchConversationsWithMessages", items)
 	hits, err := db.SearchConversationsFTS(ctx, "preview", 10, 0)
 	if err != nil {
 		t.Fatal(err)

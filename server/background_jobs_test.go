@@ -263,7 +263,7 @@ func TestBackgroundJobRecoveryAfterRestart(t *testing.T) {
 // count for conversationID.
 func listedRunningJobs(t *testing.T, server *Server, conversationID string) int64 {
 	t.Helper()
-	list, err := server.conversationListWithStateInternal(t.Context(), 100, 0, "", false, true)
+	list, err := server.conversationListWithStateInternal(t.Context(), 100, 0, "", true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -91,7 +91,7 @@ func TestConversationListPreview(t *testing.T) {
 	// columns are computed inside the list query itself, then copied onto each
 	// ConversationWithState by decorateConversations. Reading the list back is
 	// exactly what /api/conversations serves.
-	list, err := srv.conversationListWithStateInternal(ctx, 100, 0, "", false, true)
+	list, err := srv.conversationListWithStateInternal(ctx, 100, 0, "", true)
 	if err != nil {
 		t.Fatalf("conversationListWithStateInternal: %v", err)
 	}

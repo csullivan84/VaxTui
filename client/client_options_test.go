@@ -221,24 +221,6 @@ func TestAggregateMessageUsage(t *testing.T) {
 	}
 }
 
-func TestSimplifyMessageOutputUnchanged(t *testing.T) {
-	endOfTurn := true
-	llmData := `{"Role":1,"Content":[{"Type":3,"Thinking":"hidden"},{"Type":2,"Text":"answer"},{"Type":5,"ToolName":"bash"}],"EndOfTurn":true}`
-	got := simplifyMessage(messageWire{
-		MessageID:      "ignored",
-		ConversationID: "ignored",
-		SequenceID:     9,
-		Type:           "agent",
-		LlmData:        &llmData,
-		EndOfTurn:      &endOfTurn,
-		UsageData:      stringPointer(`{"input_tokens":99}`),
-	})
-	want := streamEvent{SequenceID: 9, Type: "agent", Text: "answer", ToolName: "bash", EndOfTurn: true}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("simplifyMessage = %+v, want %+v", got, want)
-	}
-}
-
 func TestCollectConversationUsageIncludesDescendants(t *testing.T) {
 	usageByID := map[string]string{
 		"root":  `{"input_tokens":1,"model":"root-model"}`,

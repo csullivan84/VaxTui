@@ -325,3 +325,17 @@ FROM messages m, json_each(m.llm_data, '$.Content') c
 WHERE m.conversation_id = ? AND m.type = 'agent' AND m.sequence_id < ?
   AND json_extract(c.value, '$.Type') = 2 AND json_extract(c.value, '$.Text') <> ''
 ORDER BY m.sequence_id, CAST(c.key AS INTEGER);
+
+-- name: SearchMessagesFTS :many
+-- Messages matching an FTS5 MATCH expression in every conversation, archived
+-- and subagent ones included and Ask Shelley chats excluded, best first, each
+-- with a snippet.
+SELECT m.conversation_id, c.slug, c.parent_conversation_id, m.generation, m.sequence_id, m.type,
+       CAST(snippet(messages_fts, 0, '[', ']', '...', 16) AS TEXT) AS snippet
+FROM messages_fts
+CROSS JOIN messages m ON m.rowid = messages_fts.rowid
+CROSS JOIN conversations c ON c.conversation_id = m.conversation_id
+WHERE messages_fts MATCH @fts_match
+  AND json_extract(c.conversation_options, '$.kind') IS NOT 'search'
+ORDER BY messages_fts.rank
+LIMIT @limit;

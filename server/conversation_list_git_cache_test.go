@@ -85,7 +85,7 @@ func TestConversationListWithStateUsesCachedGitInfo(t *testing.T) {
 		expiresAt: now.Add(time.Minute),
 	})
 
-	list, err := server.conversationListWithState(t.Context(), 5000, 0, "", false)
+	list, err := server.conversationListWithState(t.Context(), 5000, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}

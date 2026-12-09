@@ -93,7 +93,7 @@ func TestConversationReadHTTPIdentityAndSharedListHash(t *testing.T) {
 		}
 	}
 
-	for _, path := range []string{"/api/conversations", "/api/conversations?q=persisted&search_content=true"} {
+	for _, path := range []string{"/api/conversations"} {
 		t.Run("local CLI "+path, func(t *testing.T) {
 			rec := httptest.NewRecorder()
 			srv.handleConversations(rec, httptest.NewRequest(http.MethodGet, path, nil))

@@ -107,7 +107,7 @@ func TestConversationListConcurrentCommitsConverge(t *testing.T) {
 		}
 
 		// Read the expected DB state without refreshing the stream itself.
-		want, err := server.conversationListWithStateInternal(ctx, 5000, 0, "", false, true)
+		want, err := server.conversationListWithStateInternal(ctx, 5000, 0, "", true)
 		if err != nil {
 			t.Fatal(err)
 		}

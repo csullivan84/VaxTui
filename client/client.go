@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 
 	"shelley.exe.dev/client/socketpath"
@@ -708,11 +710,22 @@ func archiveConversation(cc *clientConfig, client *http.Client, baseURL, convers
 
 // streamEvent is the simplified output format for read.
 type streamEvent struct {
-	SequenceID int64  `json:"sequence_id"`
-	Type       string `json:"type"`
-	Text       string `json:"text,omitempty"`
-	ToolName   string `json:"tool_name,omitempty"`
-	EndOfTurn  bool   `json:"end_of_turn"`
+	SequenceID  int64        `json:"sequence_id"`
+	Type        string       `json:"type"`
+	Text        string       `json:"text,omitempty"`
+	ToolCalls   []toolCall   `json:"tool_calls,omitempty"`
+	ToolResults []toolResult `json:"tool_results,omitempty"`
+	EndOfTurn   bool         `json:"end_of_turn"`
+}
+
+type toolCall struct {
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input,omitempty"`
+}
+
+type toolResult struct {
+	Text  string `json:"text,omitempty"`
+	Error bool   `json:"error,omitempty"`
 }
 
 func cmdRead(cc *clientConfig, args []string) {
@@ -720,13 +733,24 @@ func cmdRead(cc *clientConfig, args []string) {
 	wait := fs.Bool("wait", false, "Wait for agent turn to finish (stream new messages)")
 	full := fs.Bool("full", false, "Emit complete message records with parsed JSON payloads and conversation metadata")
 	usage := fs.Bool("usage", false, "Emit one aggregate usage object (including descendant conversations)")
+	rangeFlag := fs.String("range", "", "Only the messages with sequence_id FROM-TO, or one sequence_id")
 	fs.Parse(args)
 
 	if fs.NArg() == 0 {
-		fatalf("Usage: shelley client read [-wait] [-full | -usage] CONVERSATION_ID")
+		fatalf("Usage: shelley client read [-wait | -range FROM-TO] [-full | -usage] CONVERSATION_ID")
 	}
 	if *usage && (*wait || *full) {
 		fatalf("Error: -usage cannot be combined with -wait or -full")
+	}
+	var seqs seqRange
+	if *rangeFlag != "" {
+		if *wait || *usage {
+			fatalf("Error: -range cannot be combined with -wait or -usage")
+		}
+		var err error
+		if seqs, err = parseSeqRange(*rangeFlag); err != nil {
+			fatalf("Error: %v", err)
+		}
 	}
 	conversationID := fs.Arg(0)
 
@@ -747,12 +771,40 @@ func cmdRead(cc *clientConfig, args []string) {
 	case *wait:
 		readStream(cc, client, baseURL, conversationID, *full)
 	default:
-		readSnapshot(cc, client, baseURL, conversationID, *full)
+		readSnapshot(cc, client, baseURL, conversationID, *full, seqs)
 	}
 }
 
-func readSnapshot(cc *clientConfig, client *http.Client, baseURL, conversationID string, full bool) {
-	sr, err := fetchConversationSnapshot(cc, client, baseURL, conversationID)
+// seqRange selects messages by sequence_id, from through to; the zero value
+// selects them all.
+type seqRange struct{ from, to int64 }
+
+// parseSeqRange parses "FROM-TO" or a single "N".
+func parseSeqRange(s string) (seqRange, error) {
+	fromStr, toStr, isRange := strings.Cut(s, "-")
+	if !isRange {
+		toStr = fromStr
+	}
+	from, err1 := strconv.ParseInt(fromStr, 10, 64)
+	to, err2 := strconv.ParseInt(toStr, 10, 64)
+	if err1 != nil || err2 != nil || from < 1 || to < from {
+		return seqRange{}, fmt.Errorf("-range must be FROM-TO or N, with 1 <= FROM <= TO: %q", s)
+	}
+	return seqRange{from, to}, nil
+}
+
+// readRange returns the conversation snapshot holding only the messages in seqs.
+func readRange(cc *clientConfig, client *http.Client, baseURL, conversationID string, seqs seqRange) (streamResponseWire, error) {
+	sr, err := fetchConversationSnapshot(cc, client, baseURL, conversationID, max(seqs.from-1, 0))
+	if err != nil || seqs.to == 0 {
+		return sr, err
+	}
+	sr.Messages = slices.DeleteFunc(sr.Messages, func(m messageWire) bool { return m.SequenceID > seqs.to })
+	return sr, nil
+}
+
+func readSnapshot(cc *clientConfig, client *http.Client, baseURL, conversationID string, full bool, seqs seqRange) {
+	sr, err := readRange(cc, client, baseURL, conversationID, seqs)
 	if err != nil {
 		fatalf("Error: %v", err)
 	}
@@ -837,10 +889,10 @@ func cmdList(cc *clientConfig, args []string) {
 
 func cmdSearch(cc *clientConfig, args []string) {
 	fs := flag.NewFlagSet("client search", flag.ExitOnError)
-	limit := fs.Int("limit", 20, "Maximum number of results")
+	limit := fs.Int("limit", 20, "Maximum number of messages")
 	fs.Usage = func() {
 		fmt.Fprintf(fs.Output(), "Usage: shelley client search [flags] QUERY\n\n")
-		fmt.Fprintf(fs.Output(), "Search conversations by slug and message content.\n\n")
+		fmt.Fprintf(fs.Output(), "Search message text in every conversation, best first.\n\n")
 		fmt.Fprintf(fs.Output(), "Flags:\n")
 		fs.PrintDefaults()
 	}
@@ -850,8 +902,26 @@ func cmdSearch(cc *clientConfig, args []string) {
 		fs.Usage()
 		os.Exit(1)
 	}
-	query := strings.Join(fs.Args(), " ")
-	printConversations(cc, fmt.Sprintf("/api/conversations?q=%s&search_content=true&limit=%d", url.QueryEscape(query), *limit))
+	client, baseURL, err := cc.newHTTPClient()
+	if err != nil {
+		fatalf("Error: %v", err)
+	}
+	hits, err := searchMessages(cc, client, baseURL, strings.Join(fs.Args(), " "), *limit)
+	if err != nil {
+		fatalf("Error: %v", err)
+	}
+	for _, hit := range hits {
+		json.NewEncoder(os.Stdout).Encode(hit)
+	}
+}
+
+// searchMessages returns the messages matching query, best first: each
+// hit's conversation_id, slug, parent_conversation_id, generation,
+// sequence_id, type and snippet.
+func searchMessages(cc *clientConfig, client *http.Client, baseURL, query string, limit int) ([]json.RawMessage, error) {
+	var hits []json.RawMessage
+	err := cc.doJSON(client, http.MethodGet, fmt.Sprintf("%s/api/messages/search?q=%s&limit=%d", baseURL, url.QueryEscape(query), limit), nil, &hits)
+	return hits, err
 }
 
 // printConversations prints one JSON summary line per conversation listed
@@ -1039,9 +1109,12 @@ type llmMessageWire struct {
 }
 
 type llmContentWire struct {
-	Type     int    `json:"Type"`
-	Text     string `json:"Text,omitempty"`
-	ToolName string `json:"ToolName,omitempty"`
+	Type       int              `json:"Type"`
+	Text       string           `json:"Text,omitempty"`
+	ToolName   string           `json:"ToolName,omitempty"`
+	ToolInput  json.RawMessage  `json:"ToolInput,omitempty"`
+	ToolError  bool             `json:"ToolError,omitempty"`
+	ToolResult []llmContentWire `json:"ToolResult,omitempty"`
 }
 
 // Content type constants matching llm.ContentType iota values from llm/llm.go.
@@ -1078,13 +1151,15 @@ func simplifyMessage(msg messageWire) streamEvent {
 				texts = append(texts, c.Text)
 			}
 		case contentTypeToolUse:
-			if event.ToolName == "" && c.ToolName != "" {
-				event.ToolName = c.ToolName
-			}
+			event.ToolCalls = append(event.ToolCalls, toolCall{Name: c.ToolName, Input: c.ToolInput})
 		case contentTypeToolResult:
-			if c.Text != "" {
-				texts = append(texts, c.Text)
+			var out []string
+			for _, r := range c.ToolResult {
+				if r.Type == contentTypeText && r.Text != "" {
+					out = append(out, r.Text)
+				}
 			}
+			event.ToolResults = append(event.ToolResults, toolResult{Text: strings.Join(out, "\n"), Error: c.ToolError})
 		}
 	}
 	event.Text = strings.Join(texts, "\n")
@@ -1127,8 +1202,11 @@ Subcommands:
       With -disable-notifications, disables end-of-turn notifications (push,
       email, discord, ntfy) for the conversation. New conversations only.
 
-  read [-wait] [-full | -usage] CONVERSATION_ID
-      Read all messages in a conversation as JSON lines.
+  read [-wait | -range FROM-TO] [-full | -usage] CONVERSATION_ID
+      Read all messages in a conversation as JSON lines: text, tool calls
+      with their inputs, and tool results.
+      With -range, only the messages with sequence_id FROM to TO (or one
+      sequence_id), as search hits and compaction notes name them.
       With -wait, streams via SSE until the agent turn ends.
       With -full, emits complete API message records with parsed llm_data,
       content blocks, usage data, timestamps, model, and conversation metadata.
@@ -1142,8 +1220,10 @@ Subcommands:
       List conversations as JSON lines.
 
   search [-limit N] QUERY
-      Search conversations by slug and message content.
-      Prints matching conversations as JSON lines.
+      Search message text in every conversation, archived and subagent ones
+      included. Prints one JSON line per message, best first:
+      conversation_id, slug, parent_conversation_id, generation,
+      sequence_id, type and a snippet.
 
   cancel CONVERSATION_ID
       Cancel a running conversation and any running subagents.

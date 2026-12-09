@@ -1183,35 +1183,37 @@ func (db *DB) SearchConversations(ctx context.Context, query string, limit, offs
 	return items, err
 }
 
-// SearchConversationsWithMessages searches slug or message content, with slug matches first.
-func (db *DB) SearchConversationsWithMessages(ctx context.Context, query string, limit, offset int64) ([]ConversationListItem, error) {
-	queryPtr := &query
-	var items []ConversationListItem
+// ftsMatchExpr turns user input into an FTS5 MATCH expression, so no input
+// is an FTS syntax error: each term is quoted (embedded quotes doubled),
+// prefix-matched from three characters, and the terms are ANDed. Blank input
+// gives "".
+func ftsMatchExpr(query string) string {
+	fields := strings.Fields(query)
+	parts := make([]string, len(fields))
+	for i, f := range fields {
+		parts[i] = `"` + strings.ReplaceAll(f, `"`, `""`) + `"`
+		if utf8.RuneCountInString(f) >= 3 {
+			parts[i] += "*"
+		}
+	}
+	return strings.Join(parts, " AND ")
+}
+
+// SearchMessages returns the messages matching query (see ftsMatchExpr) in
+// every conversation, archived and subagent ones included, best first, at
+// most limit of them.
+func (db *DB) SearchMessages(ctx context.Context, query string, limit int64) ([]generated.SearchMessagesFTSRow, error) {
+	ftsMatch := ftsMatchExpr(query)
+	if ftsMatch == "" {
+		return nil, fmt.Errorf("empty search query")
+	}
+	var hits []generated.SearchMessagesFTSRow
 	err := db.pool.Rx(ctx, func(ctx context.Context, rx *Rx) error {
-		q := generated.New(rx.Conn())
-		extras, err := listExtrasFor(ctx, q)
-		if err != nil {
-			return err
-		}
-		rows, err := q.SearchConversationsWithMessages(ctx, generated.SearchConversationsWithMessagesParams{
-			Query:  queryPtr,
-			Limit:  limit,
-			Offset: offset,
-		})
-		if err != nil {
-			return err
-		}
-		items = make([]ConversationListItem, len(rows))
-		for i, r := range rows {
-			item, err := newConversationListItem(r.Conversation, r.PreviewPacked, r.MaxSequenceID, r.ParticipantsJson, r.SubagentCount, r.RunningBackgroundJobs, extras)
-			if err != nil {
-				return err
-			}
-			items[i] = item
-		}
-		return nil
+		var err error
+		hits, err = generated.New(rx.Conn()).SearchMessagesFTS(ctx, generated.SearchMessagesFTSParams{FtsMatch: &ftsMatch, Limit: limit})
+		return err
 	})
-	return items, err
+	return hits, err
 }
 
 // ConversationSearchResult is a conversation with an optional snippet showing
@@ -1245,22 +1247,10 @@ const (
 // The query is the raw user input; this function handles tokenisation and
 // escaping for both the FTS5 MATCH branch and the LIKE branch.
 func (db *DB) SearchConversationsFTS(ctx context.Context, query string, limit, offset int64) ([]ConversationSearchResult, error) {
-	fields := strings.Fields(query)
-	if len(fields) == 0 {
+	ftsMatch := ftsMatchExpr(query)
+	if ftsMatch == "" {
 		return nil, nil
 	}
-
-	// Quote terms and AND them together, allowing prefixes only for longer terms.
-	// Escape embedded double quotes by doubling.
-	ftsParts := make([]string, 0, len(fields))
-	for _, f := range fields {
-		part := `"` + strings.ReplaceAll(f, `"`, `""`) + `"`
-		if utf8.RuneCountInString(f) >= 3 {
-			part += "*"
-		}
-		ftsParts = append(ftsParts, part)
-	}
-	ftsMatch := strings.Join(ftsParts, " AND ")
 
 	// Escape LIKE wildcards (%, _) and the escape char itself in the slug
 	// pattern so typing a literal % doesn't match every conversation.

@@ -66,6 +66,15 @@ Unless noted, results exclude **archived** conversations.
   }
   ```
 - `GET /api/conversations/archived` — archived list.
+- `GET /api/messages/search?q=&limit=` — messages whose text matches `q` in
+  every conversation, archived and subagent ones included (Ask Shelley chats
+  excluded), best first; `limit` defaults to 20. Every term must match; a
+  term of three or more characters also matches as a word prefix. The index
+  covers text, thinking, tool calls with their inputs, tool output and
+  in-place compaction notes. Each hit is `{conversation_id, slug,
+  parent_conversation_id, generation, sequence_id, type, snippet}`, with
+  matches in brackets in `snippet`. `shelley client search` prints these;
+  `shelley client read -range FROM-TO` reads around one.
 - `POST /api/conversations/new` — create a conversation and post the
   first user message. The request accepts `message`, optional `model` and
   `cwd`, and optional `conversation_options`:
@@ -86,9 +95,7 @@ Unless noted, results exclude **archived** conversations.
   advertised levels. Tool override values are `on` or `off`. With
   `disable_all_tools`, an explicit `on` override re-enables that tool.
 - `POST /api/conversations/distill-new-generation` — compact the current
-  conversation into the next generation of the same conversation. The
-  optional `method` field (`default` or `compact`) is accepted for
-  compatibility but is ignored: compaction is always used.
+  conversation into the next generation of the same conversation.
 
 `ConversationWithState` row shape:
 

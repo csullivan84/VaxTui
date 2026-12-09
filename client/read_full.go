@@ -323,9 +323,11 @@ func aggregateMessageUsage(summary *conversationUsage, messages []messageWire, c
 	return nil
 }
 
-func fetchConversationSnapshot(cc *clientConfig, client *http.Client, baseURL, conversationID string) (streamResponseWire, error) {
+// fetchConversationSnapshot fetches the conversation's messages after
+// sequence_id after; sequence ids start at 1, so 0 fetches them all.
+func fetchConversationSnapshot(cc *clientConfig, client *http.Client, baseURL, conversationID string, after int64) (streamResponseWire, error) {
 	var snapshot streamResponseWire
-	err := cc.doJSON(client, http.MethodGet, baseURL+"/api/conversation/"+conversationID, nil, &snapshot)
+	err := cc.doJSON(client, http.MethodGet, fmt.Sprintf("%s/api/conversation/%s?last_sequence_id=%d", baseURL, conversationID, after), nil, &snapshot)
 	return snapshot, err
 }
 
@@ -355,7 +357,7 @@ func collectConversationUsage(cc *clientConfig, client *http.Client, baseURL, ro
 		conversationID := queue[0]
 		queue = queue[1:]
 
-		snapshot, err := fetchConversationSnapshot(cc, client, baseURL, conversationID)
+		snapshot, err := fetchConversationSnapshot(cc, client, baseURL, conversationID, 0)
 		if err != nil {
 			return conversationUsage{}, fmt.Errorf("reading conversation %s: %w", conversationID, err)
 		}

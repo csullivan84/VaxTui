@@ -769,7 +769,7 @@ func (s *Server) handleConversations(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	conversations, err := s.conversationListWithState(r.Context(), limit, offset, r.URL.Query().Get("q"), r.URL.Query().Get("search_content") == "true")
+	conversations, err := s.conversationListWithState(r.Context(), limit, offset, r.URL.Query().Get("q"))
 	if err != nil {
 		s.internalError(w, "Failed to get conversations", err)
 		return
@@ -814,8 +814,8 @@ func (s *Server) handleConversationsSnapshot(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, ConversationListSnapshot{Conversations: list, Hash: hash})
 }
 
-func (s *Server) conversationListWithState(ctx context.Context, limit, offset int, query string, searchContent bool) ([]ConversationWithState, error) {
-	return s.conversationListWithStateInternal(ctx, limit, offset, query, searchContent, false)
+func (s *Server) conversationListWithState(ctx context.Context, limit, offset int, query string) ([]ConversationWithState, error) {
+	return s.conversationListWithStateInternal(ctx, limit, offset, query, false)
 }
 
 // searchConversationsFTSWithState performs a full-text search across active
@@ -844,15 +844,11 @@ func (s *Server) searchConversationsFTSWithState(ctx context.Context, query stri
 // conversationListWithStateInternal backs both the public list endpoint and the
 // patch stream. When includeSubagents is true the result also contains
 // subagent conversations so the UI can render and diff their working state.
-func (s *Server) conversationListWithStateInternal(ctx context.Context, limit, offset int, query string, searchContent, includeSubagents bool) ([]ConversationWithState, error) {
+func (s *Server) conversationListWithStateInternal(ctx context.Context, limit, offset int, query string, includeSubagents bool) ([]ConversationWithState, error) {
 	var conversations []db.ConversationListItem
 	var err error
 	if query != "" {
-		if searchContent {
-			conversations, err = s.db.SearchConversationsWithMessages(ctx, query, int64(limit), int64(offset))
-		} else {
-			conversations, err = s.db.SearchConversations(ctx, query, int64(limit), int64(offset))
-		}
+		conversations, err = s.db.SearchConversations(ctx, query, int64(limit), int64(offset))
 	} else if includeSubagents {
 		conversations, err = s.db.ListAllConversations(ctx, int64(limit), int64(offset))
 	} else {
@@ -3452,6 +3448,32 @@ func (s *Server) handleSearchConversations(w http.ResponseWriter, r *http.Reques
 		results = []ConversationWithState{}
 	}
 	writeJSON(w, http.StatusOK, results)
+}
+
+// handleSearchMessages handles GET /api/messages/search?q=...&limit=N: the
+// messages matching q in every conversation, best first, each with its
+// conversation, generation, sequence_id and a snippet.
+func (s *Server) handleSearchMessages(w http.ResponseWriter, r *http.Request) {
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if query == "" {
+		http.Error(w, "q is required", http.StatusBadRequest)
+		return
+	}
+	limit := 20
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			http.Error(w, "limit must be a positive integer", http.StatusBadRequest)
+			return
+		}
+		limit = n
+	}
+	hits, err := s.db.SearchMessages(r.Context(), query, int64(limit))
+	if err != nil {
+		s.internalError(w, "Failed to search messages", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, hits)
 }
 
 // handleArchivedConversations handles GET /api/conversations/archived

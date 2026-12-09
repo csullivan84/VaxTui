@@ -102,7 +102,7 @@ func (cls *conversationListStream) recompute(ctx context.Context) error {
 	cls.recomputeMu.Lock()
 	defer cls.recomputeMu.Unlock()
 
-	nextList, err := cls.server.conversationListWithStateInternal(ctx, 5000, 0, "", false, true)
+	nextList, err := cls.server.conversationListWithStateInternal(ctx, 5000, 0, "", true)
 	if err != nil {
 		return err
 	}
