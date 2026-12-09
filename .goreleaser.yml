@@ -1,5 +1,9 @@
 version: 2
 
+# The binary and its release assets are shelley_<os>_<arch>, which the
+# update checker and release.json name; the default would be the repo name.
+project_name: shelley
+
 before:
   hooks:
     - go mod tidy
